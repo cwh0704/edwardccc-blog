@@ -73,6 +73,19 @@ gh auth login     # 登录 GitHub，只需一次；未安装 gh 见 https://cli.
 
 > 安全说明：如果同名仓库已存在且不是本脚本创建的站点，脚本会停止，避免覆盖已有内容。
 
+## 部署方式 B：Cloudflare Pages + is-a.dev
+
+不想使用 `github.io` 时，可以改用 Cloudflare Pages 免费托管，并绑定免费域名 `*.is-a.dev`：
+
+```bash
+CUSTOM_DOMAIN=devlog.is-a.dev \
+CLOUDFLARE_API_TOKEN=... \
+CLOUDFLARE_ACCOUNT_ID=... \
+./publish-cloudflare.sh
+```
+
+完整步骤、分工和注意事项见 [DEPLOY-CLOUDFLARE.md](DEPLOY-CLOUDFLARE.md)。
+
 ## 可选：国内访问更稳
 
 如果主要读者在国内，可以把同一个 GitHub 仓库连接到 Cloudflare Pages（免费）：
