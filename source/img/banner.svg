@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="900" viewBox="0 0 1920 900">
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1020"/>
+      <stop offset="0.55" stop-color="#0e1428"/>
+      <stop offset="1" stop-color="#161d38"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#6366f1" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#6366f1" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.4"/>
+      <stop offset="0.65" stop-color="#22d3ee" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowC" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#a855f7" stop-opacity="0.35"/>
+      <stop offset="0.7" stop-color="#a855f7" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#a855f7" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="72" height="72" patternUnits="userSpaceOnUse">
+      <path d="M72 0H0V72" fill="none" stroke="#ffffff" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1920" height="900" fill="url(#base)"/>
+  <circle cx="380" cy="240" r="640" fill="url(#glowA)"/>
+  <circle cx="1560" cy="360" r="560" fill="url(#glowB)"/>
+  <circle cx="980" cy="880" r="620" fill="url(#glowC)"/>
+  <circle cx="1560" cy="360" r="300" fill="none" stroke="#67e8f9" stroke-opacity="0.08" stroke-width="1.5"/>
+  <circle cx="1560" cy="360" r="420" fill="none" stroke="#67e8f9" stroke-opacity="0.05" stroke-width="1.5"/>
+  <rect width="1920" height="900" fill="url(#grid)"/>
+  <rect width="1920" height="900" fill="url(#base)" opacity="0.12"/>
+</svg>
