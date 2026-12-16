@@ -1,7 +1,8 @@
 ---
 title: 我的开发环境清单
 date: 2026-12-08 09:00:00
-categories: 工具
+categories:
+  - 工具
 tags:
   - 工具
   - 效率

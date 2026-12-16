@@ -1,7 +1,8 @@
 ---
 title: Git 常用命令速查
 date: 2026-12-12 09:00:00
-categories: 工具
+categories:
+  - 工具
 tags:
   - Git
   - 效率

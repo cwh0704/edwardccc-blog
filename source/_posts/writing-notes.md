@@ -1,7 +1,8 @@
 ---
 title: 如何写好一篇技术笔记
 date: 2026-12-02 09:00:00
-categories: 随笔
+categories:
+  - 随笔
 tags:
   - 写作
   - 笔记
