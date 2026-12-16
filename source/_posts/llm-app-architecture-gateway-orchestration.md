@@ -112,3 +112,11 @@ def lookup_semantic_cache(question: str, tenant: str, threshold: float = 0.94):
 ## 什么时候不要上全套
 
 整套架构不是一开始都要建。比较务实的起点是：统一模型网关 + 全链路 trace 与 token 记账 + 一个几十到上百条问题的离线评测集。先把这三件事做扎实，再根据实际痛点加语义缓存、多模型路由和复杂编排。过早引入多个框架、缓存和自动路由，会让系统难以调试；在连答案为什么错都说不清的时候，增加层级只会增加排障成本。
+
+## 参考文档
+
+- [Cloudflare AI Gateway Docs — Features](https://developers.cloudflare.com/ai-gateway/features/)
+- [OpenAI API — Evaluation Best Practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices)
+- [Chip Huyen — Building LLM Applications for Production](https://huyenchip.com/2023/04/11/llm-engineering.html)
+- [Eugene Yan — Patterns for Building LLM-based Systems & Products](https://eugeneyan.com/writing/llm-patterns/)
+- [Azure Architecture Center — Baseline Chat Reference Architecture](https://learn.microsoft.com/en-us/azure/architecture/ai-ml/architecture/baseline-microsoft-foundry-chat)

@@ -146,3 +146,11 @@ MCP 里有两类错误，处理方式不同。参数不合法、文件不存在�
 权限上，stdio 模式下 Server 的边界基本就是操作系统用户的权限，Roots 只是约定而不是强制限制。除了代码里的校验，还应使用独立的低权限系统用户、只读数据库账号、只允许访问白名单目录，并设置查询超时和执行用户级资源限制。远程部署走 SSE 时，当时规范还没有统一的远程授权标准，生产环境通常在网关层加 token 校验、TLS 和网络隔离。
 
 验证不要只靠手工在聊天界面点两下。可以用 MCP Inspector 观察消息，或者写一个小脚本按行发送 `initialize`、`tools/list`、`tools/call` 三个 JSON-RPC 请求，断言返回结构和错误分支。测试用例至少覆盖非法参数、路径穿越、空结果、超长输出和超时。至于选 Spring AI 还是 Go，判断标准是按服务归属选：已有 Java 服务体系就复用连接池、鉴权和监控；轻量本地工具用 Go 单二进制启动快、分发简单，但校验、审计和配置都得自己补齐。
+
+## 参考文档
+
+- [MCP Specification 2024-11-05 — Tools](https://modelcontextprotocol.io/specification/2024-11-05/server/tools)
+- [MCP Specification 2024-11-05 — Transports](https://modelcontextprotocol.io/specification/2024-11-05/basic/transports)
+- [MCP Docs — Build an MCP Server](https://modelcontextprotocol.io/docs/2024-11-05/develop/build-server)
+- [Spring AI Reference — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html)
+- [mcp-go server package documentation](https://pkg.go.dev/github.com/mark3labs/mcp-go/server)

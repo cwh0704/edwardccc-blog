@@ -85,3 +85,11 @@ def assemble(sections, window_tokens, n_tokens, max_output=2000, margin=500):
 上下文策略必须用评测验证，否则只是换了种方式的直觉。至少做三类测试：约束保持测试，在开头写入几条硬约束，经过多轮干扰后检查模型是否仍然遵守；大海捞针测试，在噪声里放一个必须用到的 ID，检查检索和定位是否稳定；压缩回归测试，对比压缩前后的工具选择与答案正确性。线上关注每轮输入 Token 数、缓存命中率、压缩次数和任务成功率，几项一起看才能判断是预算调得太紧还是检索质量下降。
 
 常见坑有这些：摘要时把精确值改写成近似表述；把上次会话的记忆无条件带入新会话，造成陈旧事实污染；工具输出没有上限，单条结果挤掉全部历史；检索 top-k 开得太大，相关性反而下降；压缩放在工具调用中途，导致参数丢失；以及把长窗口当作不需要管理上下文的理由。另一个隐蔽问题是模型自己写的记忆条目也会被后续轮次当作可信事实读取，写入前同样要过滤注入内容并标注来源。把上下文当成需要设计、观测和测试的组件，很多“模型不稳定”的问题会回归成普通的工程问题。
+
+## 参考文档
+
+- [Effective Context Engineering for AI Agents](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)
+- [Claude Docs — Context Windows](https://platform.claude.com/docs/en/build-with-claude/context-windows)
+- [Context Rot: How Increasing Input Tokens Impacts LLM Performance](https://www.trychroma.com/research/context-rot)
+- [Lost in the Middle: How Language Models Use Long Contexts](https://arxiv.org/abs/2307.03172)
+- [LangChain Docs — Memory Overview](https://docs.langchain.com/oss/python/concepts/memory)

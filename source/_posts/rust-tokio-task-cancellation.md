@@ -126,3 +126,11 @@ async fn proxy(
 ## 把取消语义落到设计约束
 
 Tokio 的取消本质上是“不再 poll 并 drop Future”，并没有中断线程这回事。理解这一点后，`Drop` 不取消、`abort` 要等 await 点、`select!` 会丢弃其余分支、`read_line` 不取消安全这些事就连成了一条线：任务归属要清楚，取消点要设计，阻塞代码要隔离，泄漏要有手段发现。
+
+## 参考文档
+
+- [Tokio 1.38 — JoinHandle](https://docs.rs/tokio/1.38.0/tokio/task/struct.JoinHandle.html)
+- [Tokio 1.38 — JoinSet](https://docs.rs/tokio/1.38.0/tokio/task/struct.JoinSet.html)
+- [Tokio 1.38 — select! macro](https://docs.rs/tokio/1.38.0/tokio/macro.select.html)
+- [Tokio 1.38 — spawn_blocking](https://docs.rs/tokio/1.38.0/tokio/task/fn.spawn_blocking.html)
+- [Cybernetist — Rust tokio task cancellation patterns](https://cybernetist.com/2024/04/19/rust-tokio-task-cancellation-patterns/)

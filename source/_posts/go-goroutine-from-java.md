@@ -114,3 +114,11 @@ panic 和错误处理的差异也很大。Java 线程里未捕获的异常只结
 数据竞争同样是重点。并发读写普通 map 不会抛普通异常，而是直接触发 fatal error 结束进程；共享状态要么加 `sync.Mutex`，要么通过 Channel 串行化访问，简单计数可以用 `sync/atomic`。本地验证时一定要跑 `go test -race`，竞态检测器会在运行时把冲突的两处读写堆栈打出来。`wg.Add` 放在 `go` 语句之后也是竞态：主协程可能已经 `Wait` 返回，Worker 还没登记，计数器归零就被提前结束。
 
 从 Java 转过来，我一般建议先抓住三件事：所有可能阻塞的操作都能被 Context 取消，共享状态集中管理，每个 `go` 语句都想清楚谁负责回收。不要照搬线程池思维用信号量硬限制 Goroutine 数量，除非下游有明确的连接池或数据库连接上限；像抓取、批量调用这类场景，固定 Worker 加 Channel 的任务池仍然是最直观的限流方式。
+
+## 参考文档
+
+- [Effective Go: Concurrency](https://go.dev/doc/effective_go#concurrency)
+- [Go Language Specification: Go statements](https://go.dev/ref/spec#Go_statements)
+- [Go sync package: WaitGroup](https://pkg.go.dev/sync#WaitGroup)
+- [Go Blog: Go Concurrency Patterns: Pipelines and cancellation](https://go.dev/blog/pipelines)
+- [Ardan Labs: Scheduling In Go Part II - Go Scheduler](https://www.ardanlabs.com/blog/2018/08/scheduling-in-go-part2.html)

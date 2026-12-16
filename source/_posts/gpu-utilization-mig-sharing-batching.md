@@ -79,3 +79,11 @@ avg by (namespace, pod) (DCGM_FI_PROF_DRAM_ACTIVE{job="dcgm-exporter"})
 ```
 
 如果多个请求共享很长的系统提示词，开启前缀缓存能显著减少重复预填充，不过不同引擎和版本的默认值不一样，需要显式确认配置。显存带宽受限时，在支持的硬件上使用 FP8/INT8 量化或权重压缩能降低带宽压力并容纳更大 batch，前提是跑过任务准确率评测。调度层面可以做 binpack：把小副本集中到少数卡上，把整卡留给大模型；对延迟不敏感的离线任务用可抢占的 spot 节点，并配置优先级和检查点。不要只看单卡利用率，集群级的碎片率、Pending Pod 数量、SLO 达成率和单请求成本才是最终账本；把利用率从 30% 拉到 80% 却让 P95 延迟翻倍，通常不是划算的优化。
+
+## 参考文档
+
+- [NVIDIA MIG User Guide — Introduction](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/latest/introduction.html)
+- [NVIDIA GPU Operator — GPU Operator with MIG](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/gpu-operator-mig.html)
+- [NVIDIA GPU Operator — Time-Slicing GPUs in Kubernetes](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/gpu-sharing.html)
+- [vLLM Documentation — Optimization and Tuning](https://docs.vllm.ai/en/latest/configuration/optimization/)
+- [vLLM Blog — vLLM: Easy, Fast, and Cheap LLM Serving with PagedAttention](https://vllm.ai/blog/2023-06-20-vllm)

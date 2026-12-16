@@ -118,3 +118,11 @@ kafka-topics.sh --bootstrap-server broker-1:9092 --describe --unavailable-partit
 - 收尾后不要急着删 ZooKeeper 目录，先确认业务长期稳定、监控没有异常，再下线 ZooKeeper；在收尾之前更不要把 ZK 停掉，那是回滚的唯一退路。
 
 迁移本身只是手段，目标还是让集群长期稳定运行；如果版本较老或功能依赖多，先升级到 3.8.x 并补齐兼容性检查，再规划迁移，比在旧版本上硬切省事得多。
+
+## 参考文档
+
+- [Apache Kafka 3.8 — KRaft Operations](https://kafka.apache.org/38/operations/kraft/)
+- [KIP-866: ZooKeeper to KRaft Migration](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/225153708/KIP-866+ZooKeeper+to+KRaft+Migration)
+- [KIP-500: Replace ZooKeeper with a Self-Managed Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/123898922/KIP-500+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum)
+- [Confluent — Introducing Apache Kafka 3.6](https://www.confluent.io/blog/introducing-apache-kafka-3-6/)
+- [Apache Kafka 3.6.0 Release Announcement](https://kafka.apache.org/blog/2023/10/10/apache-kafka-3.6.0-release-announcement/)

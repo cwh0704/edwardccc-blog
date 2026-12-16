@@ -138,3 +138,11 @@ location /v1/ {
 - 成本数据要能对账：按供应商账单周期抽样核对网关估算，偏差大时先查价格表版本、缓存折扣和失败重试是否漏记。
 
 可观测性最终要落到四个可查询的事实：一次请求花了多少、慢在哪一段、为什么失败、输出是否完整。有了这些事实，Prompt 调整、模型切换和成本控制才有判断依据。
+
+## 参考文档
+
+- [OpenTelemetry GenAI Semantic Conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/README.md)
+- [An Introduction to Observability for LLM-based Applications Using OpenTelemetry](https://opentelemetry.io/blog/2024/llm-observability/)
+- [OpenAI API Reference — Chat](https://developers.openai.com/api/reference/resources/chat)
+- [nginx ngx_http_proxy_module — proxy_buffering](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering)
+- [Honeycomb — Improving LLMs in Production With Observability](https://www.honeycomb.io/blog/improving-llms-production-observability)

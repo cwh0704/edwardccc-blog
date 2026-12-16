@@ -113,3 +113,11 @@ return 1
 无论哪种方案，有几条边界应该守住：不要往网关塞业务编排和接口聚合，否则它会变成新的单体；网关数据面保持无状态，配置放数据库或 etcd 并支持版本化、审计和灰度；插件顺序要明确，先清身份头再认证、先认证再按租户限流、紧急全局限流放在最前面；网关自己也要有容量冗余、监控和降级预案。服务内部的熔断降级仍应留在服务里，网关的超时与重试只是最后一道保护。
 
 判断一个能力该不该放进网关，可以看两点：它是否对所有路由通用、是否需要理解业务资源。通用的认证、限流、超时、日志适合下沉；依赖订单归属或业务上下文的判断放回服务。守住这条线，网关才不会长成第二个单体。
+
+## 参考文档
+
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html)
+- [RFC 6585 — Additional HTTP Status Codes (429 Too Many Requests)](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
+- [Spring Cloud Gateway 3.1.9 Reference — Retry GatewayFilter Factory](https://docs.spring.io/spring-cloud-gateway/docs/3.1.9/reference/html/#the-retry-gatewayfilter-factory)
+- [Spring Cloud Gateway 3.1.9 Reference — RequestRateLimiter GatewayFilter Factory](https://docs.spring.io/spring-cloud-gateway/docs/3.1.9/reference/html/#the-requestratelimiter-gatewayfilter-factory)
+- [NGINX Blog — Rate Limiting with NGINX](https://blog.nginx.org/blog/rate-limiting-nginx)

@@ -95,3 +95,11 @@ histogram_quantile(0.95, sum(rate(vllm:time_to_first_token_seconds_bucket[5m])) 
 - 长 prompt 较多的场景里，prefill 会周期性打断 decode，表现为 TPOT 抖动；要么开 chunked prefill 并把 `max-num-batched-tokens` 调到合适值，要么把长请求拆小或单独放到一组服务里。
 
 理解 PagedAttention 是理解 vLLM 参数和指标的前提，但最终还是要落到压测：先根据启动日志算出 KV 预算，再用接近业务的请求分布找到饱和点，最后用等待队列、KV 使用率和首 token 延迟判断该扩副本、缩上下文还是换量化版本。
+
+## 参考文档
+
+- [vLLM v0.4.3 Docs — Engine Arguments](https://docs.vllm.ai/en/v0.4.3/models/engine_args.html)
+- [vLLM v0.4.3 Docs — OpenAI Compatible Server](https://docs.vllm.ai/en/v0.4.3/serving/openai_compatible_server.html)
+- [arXiv — Efficient Memory Management for LLM Serving with PagedAttention](https://arxiv.org/abs/2309.06180)
+- [vLLM Blog — vLLM: Easy, Fast, and Cheap LLM Serving with PagedAttention](https://vllm.ai/blog/2023-06-20-vllm)
+- [Anyscale Blog — Achieve 23x LLM Inference Throughput & Reduce p50 Latency](https://www.anyscale.com/blog/continuous-batching-llm-inference)

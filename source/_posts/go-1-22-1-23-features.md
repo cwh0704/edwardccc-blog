@@ -113,3 +113,11 @@ Go 1.23 把 `time.Timer` 和 `time.Ticker` 的通道改成了无缓冲，并且 
 工具链方面，Go 1.23 开始默认在本机收集遥测计数（`go telemetry local`），上传需要显式 opt-in，不想收集可以执行 `go telemetry off` 关闭，CI 环境里最好统一配置避免误解。标准库还新增了 `unique` 包，用 `unique.Make` 把重复的比较值做成可比较的 `Handle`，适合大量重复字符串去重和作为 map key 降低内存占用，但别把它当成必须的优化。
 
 整体升级建议：先用 1.22/1.23 工具链编译并跑完整测试，再分模块调整 `go.mod` 的 `go` 行，重点回归循环变量闭包、定时任务、`len(timer.C)` 这类写法以及路由注册和 405 行为；确认测试和基准稳定后再逐步推向线上。
+
+## 参考文档
+
+- [Go 1.22 Release Notes](https://go.dev/doc/go1.22)
+- [Go 1.23 Release Notes](https://go.dev/doc/go1.23)
+- [The Go Blog — Routing Enhancements for Go 1.22](https://go.dev/blog/routing-enhancements)
+- [The Go Blog — Range Over Function Types](https://go.dev/blog/range-functions)
+- [net/http — ServeMux](https://pkg.go.dev/net/http#ServeMux)

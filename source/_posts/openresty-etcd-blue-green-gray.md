@@ -179,3 +179,11 @@ EOF
 - 共享字典不是数据库。共享字典对所有 worker 共享，但 `get` 取出的是反序列化后的 Lua table 拷贝，配置很大时每次 `get` 都有解析开销，最好按 worker 缓存并靠版本号刷新；它也不持久化，快照文件必须在 master 阶段读取，且只让一个 worker 负责写快照。
 - 同步延迟与抖动。2 秒轮询意味着切换有秒级延迟，watch 更及时但实现复杂，要处理断线重连和事件丢失。不同实例配置版本短暂不一致无法完全避免，所以新旧版本必须能同时处理流量。
 - 健康检查和重试别乱配。Nginx 默认只对幂等请求做 `proxy_next_upstream` 重试，加上 `non_idempotent` 后才会重试 POST 等请求，这时重复下单的风险就会出现；只对连接失败或幂等请求开启重试，并确保下游有幂等保护。主动摘除坏节点可以交给专门的健康检查模块或服务发现，不要让网关的 balancer 逻辑无限膨胀。
+
+## 参考文档
+
+- [etcd v3.5 Documentation — etcd API](https://etcd.io/docs/v3.5/learning/api/#transaction)
+- [etcd v3.5 Documentation — Maintenance](https://etcd.io/docs/v3.5/op-guide/maintenance/)
+- [nginx Documentation — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_next_upstream)
+- [OpenResty Documentation — Lua Nginx Module](https://openresty.org/en/lua-nginx-module.html)
+- [Apache APISIX Blog — APISIX: Dynamic Management for NGINX Clusters](https://apisix.apache.org/blog/2021/08/10/apisix-nginx/)

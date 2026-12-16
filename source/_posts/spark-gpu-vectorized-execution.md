@@ -77,3 +77,11 @@ result.explain("formatted")
 如果集群里还没有 GPU，性价比最高的第一步是把 CPU 侧吃干：确认 Parquet 用了列式读取，分区裁剪和谓词下推生效，没有多余的类型转换和无效 Shuffle，AQE 打开并观察倾斜分区有没有被拆开。这些优化没有额外硬件成本。确认作业是计算密集型、单次运行足够长、核心算子能被 GPU 覆盖之后，再引入 RAPIDS 做小流量对比，才是稳妥的路径。
 
 上线后重点盯三个信号：回退算子的占比是否突然升高；GPU 显存和利用率是否匹配，利用率长期很低多半是并发、batch 或任务划分没配好；成本监控按作业统计 GPU 卡时，防止作业变快但账单也变贵。多租户场景下还要留意单卡共享的隔离有限，一个任务把显存打满会影响同卡上的其他任务，关键作业最好独占或单独规划资源池。GPU 加速解决的是算力瓶颈，前提仍然是执行计划和数据布局本身合理。
+
+## 参考文档
+
+- [Apache Spark 3.5.3 Documentation — SQL Performance Tuning](https://archive.apache.org/dist/spark/docs/3.5.3/sql-performance-tuning.html)
+- [Apache Spark 3.5.3 Documentation — Tuning](https://archive.apache.org/dist/spark/docs/3.5.3/tuning.html)
+- [NVIDIA Spark RAPIDS User Guide 24.12 — Overview](https://archive.docs.nvidia.com/spark-rapids/user-guide/24.12/getting-started/overview.html)
+- [NVIDIA Technical Blog — GPUs for ETL? Run Faster, Less Costly Workloads with RAPIDS Accelerator](https://developer.nvidia.com/blog/gpus-for-etl-run-faster-less-costly-workloads-with-nvidia-rapids-accelerator-for-apache-spark-and-databricks/)
+- [NVIDIA Technical Blog — GPUs for ETL? Optimizing ETL Architecture for Apache Spark SQL Operations](https://developer.nvidia.com/blog/gpus-for-etl-optimizing-etl-architecture-for-apache-spark-sql-operations/)

@@ -90,3 +90,11 @@ def classify(text: str) -> dict:
 评测要从业务任务出发：准备一批来自真实分布的样本，分别测准确率或字段级指标、Schema 合法率、P50/P95 延迟、峰值内存和回退率，量化前后各跑一遍，长上下文和短输入分开看。公开榜单分数和业务表现相关性有限，尤其是分类体系、术语和输出格式高度定制的场景。
 
 几个常见坑：把量化后的模型直接替换原模型却不重跑评测；不同量化文件的分词器和聊天模板不一致；提示词在少数样例上过拟合，换一批工单就失效；为了省成本把隐私敏感任务静默改成云端回退；带思考开关的模型忘了关闭，延迟和费用翻倍；只监控模型输出，不监控回退率、延迟和用户修改率。把小模型当成链路里有明确边界、有降级路径、持续评测的组件，它才能在成本、延迟和隐私之间给出划算的平衡。
+
+## 参考文档
+
+- [ONNX Runtime Documentation — Quantize ONNX models](https://onnxruntime.ai/docs/performance/model-optimizations/quantization.html)
+- [Apple Developer Documentation — Integrating a Core ML Model into Your App](https://developer.apple.com/documentation/coreml/integrating-a-core-ml-model-into-your-app)
+- [Microsoft Azure Blog — Introducing Phi-3: Redefining what's possible with SLMs](https://azure.microsoft.com/en-us/blog/introducing-phi-3-redefining-whats-possible-with-slms/)
+- [Hugging Face Blog — LLM Inference on Edge: A Fun and Easy Guide to run LLMs via React Native on your Phone](https://huggingface.co/blog/llm-inference-on-edge)
+- [Phi-3 Technical Report: A Highly Capable Language Model Locally on Your Phone (arXiv)](https://arxiv.org/abs/2404.14219)

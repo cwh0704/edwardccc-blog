@@ -119,3 +119,11 @@ GROUP BY table;
 ```
 
 如果物化视图目标表的 part 数持续上涨、`rows` 远大于预期的聚合行数，说明写入批次太碎或者后台合并跟不上，先查写入频率和分区数量，再考虑调整 `MergeTree` 合并参数。把物化视图当成一个需要自己维护状态的管道来设计，会比把它当成透明缓存少踩很多坑。
+
+## 参考文档
+
+- [ClickHouse Documentation — Incremental Materialized Views](https://clickhouse.com/docs/concepts/features/materialized-views/incremental-materialized-view)
+- [ClickHouse Documentation — AggregatingMergeTree](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/aggregatingmergetree)
+- [ClickHouse Documentation — Aggregate Function Combinators](https://clickhouse.com/docs/reference/functions/aggregate-functions/combinators)
+- [ClickHouse Blog — Using Materialized Views in ClickHouse](https://clickhouse.com/blog/using-materialized-views-in-clickhouse)
+- [Altinity Blog — ClickHouse Materialized Views Illuminated, Part 2](https://altinity.com/blog/clickhouse-materialized-views-illuminated-part-2)

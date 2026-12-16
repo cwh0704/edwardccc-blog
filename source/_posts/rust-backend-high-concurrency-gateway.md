@@ -140,3 +140,11 @@ panic 也要设防线：单个 Tokio 任务 panic 不会拖垮整个运行时，
 ## 取舍与落地建议
 
 Rust 网关的收益来自确定性的资源使用，但决定项目成败的是背压、分层超时、取消安全和可观测性这些工程细节，以及团队能否长期维护它。把 Rust 用在最需要稳定尾延迟和内存可控的数据面，同时接受它在编译和排障上的成本，是比全栈重写更常见也更容易成功的落点。
+
+## 参考文档
+
+- [Tokio 文档 — tokio::sync::Semaphore](https://docs.rs/tokio/latest/tokio/sync/struct.Semaphore.html)
+- [Tokio 文档 — tokio::select! 宏](https://docs.rs/tokio/latest/tokio/macro.select.html)
+- [Tokio 文档 — tokio::time::timeout](https://docs.rs/tokio/latest/tokio/time/fn.timeout.html)
+- [hyper 官方指南 — Getting Started with a Server](https://hyper.rs/guides/1/server/hello-world/)
+- [Tokio Blog — Reducing tail latencies with automatic cooperative task yielding](https://tokio.rs/blog/2020-04-preemption)

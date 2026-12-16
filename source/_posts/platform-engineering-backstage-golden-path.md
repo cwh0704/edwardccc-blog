@@ -111,3 +111,11 @@ spec:
 **插件贪多。** 每个插件都带来版本升级、权限配置和安全审查成本。上线初期只装目录、脚手架和 TechDocs，再挑一两个解决高频需求的监控或 Kubernetes 面板就够；其余入口先用文档链接顶着，等明确有人用再加。定制插件越多的平台，上游升级时越容易卡住。
 
 **别把黄金路径做成唯一路径。** 如果平台只接受“按模板来”，很快就会冒出绕过平台的影子流程。应该保留例外通道，记录模板满足不了的需求，用这些反馈迭代模板；同时把平台当产品运营，有值班、有反馈渠道、有版本节奏。Backstage 按月发布小版本，插件和核心框架都需要持续跟版本，没有稳定的专人投入时，先把服务目录、共享 CI 模板和文档规范做扎实，比急着上一个大而全的门户更划算。
+
+## 参考文档
+
+- [Backstage Software Catalog](https://backstage.io/docs/features/software-catalog/)
+- [Backstage Software Templates](https://backstage.io/docs/features/software-templates/)
+- [TechDocs Documentation](https://backstage.io/docs/features/techdocs/)
+- [The Backend System](https://backstage.io/docs/backend-system/)
+- [What the Heck is Backstage Anyway?](https://engineering.atspotify.com/2020/03/what-the-heck-is-backstage-anyway)

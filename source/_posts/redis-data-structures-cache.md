@@ -112,3 +112,11 @@ public Product getProduct(long id) {
 给 key 设置过期用 `EXPIRE`、`PEXPIRE`、`SET ... EX/PX` 等命令，到期的 key 通过访问时惰性删除加后台定期抽样删除，不需要扫描全库。如果没有显式设置过期，内存又达到 `maxmemory`，就会按 `maxmemory-policy` 淘汰：默认 `noeviction` 直接返回错误；`allkeys-lru` 在所有 key 里近似 LRU；`volatile-lru`、`volatile-ttl`、`volatile-random` 只淘汰设置了过期时间的 key；Redis 4.0 新增了 `allkeys-lfu` 和 `volatile-lfu`，用访问频率计数决定淘汰对象，对偶发批量扫描更不敏感，另外还有 `allkeys-random`。近似 LRU 通过采样 `maxmemory-samples`（默认 5）个 key 选择淘汰对象，并不维护完整链表。如果只配置 `volatile-*` 策略却忘了给缓存设置 TTL，表现就是内存满了但什么都淘汰不掉，写入开始报错。另外 `maxmemory` 的检查基于 Redis 自身统计的内存，持久化 fork 产生的写时复制、内存碎片等不会完全体现在这个数字里，容量规划仍要留余量。
 
 Redis 的命令执行主体是单线程，好处是模型简单、没有锁竞争，代价是一条慢命令会阻塞所有客户端。所以生产上禁止用 `KEYS *` 搜索 key，改用 `SCAN` 游标分批遍历；`SCAN` 在全量遍历期间可能返回重复元素，遍历过程中增删的 key 也可能出现遗漏或额外返回，需要按业务去重。遍历大 Hash 用 `HSCAN`，删除大 key 在 4.0 可以用 `UNLINK` 交给后台线程释放，之前只能尽量拆小或避免使用大 key。批量读写用 `MGET` 或 pipeline 减少网络往返，但一次 pipeline 也不要塞太多命令。把 Redis 当可靠消息队列也要慎重，`LPUSH` 加 `BRPOP` 取走即丢，消费者崩溃就丢消息；至少用 `RPOPLPUSH` 转到处理中列表，处理完再确认，核心业务消息还是交给带持久化和重投机制的专用消息队列更合适。
+
+## 参考文档
+
+- [Redis Docs — SET](https://redis.io/docs/latest/commands/set/)
+- [Redis Docs — OBJECT ENCODING](https://redis.io/docs/latest/commands/object-encoding/)
+- [Redis Docs — Redis sorted sets](https://redis.io/docs/latest/develop/data-types/sorted-sets/)
+- [Redis Docs — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/)
+- [Random notes on improving the Redis LRU algorithm — antirez](https://antirez.com/news/109)

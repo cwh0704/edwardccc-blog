@@ -108,3 +108,11 @@ async def stream_with_fallback(route, req, client, deadline_ms):
 对外暴露统一的请求和响应结构是对的，但“兼容 OpenAI 格式”不等于抹平差异：工具调用细节、token 计数、内容过滤、限流语义、JSON Schema 支持范围和缓存行为都不相同。规范化时保留一个受控的透传字段，把各目标的能力与限制写进配置，避免散落在 `if provider == ...` 分支里。响应中的 usage、finish reason 和错误码也要归一，上层才能统一做预算和重试。
 
 真正防锁定靠两件事：提示词、工具定义和评测集定期在至少两个供应商上回归，业务侧接受可配置的质量阈值；以及把路由、用量和成本数据留在自己手里，切换供应商时能算清楚迁移成本和效果差异。否则等到主供应商涨价、限流或调整模型退役时间，才发现只有一条路可走。
+
+## 参考文档
+
+- [LiteLLM Router — Load Balancing](https://docs.litellm.ai/docs/routing)
+- [LiteLLM Fallbacks (Provider Failover)](https://docs.litellm.ai/docs/proxy/reliability)
+- [Cloudflare AI Gateway — Fallbacks](https://developers.cloudflare.com/ai-gateway/configuration/fallbacks/)
+- [Claude Docs — Prompt Caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+- [Your LLM provider will go down, but you don’t have to](https://www.assembled.com/blog/your-llm-provider-will-go-down-but-you-dont-have-to)

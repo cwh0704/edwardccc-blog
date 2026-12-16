@@ -95,3 +95,11 @@ CREATE TABLE outbox_event (
 判断一个项目值不值得上 DDD，可以先看三个问题：业务里有没有复杂且必须原子维护的不变量？同一个概念在不同场景下是不是含义不同？领域专家愿不愿意一起把规则讲清楚？如果答案都是否，事务脚本通常就够了。
 
 决定做的话，顺序和写代码反过来：先做事件风暴或领域访谈，产出术语表、上下文映射和关键业务流程；再挑最核心的聚合写代码，用不变量驱动方法；然后补领域事件和事务发件箱；最后才按需要引入 CQRS、事件溯源或拆分服务。守住“一次事务只改一个聚合”的底线，比类名后缀是不是 Entity 重要得多。如果团队连一份认可的业务术语表都还没有，先别急着建 `DomainEventBus`。
+
+## 参考文档
+
+- [Martin Fowler — BoundedContext](https://martinfowler.com/bliki/BoundedContext.html)
+- [Martin Fowler — DDD_Aggregate](https://martinfowler.com/bliki/DDD_Aggregate.html)
+- [Microsoft Learn — Use Tactical DDD to Design Microservices](https://learn.microsoft.com/en-us/azure/architecture/microservices/model/tactical-domain-driven-design)
+- [microservices.io — Pattern: Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox.html)
+- [Microsoft Learn — Domain Events: Design and Implementation](https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/domain-events-design-implementation)

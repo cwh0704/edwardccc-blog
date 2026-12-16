@@ -68,3 +68,11 @@ cherry-pick 做的是把那次提交的 diff 重新应用到当前分支并生�
 本地提交改错了，`git reset --soft HEAD~1` 把提交撤回暂存区，`--mixed`（默认）撤回工作区但保留改动，`--hard` 连改动一起丢弃，只适合确定不要的本地内容。已经推到共享分支的提交不要 reset 后强推，用 `git revert` 生成一个反向提交，历史完整，别人拉取时也不会分叉。误删分支或误 reset 后，`git reflog` 记录了本地 HEAD 的移动轨迹，找到之前的提交哈希后用 `git checkout -b rescue <sha>` 就能恢复。切换分支前临时放不下的改动交给 `git stash`，未跟踪文件要加 `-u`；`git stash pop` 如果发生冲突，stash 记录不会自动删除，解决冲突后再手动 `git stash drop`。
 
 判断一个操作能不能做，只需要问一句：这些提交是不是已经推送到别人会拉取的分支上？没推送的本地历史可以随便整理；推送过的历史尽量用新增提交表达修正，revert 比 reset 安全。比记住命令更可靠的是工具层面的约束：共享分支开启保护禁止强推，合并通过 MR/PR 至少经过一次评审，CI 对每个合并请求跑构建和测试，这些限制比口头约定有效得多。
+
+## 参考文档
+
+- [Pro Git — Basic Branching and Merging](https://git-scm.com/book/en/v2/Git-Branching-Basic-Branching-and-Merging)
+- [Pro Git — Rebasing](https://git-scm.com/book/en/v2/Git-Branching-Rebasing)
+- [Git — git-cherry-pick Documentation](https://git-scm.com/docs/git-cherry-pick)
+- [Git — git-push Documentation](https://git-scm.com/docs/git-push)
+- [Atlassian Git Tutorial — Merging vs. Rebasing](https://www.atlassian.com/git/tutorials/merging-vs-rebasing)

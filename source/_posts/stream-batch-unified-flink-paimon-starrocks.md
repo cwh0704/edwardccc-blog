@@ -94,3 +94,11 @@ GROUP BY tenant_id, date_trunc('day', updated_at);
 - **成本**：保留多天快照和 changelog 会显著增加存储，按需设置 `snapshot.time-retained` 和分区过期；把 Paimon 当消息队列让很多任务高频流读也要评估读放大和对象存储请求费用。
 
 流批一体不是让一个组件包打天下：Kafka 继续做低延迟总线，Paimon 承担可更新的事实存储和快照回补，Flink 承担统一计算语义，StarRocks 承担服务化查询。按延迟和成本把数据分到合适的一层，比强行让所有链路走同一引擎更稳。
+
+## 参考文档
+
+- [Apache Paimon Documentation — Primary Key Table Overview](https://paimon.apache.org/docs/1.0/primary-key-table/overview/)
+- [Apache Paimon Documentation — CDC Ingestion Overview](https://paimon.apache.org/docs/1.0/cdc-ingestion/overview/)
+- [StarRocks Documentation — Paimon catalog](https://docs.starrocks.io/docs/data_source/catalog/paimon_catalog/)
+- [StarRocks Documentation — Asynchronous materialized views](https://docs.starrocks.io/docs/using_starrocks/async_mv/Materialized_view/)
+- [Alibaba Cloud Community — Using Apache Paimon + StarRocks High-speed Batch and Streaming Lakehouse Analysis](https://www.alibabacloud.com/blog/using-apache-paimon-%2B-starrocks-high-speed-batch-and-streaming-lakehouse-analysis_601103)

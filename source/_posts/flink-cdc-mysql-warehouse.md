@@ -112,3 +112,11 @@ Flink SQL 里的表结构在 `CREATE TABLE` 时就固定了。Flink CDC 2.x 的 
 - **账号与连接**：给连接池和重试留出余量，`connect.max-retries`、`connection.pool.size` 这类参数在源库抖动时的作用也要测试。
 
 Flink CDC 把 CDC 链路的门槛降低了很多，但“全量 + 增量”的状态比单纯消费 binlog 更复杂。把 MySQL 权限和位点保留、checkpoint 间隔、schema 变更流程这三件事定清楚，再用监控盯住位点延迟，基本就能稳定跑起来。
+
+## 参考文档
+
+- [Apache Flink CDC — MySQL CDC Connector](https://nightlies.apache.org/flink/flink-cdc-docs-stable/docs/connectors/flink-sources/mysql-cdc/)
+- [Flink 1.17 Documentation — Checkpoints](https://nightlies.apache.org/flink/flink-docs-release-1.17/docs/ops/state/checkpoints/)
+- [Flink 1.17 Documentation — Savepoints](https://nightlies.apache.org/flink/flink-docs-release-1.17/docs/ops/state/savepoints/)
+- [Debezium Documentation — MySQL Connector](https://debezium.io/documentation/reference/stable/connectors/mysql.html)
+- [Ververica Blog — The Release of Flink CDC v2.3](https://www.ververica.com/blog/the-release-of-flink-cdc-2-3)

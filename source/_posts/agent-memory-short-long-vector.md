@@ -91,3 +91,11 @@ LIMIT 6;
 给记忆系统配一套专门的评测用例：同一 slot 的新旧冲突、跨会话指代、过期事实是否被过滤、错误记忆是否被纠正、未来生效的事实是否提前覆盖当前值，这些用例比通用的问答评测更能暴露问题。还要允许用户查看和删除记忆，特别是在涉及个人信息时，提供“查看记忆”“忘记这条”的入口，比事后补救容易得多。
 
 记忆检索失败时要有降级策略。如果检索超时或向量库不可用，宁可只用短期上下文回答，也不要把未经验证的旧记忆拼进去。评价一个记忆系统，不能只看存了多少条，更要看该出现时能不能召回、过期的会不会继续干扰当前回答。
+
+## 参考文档
+
+- [MemGPT: Towards LLMs as Operating Systems](https://arxiv.org/abs/2310.08560)
+- [LangGraph Docs — Memory overview](https://docs.langchain.com/oss/python/concepts/memory)
+- [pgvector README — HNSW and Filtering](https://github.com/pgvector/pgvector/blob/master/README.md#hnsw)
+- [PostgreSQL 17 Documentation — Partial Indexes](https://www.postgresql.org/docs/17/indexes-partial.html)
+- [LangChain Blog — Launching Long-Term Memory Support in LangGraph](https://www.langchain.com/blog/launching-long-term-memory-support-in-langgraph)

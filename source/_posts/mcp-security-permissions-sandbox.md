@@ -95,3 +95,11 @@ def authorize(call, grant):
 最常见的误区是把提示词当安全控制，在系统提示里写一句“不要泄露敏感信息”就放心了，结果一个诱导性文件就能绕过。其次是审批流只看工具名不看参数，用户习惯性点同意，或者旧审批单可以复用到新参数上。再往后依次是：所有 Server 共用一把令牌、日志里明文记录完整参数和密钥、默认允许本地 Server 拥有全盘读写和联网权限、社区 Server 直接拉取 `latest` 镜像或未固定版本、信任工具注解里的只读标记。
 
 还有团队只关注读工具，忽略了写工具和“读 + 外发”组合带来的数据渗出；多 Server 场景下也要注意工具遮蔽，恶意描述可能诱导模型改动对另一个可信工具的使用方式。新接入的 Server 一律先按默认拒绝配置，只放开完成当前场景必需的几个工具，再根据审计数据逐步调整策略；宁可让审批多一点摩擦，也不要在最后一步才发现模型替你把数据带出了边界。
+
+## 参考文档
+
+- [MCP Security Best Practices](https://modelcontextprotocol.io/docs/2025-11-25/tutorials/security/security_best_practices)
+- [MCP Specification — Authorization](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)
+- [OWASP LLM01:2025 Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)
+- [Model Context Protocol has prompt injection security problems](https://simonwillison.net/2025/Apr/9/mcp-prompt-injection/)
+- [MCP Security Notification: Tool Poisoning Attacks](https://invariantlabs.ai/blog/mcp-security-notification-tool-poisoning-attacks)

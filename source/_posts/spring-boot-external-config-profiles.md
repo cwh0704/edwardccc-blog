@@ -103,3 +103,10 @@ management:
 启动时加 `--debug` 会打印自动配置条件评估报告，并把核心日志开到 debug；如果只想确认加载了哪些配置文件，可以单独把 `org.springframework.boot.context.config` 设为 DEBUG，启动日志会把每个候选位置和加载结果列出来。占位符没解析时会抛 `Could not resolve placeholder`，先看启动日志里生效的 profile 和加载位置，再核对键名与拼写。
 
 配置管理要让“什么环境用哪份配置、哪一层能覆盖哪一层”随时可查，不必把什么东西都塞进一个 yml。做到这一点，比背下所有优先级条目更有用。
+
+## 参考文档
+
+- [Spring Boot 2.1.x Reference — Externalized Configuration](https://docs.spring.io/spring-boot/docs/2.1.x/reference/html/boot-features-external-config.html)
+- [Spring Boot 2.1.x Reference — Profiles](https://docs.spring.io/spring-boot/docs/2.1.x/reference/html/boot-features-profiles.html)
+- [Spring Boot 2.1.x How-to — Properties and Configuration](https://docs.spring.io/spring-boot/docs/2.1.x/reference/html/howto-properties-and-configuration.html)
+- [Piotr's TechBlog — A Magic Around Spring Boot Externalized Configuration](https://piotrminkowski.com/2019/03/11/a-magic-around-spring-boot-externalized-configuration/)

@@ -107,3 +107,11 @@ System.exit(job.waitForCompletion(true) ? 0 : 1);
 - **fetch 失败**。日志里反复出现 fetch failure，通常不是单个 reduce 的问题，而是某个 map 节点磁盘或网络异常导致输出取不到，框架重跑 map 后依然失败时要检查节点健康和本地磁盘空间。
 
 到了 2020 年，日常的分析查询大多通过 Hive 或 Spark 提交到 YARN，直接手写 MapReduce 作业的场景已经不多，但 split 怎么切、shuffle 怎么排序落盘、reduce 为什么会拖尾，这些机制在更高层引擎里只是被封装了，并没有消失。先把 HDFS 和 MapReduce 的模型跑通，再排查上层作业慢或倾斜时，心里会有一张清晰的数据流图。
+
+## 参考文档
+
+- [Apache Hadoop 3.2.1 — HDFS Architecture](https://hadoop.apache.org/docs/r3.2.1/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html)
+- [Apache Hadoop 3.2.1 — MapReduce Tutorial](https://hadoop.apache.org/docs/r3.2.1/hadoop-mapreduce-client/hadoop-mapreduce-client-core/MapReduceTutorial.html)
+- [Apache Hadoop 3.2.1 — HDFS High Availability Using the Quorum Journal Manager](https://hadoop.apache.org/docs/r3.2.1/hadoop-project-dist/hadoop-hdfs/HDFSHighAvailabilityWithQJM.html)
+- [Apache Hadoop 3.2.1 — Hadoop Commands Guide](https://hadoop.apache.org/docs/r3.2.1/hadoop-project-dist/hadoop-common/CommandsManual.html)
+- [Cloudera Blog — Small Files, Big Foils: Addressing the Associated Metadata and Application Challenges](https://www.cloudera.com/blog/technical/small-files-big-foils-addressing-the-associated-metadata-and-application-challenges.html)

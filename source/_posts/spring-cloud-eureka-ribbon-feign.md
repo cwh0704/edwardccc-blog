@@ -118,3 +118,11 @@ public class InventoryFallbackFactory implements FallbackFactory<InventoryClient
 - **没有服务端负载均衡**：每个调用方都持有一份注册表，服务规模很大时内存和连接数会上升，小规模系统则比引入集中式代理简单。
 
 注册中心、负载均衡、声明式调用各司其职，但每加一层都带来超时、重试、缓存、降级的边界。上线前在测试环境把这些边界逐个验证清楚，比在线上升级版本后慢慢试错要省事得多。
+
+## 参考文档
+
+- [Spring Cloud Netflix — Service Discovery: Eureka Server](https://cloud.spring.io/spring-cloud-netflix/multi/multi_spring-cloud-eureka-server.html)
+- [Spring Cloud Netflix — Client Side Load Balancer: Ribbon](https://cloud.spring.io/spring-cloud-netflix/multi/multi_spring-cloud-ribbon.html)
+- [Spring Cloud OpenFeign 2.1.x Reference](https://cloud.spring.io/spring-cloud-openfeign/2.1.x/single/spring-cloud-openfeign.html)
+- [Part 1: Creating microservice using Spring Cloud, Eureka and Zuul](https://piotrminkowski.com/2017/02/05/part-1-creating-microservice-using-spring-cloud-eureka-and-zuul/)
+- [Using Netflix OSS + Spring Cloud Netflix: Part 1](https://dzone.com/articles/example-of-using-netflix-oss-spring-cloud-netflix)

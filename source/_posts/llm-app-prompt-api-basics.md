@@ -126,3 +126,11 @@ class LLMClient:
 同一个任务可以用不同模型分层：信息抽取、格式转换、简单分类用便宜且快的 `gpt-3.5-turbo`，复杂推理、长文档理解和质量要求高的场景再上 `gpt-4`。以 2023 年 5 月的接口价格为例，`gpt-3.5-turbo` 是每千 token 0.002 美元，`gpt-4` 8k 窗口输入 0.03、输出 0.06 美元，`gpt-4-32k` 是它的两倍；`gpt-4` 当时提供 8k 和 32k 两种上下文规格。模型之间价格和延迟差很多，先用小模型跑评估集，确认达不到要求再升级。长上下文并不意味着应该无脑塞满，输入越长费用越高，模型抓住关键信息的难度也越大。
 
 安全上有两条底线：一是不要把数据库密码、内部密钥、真实客户隐私写进 prompt 或日志；二是用户可控的文本和系统指令要在结构上分开，尤其是当用户输入会被拼进 system prompt 时，必须意识到 prompt 注入的风险。让模型执行的敏感动作（查库、调接口）在应用层再做权限校验，不能把 system 提示当成权限系统。入门阶段不需要复杂框架，把消息结构、token 预算、输出校验和错误分类这四件事做扎实，后面再加检索、工具调用或框架，都会顺很多。
+
+## 参考文档
+
+- [OpenAI Cookbook — How to format inputs to ChatGPT models](https://developers.openai.com/cookbook/examples/how_to_format_inputs_to_chatgpt_models)
+- [OpenAI API Reference — Create chat completion](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)
+- [OpenAI API Docs — Prompt engineering](https://developers.openai.com/api/docs/guides/prompt-engineering)
+- [OpenAI API Docs — Safety best practices](https://developers.openai.com/api/docs/guides/safety-best-practices)
+- [Simon Willison — Prompt injection: What's the worst that can happen?](https://simonwillison.net/2023/Apr/14/worst-that-can-happen/)

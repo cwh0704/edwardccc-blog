@@ -81,3 +81,11 @@ ADS 再按看板需要关联维度和计算比率，例如把 DWS 与 DIM 里的
 - **重跑与数据质量**：所有加工任务要能按分区幂等重跑（`INSERT OVERWRITE`），上游延迟时要有前置校验和补数机制；对主键唯一性、金额非负、行数波动设置稽核规则，比出问题后人工对数省事得多。
 
 分层本身不产生价值，它的价值来自稳定的边界和可信的口径。判断分层是否有效，可以看新增一个报表要改几层、改几处：如果每次都要从 ODS 重写一遍 SQL，说明公共汇总沉得不够；如果一处源表字段变动就要改十几个下游，说明边界没有守住。
+
+## 参考文档
+
+- [Alibaba Cloud DataWorks Documentation — Data Warehouse Layering](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-warehouse-layering)
+- [Alibaba Cloud MaxCompute Documentation — Data Warehouse Layers and Architecture](https://www.alibabacloud.com/help/en/maxcompute/user-guide/divide-a-data-warehouse-into-layers)
+- [Alibaba Cloud MaxCompute Documentation — Rules for Data Access Between Data Warehouse Layers](https://help.aliyun.com/en/maxcompute/user-guide/specify-the-principles-for-using-data-at-different-layers)
+- [Alibaba Cloud MaxCompute Documentation — Common Summary Fact Layer (DWS) Data Model](https://www.alibabacloud.com/help/en/maxcompute/user-guide/data-warehouse-service-layer)
+- [Kimball Group — A Dimensional Modeling Manifesto](https://www.kimballgroup.com/1997/08/a-dimensional-modeling-manifesto/)

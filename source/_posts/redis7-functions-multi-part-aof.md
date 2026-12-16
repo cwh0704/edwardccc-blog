@@ -115,3 +115,11 @@ aof-timestamp-enabled yes
 ## 什么时候值得上 Functions
 
 Functions 特别适合逻辑固定、被多处复用、要求原子性的操作，比如限流、基于版本号的 CAS、简单的计数聚合；如果脚本需要频繁调整、每次参数结构都不同，或者团队更习惯在应用层拼命令，继续用 `EVAL` 配合脚本管理也完全可行。Redis 7 的主要价值不是强制迁移，而是给出了更清晰的部署与持久化边界。上线前重点检查三件事：脚本是否只访问 `keys` 参数传入的 key、集群下每个主节点是否都加载了同一份函数库、备份恢复是否覆盖了 Multi-Part AOF 的整个目录并用 manifest 校验过。
+
+## 参考文档
+
+- [Redis Docs — Redis Functions](https://redis.io/docs/latest/develop/programmability/functions-intro/)
+- [Redis Docs — FCALL](https://redis.io/docs/latest/commands/fcall/)
+- [Redis Docs — ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/)
+- [Redis Docs — Redis Persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [Redis 7.0 Release Notes (00-RELEASENOTES)](https://github.com/redis/redis/blob/7.0/00-RELEASENOTES)

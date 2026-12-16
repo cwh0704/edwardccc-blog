@@ -110,3 +110,11 @@ kafka-leader-election.sh --bootstrap-server 127.0.0.1:9092 \
 迁移过程中最值得盯的指标是 UnderReplicatedPartitions（`kafka.server:type=ReplicaManager,name=UnderReplicatedPartitions`）、OfflinePartitionsCount、ISR 收缩事件、请求 p99 延迟、磁盘使用率和 Fetcher lag。如果 ISR 频繁收缩，先看 broker 磁盘是否被迁移流量打满、限速是否仍然过高，再看 `num.replica.fetchers` 是否不足，而不是继续提高迁移并发。`replica.fetch.max.bytes` 默认 1MB，如果 Topic 的 `max.message.bytes` 被调大，这个值也要一起调大，否则 Follower 拉不下大消息，会反复被踢出 ISR。`replica.lag.time.max.ms` 决定了副本多快被判定为落后，调大能减少抖动触发的 ISR 收缩，但也会让真正落后的副本更晚被剔除，需要结合 GC 暂停和网络抖动情况调整，不要照搬示例值。
 
 分区重分配没有一键回滚按钮，但可以提前保存 Current 分配方案作为回滚文件。迁移前想清楚目标分布，执行中控制速率，完成后校验均衡和 ISR，基本可以避免大部分事故。
+
+## 参考文档
+
+- [Apache Kafka 2.7 Documentation — Replication](https://kafka.apache.org/27/design/design/#replication)
+- [Apache Kafka 2.7 Documentation — Custom partition assignment and migration](https://kafka.apache.org/27/operations/basic-kafka-operations/#custom-partition-assignment-and-migration)
+- [KIP-73: Replication Quotas](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/65864833/KIP-73+Replication+Quotas)
+- [Hands-Free Kafka Replication: A Lesson in Operational Simplicity (Confluent Blog)](https://www.confluent.io/blog/hands-free-kafka-replication-a-lesson-in-operational-simplicity/)
+- [Scaling Kafka to 10+ GB/Second in Confluent Cloud (Confluent Blog)](https://www.confluent.io/blog/scaling-kafka-to-10-gb-per-second-in-confluent-cloud/)

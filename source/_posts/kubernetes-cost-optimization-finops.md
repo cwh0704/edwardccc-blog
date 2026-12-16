@@ -95,3 +95,11 @@ spec:
 配额不是越小越好。常见的误区是把 requests.cpu 配额压到和日常用量一样，结果发布时滚动更新多起一批 Pod 就被拒，只能临时提额度。配额应该覆盖“正常峰值 + 发布余量”的动态流程，而不是把配额当成本控制开关，否则团队会习惯性申请扩容，数据反而失真。
 
 治理节奏上，每周给各团队发成本与利用率看板，按应用展示成本趋势和低效项；对异常增长设告警，比如某命名空间单日成本环比翻倍；优化建议必须挂着负责人和有截止时间的事项，不能只发报告。衡量效果不要只看总账单，还要看单位成本，例如每万请求成本、每活跃用户成本，这样业务增长和浪费能被区分开。成本优化最大的坑是把资源压到影响稳定性，一次因为内存 limits 过窄导致的故障，损失远大于省下的机器钱，所以任何调低 requests 的动作都要配合压测和 SLO 观察，分批滚动，不要一次全改。
+
+## 参考文档
+
+- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
+- [Kubernetes — Pod Quality of Service Classes](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/)
+- [Vertical Pod Autoscaler — FAQ](https://github.com/kubernetes/autoscaler/blob/master/vertical-pod-autoscaler/docs/faq.md)
+- [FinOps Foundation — FinOps Phases](https://www.finops.org/framework/phases/)
+- [Google Cloud Blog — Kubernetes Requests vs Limits](https://cloud.google.com/blog/products/containers-kubernetes/kubernetes-best-practices-resource-requests-and-limits)

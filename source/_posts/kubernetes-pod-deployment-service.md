@@ -117,3 +117,12 @@ Java 应用尤其要注意容器内存感知。8u191 之前的 JDK 8 不读取 c
 每次遇到异常，先 `kubectl describe pod` 看 Events，大多数问题事件里已经写明了原因，比如镜像拉取失败、探针失败、调度资源不足或 OOMKilled；`kubectl logs -p` 看上一次崩溃前的日志，`kubectl top pod` 看当前用量（依赖 metrics-server），`kubectl get pod -o wide` 看节点与 IP。入门阶段把“控制器维持期望状态、Service 靠标签选后端、探针管流量与重启、resources 管调度与隔离”这四条吃透，再看 Ingress、ConfigMap/Secret 和 Helm 会顺畅很多。
 
 资源规划上，先给核心服务设置合理的 requests，再决定要不要设 limits；Java 服务按 limit 倒推 JVM 参数；探针只检查进程自身健康；Service 的标签选择器写进发布模板并做检查。把这些固定下来，比出事后再翻资料快得多。
+
+## 参考文档
+
+- [Kubernetes 文档 — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)
+- [Kubernetes 文档 — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+- [Kubernetes 文档 — Service](https://kubernetes.io/docs/concepts/services-networking/service/)
+- [Kubernetes 文档 — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
+- [Kubernetes 文档 — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
+- [Red Hat Blog — Kubernetes: A Pod's Life](https://www.redhat.com/en/blog/kubernetes-pods-life)

@@ -80,3 +80,11 @@ vllm serve /models/qwen-32b-awq \
 - 检查模型的上下文配置。`max_position_embeddings` 和 RoPE scaling 是否真的支持你要的长度，聊天模板是否和目标版本一致，否则会出现格式怪、答非所问的情况。
 - 记录 TTFT（首 token 延迟）和 TPOT（每输出 token 延迟）的 P95，而不只是平均值，长请求的尾部延迟才是用户体验的决定因素。
 - 量化前后用同一套评测集对比，确认业务可接受的退化边界，再决定是降一档量化还是加一张卡。
+
+## 参考文档
+
+- [vLLM Docs — Quantized KV Cache](https://docs.vllm.ai/en/v0.8.4/features/quantization/quantized_kvcache.html)
+- [vLLM Docs — AutoAWQ](https://docs.vllm.ai/en/v0.8.4/features/quantization/auto_awq.html)
+- [AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration](https://arxiv.org/abs/2306.00978)
+- [GPTQ: Accurate Post-Training Quantization for Generative Pretrained Transformers](https://arxiv.org/abs/2210.17323)
+- [Hugging Face Blog — Making LLMs even more accessible with bitsandbytes, 4-bit quantization and QLoRA](https://huggingface.co/blog/4bit-transformers-bitsandbytes)

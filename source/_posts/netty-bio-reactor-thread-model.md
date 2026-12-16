@@ -85,3 +85,11 @@ Netty 常说的“零拷贝”有两类。操作系统层面比如 `FileRegion` 
 排查超时类问题，先看 `workerGroup` 的线程是不是被某个 handler 里的同步调用卡住，线程栈里看到 `nioEventLoopGroup-x-y` 线程停在业务方法上基本就能确认；再检查解码器是否允许了过大的帧，或者对端发来超长数据把内存顶满。写回速度慢于读入速度时，出站缓冲区会持续增长，可以设置 `WriteBufferWaterMark` 并在 `channel.isWritable()` 为 false 时暂停读（`setAutoRead(false)`），把背压传回对端，而不是等内存耗尽。
 
 从 BIO 到 Netty，换来的是更少的线程和更高的连接密度，付出的是对回调式编程、线程边界和内存管理的理解成本。EventLoop 的串行模型、帧解码、ByteBuf 生命周期这三件事守住，大部分坑都能避开。
+
+## 参考文档
+
+- [Netty.docs — User guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html)
+- [Netty.docs — Reference counted objects](https://netty.io/wiki/reference-counted-objects.html)
+- [Netty 4.1 API — ChannelPipeline](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html)
+- [Netty 4.1 API — EventLoop](https://netty.io/4.1/api/io/netty/channel/EventLoop.html)
+- [Scalable IO in Java — Doug Lea](https://gee.cs.oswego.edu/dl/cpjslides/nio.pdf)

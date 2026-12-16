@@ -94,3 +94,11 @@ Kafka 只保证**分区内有序**。要保证同一订单的事件按顺序处�
 还有几类容易被忽略的坑：消费者遇到反序列化失败或业务永远处理不了的消息，会无限重试堵住整个分区，应该捕获后投递到重试 topic 或死信队列再提交位点；自动提交默认开启时，即使代码里没调用 commit，位点也在悄悄前进；Broker 的 `log.retention.*` 如果短于消费最长中断时间，消费者回来时 offset 已出界，又会被 `auto.offset.reset` 接管，选错就会跳过数据；重平衡期间消费会暂停，`max.poll.records` 不要一次调得太大，否则单批处理时间容易超过 `max.poll.interval.ms`。
 
 我的默认建议是：生产者开幂等、`acks=all`、副本数 3 加最小同步副本 2，消费者关自动提交、手动批量提交，并在业务侧用唯一键做幂等，这套组合提供有序的 at-least-once 和业务级去重，复杂度可控。只有在整条链路都在 Kafka 内部、且确实需要流式 exactly-once 时，才值得引入事务带来的额外延迟和运维负担。
+
+## 参考文档
+
+- [Apache Kafka Documentation: Design - Message Delivery Semantics](https://kafka.apache.org/44/design/design/#message-delivery-semantics)
+- [Apache Kafka Documentation: Producer Configs](https://kafka.apache.org/44/configuration/producer-configs/)
+- [Apache Kafka Documentation: Consumer Configs](https://kafka.apache.org/44/configuration/consumer-configs/)
+- [KIP-98: Exactly Once Delivery and Transactional Messaging](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/66854913/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging)
+- [Confluent Blog: Exactly-once Semantics is Possible](https://www.confluent.io/blog/exactly-once-semantics-are-possible-heres-how-apache-kafka-does-it/)

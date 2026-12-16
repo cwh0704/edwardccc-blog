@@ -107,3 +107,11 @@ try (Connection conn = dataSource.getConnection();
 ## 怎么选
 
 新项目基于 Spring Boot 2，直接用默认的 HikariCP 就够，配合 Micrometer 把 `hikaricp.connections.active`、`pending`、`timeout`、`acquire` 接入监控，排查时看指标和线程 dump 基本能定位。已经在用 Druid 的项目，如果重度依赖监控页面、慢 SQL 聚合或 `WallFilter` 做 SQL 审计，继续保留也有价值，但要按实例数重新核算连接池容量，并确认监控页权限配置到位。连接池层面最有效的优化往往不是换实现，而是把 `connection-timeout` 调短、把长事务拆掉、把借出连接的代码路径收窄；这些都做到之后，HikariCP 和 Druid 的差距远小于 SQL 本身的质量差距。
+
+## 参考文档
+
+- [HikariCP README — Configuration](https://github.com/brettwooldridge/HikariCP/blob/dev/README.md)
+- [HikariCP Wiki — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing)
+- [Druid Wiki — DruidDataSource 配置属性列表](https://github.com/alibaba/druid/wiki/DruidDataSource%E9%85%8D%E7%BD%AE%E5%B1%9E%E6%80%A7%E5%88%97%E8%A1%A8)
+- [Spring Boot 2.5 Reference — Connection Pool](https://docs.spring.io/spring-boot/docs/2.5.4/reference/htmlsingle/#features.sql.datasource.connection-pool)
+- [Baeldung — Introduction to HikariCP](https://www.baeldung.com/hikaricp#bd-configuring-connection-timeouts)

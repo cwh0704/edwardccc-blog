@@ -89,3 +89,11 @@ SHOW ENGINE INNODB STATUS\G
 输出里的 LATEST DETECTED DEADLOCK 会列出两个事务持有的锁、等待的锁和最终被回滚的事务，排查时对照锁类型和索引条件，基本能还原现场。InnoDB 检测到死锁会立即回滚代价较小的事务，通常按修改行数衡量。避免死锁的思路是固定加锁顺序、把事务拆短、不在事务内做远程调用、确保查询条件走索引，并给 `innodb_lock_wait_timeout` 设置合理值（默认 50 秒）；锁等待超时默认只回滚当前语句，不会回滚整个事务，除非开启 `innodb_rollback_on_timeout`，应用层要按失败重试处理。
 
 应用层不要依赖“先 count 再 insert”来保证唯一。普通 SELECT 是一致性读，不加锁，两个事务可能同时查到不存在，然后各自插入；即使换成加锁读，RR 的间隙锁也只是误打误撞地增加了互斥，并不能替代唯一约束。并发插入冲突和死锁的最终防线仍然是唯一索引。排查线上事务问题可以查 `information_schema.innodb_trx` 找运行时间很长的会话，确认是不是忘了提交，或者把远程调用、耗时查询包进了不必要的事务里。
+
+## 参考文档
+
+- [MySQL 8.0 Reference Manual — Transaction Isolation Levels](https://dev.mysql.com/doc/refman/8.0/en/innodb-transaction-isolation-levels.html)
+- [MySQL 8.0 Reference Manual — Consistent Nonlocking Reads](https://dev.mysql.com/doc/refman/8.0/en/innodb-consistent-read.html)
+- [MySQL 8.0 Reference Manual — InnoDB Locking](https://dev.mysql.com/doc/refman/8.0/en/innodb-locking.html)
+- [MySQL 8.0 Reference Manual — Deadlocks in InnoDB](https://dev.mysql.com/doc/refman/8.0/en/innodb-deadlocks.html)
+- [Percona Blog — MySQL Performance Implications: InnoDB Isolation Modes](https://www.percona.com/blog/mysql-performance-implications-of-innodb-isolation-modes/)

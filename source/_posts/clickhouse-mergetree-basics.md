@@ -95,3 +95,10 @@ WHERE order_id = 1001;
 **副本不是同步的。** ReplicatedMergeTree 默认异步复制，主副本写入成功不代表其他副本已经拿到数据。需要更强保证可以设置 `insert_quorum`，让写入等到至少指定数量的副本确认后再返回；需要读到已写入的数据时可以配合 `select_sequential_consistency`，代价是查询可能等到副本追平。
 
 ClickHouse 的定位很清晰：面向大宽表、追加写入为主、以聚合和扫描为核心负载的 OLAP 场景。把它当成“更快的 MySQL”去用，很容易在点查、更新和 JOIN 上撞墙。
+
+## 参考文档
+
+- [ClickHouse Documentation — MergeTree Table Engine](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/mergetree)
+- [ClickHouse Documentation — Custom Partitioning Key](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/custom-partitioning-key)
+- [Custom partitioning in ClickHouse 1.1.54310 (Altinity Blog)](https://altinity.com/blog/2017-11-8-custom-partitioning-in-clickhouse-1154310)
+- [Putting Things Where They Belong Using New TTL Moves (Altinity Blog)](https://altinity.com/blog/2020-3-23-putting-things-where-they-belong-using-new-ttl-moves)

@@ -124,3 +124,11 @@ cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntr
 开销方面，聚合在核内 map 中完成，计数本身不重，但事件触发频率决定代价。在每秒几万次调用的路径上挂 `tcp_sendmsg`，可能带来可观的额外延迟和丢事件，bpftrace 在环形缓冲区跟不上时会打印 `Lost N events` 警告，退出时汇总总丢失数，丢失比例高就说明结论不可靠。脚本里只保留需要的过滤条件，聚合 key 的基数要有限，像远端 IP 这种 key 最好配定时清空，否则长期运行会占满内存。调试完及时退出进程或者用 `timeout` 限定运行时间，不要把一次性脚本常驻在生产机器上；持续观测应该交给 node_exporter 的网络计数器、专门的 eBPF 指标采集器或服务网格的可观测组件。
 
 观测本身也要遵守变更管理：记录执行过的脚本和参数，避免在高峰期对高 QPS 路径做无过滤的 kprobe。eBPF 让内核变得可编程，但要控制好影响范围，尤其在生产环境里，先用小范围、短时间验证结论，再决定是否扩大观测面。
+
+## 参考文档
+
+- [bpftrace Reference Guide](https://github.com/bpftrace/bpftrace/blob/master/docs/reference_guide.md)
+- [Linux Kernel Documentation — Using the Linux Kernel Tracepoints](https://docs.kernel.org/trace/tracepoints.html)
+- [Linux Kernel Source — TCP Trace Events](https://github.com/torvalds/linux/blob/master/include/trace/events/tcp.h)
+- [capabilities(7) — Linux manual page](https://man7.org/linux/man-pages/man7/capabilities.7.html)
+- [Brendan Gregg — Learn eBPF Tracing: Tutorial and Examples](https://www.brendangregg.com/blog/2019-01-01/learn-ebpf-tracing.html)

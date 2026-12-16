@@ -93,3 +93,12 @@ WHERE sku = 'SKU-1001' AND count >= 1;
 ```
 
 这样即使锁在极端情况下失效，库存也不会扣成负数。分布式锁是性能优化和冲突管理手段，不是正确性的唯一保证；需要跨系统绝对互斥时，要么给操作配 fencing token 让存储层校验，要么回到单点串行化或数据库约束。
+
+## 参考文档
+
+- [Redis Docs — SET](https://redis.io/docs/latest/commands/set/)
+- [Redis Docs — Distributed Locks with Redis](https://redis.io/docs/latest/develop/clients/patterns/distributed-locks/)
+- [MySQL 8.0 Reference Manual — Locking Functions](https://dev.mysql.com/doc/refman/8.0/en/locking-functions.html)
+- [Apache ZooKeeper 3.4.13 Recipes — Locks](https://zookeeper.apache.org/doc/r3.4.13/recipes.html#sc_recipes_Locks)
+- [How to do distributed locking](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)
+- [Is Redlock safe?](https://antirez.com/news/101)

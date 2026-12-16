@@ -83,3 +83,11 @@ FlowRuleManager.register2Property(flowDs.getProperty());
 第三个坑是 `blockHandler` 和 `fallback` 的区别：前者只处理限流熔断抛出的 `BlockException`，方法签名要多一个 `BlockException` 参数且返回类型一致；后者处理业务异常。两者都配时，`BlockException` 会先走 `blockHandler`。基于注解的切面靠代理生效，同类内部自调用不会经过代理，规则同样会失效。
 
 Sentinel 上手很快，真正决定效果的是资源名统一、异常上报完整、规则只有一个数据源这三件事。限流阈值应该先用压测和下游容量倒推，再用匀速排队或预热做缓冲，规则配得再多也代替不了容量评估。
+
+## 参考文档
+
+- [Sentinel 文档 — 流量控制](https://sentinelguard.io/zh-cn/docs/flow-control.html)
+- [Sentinel 文档 — 熔断降级](https://sentinelguard.io/zh-cn/docs/circuit-breaking.html)
+- [Sentinel 文档 — 热点参数限流](https://sentinelguard.io/zh-cn/docs/parameter-flow-control.html)
+- [Sentinel 文档 — 动态规则扩展](https://sentinelguard.io/zh-cn/docs/dynamic-rule-configuration.html)
+- [sentinel 滑动窗口统计机制 — luoxn28](https://luoxn28.github.io/2019/06/29/sentinel-hua-dong-chuang-kou-tong-ji-ji-zhi/)

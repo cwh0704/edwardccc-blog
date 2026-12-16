@@ -85,3 +85,11 @@ MCP 不是安全沙箱。Server 返回的工具描述、资源内容和错误信
 几个工程细节值得提前注意。工具数量多、说明长会迅速消耗上下文，还会让模型选错工具；把粗粒度 SQL 工具拆成一堆细碎工具不一定更好，接口少而稳定、描述准确往往更实用。工具执行中的超时和取消要由 Host 控制，Server 卡住时不能让整个对话一直等；协议里有 `notifications/cancelled` 取消通知和带 `progressToken` 的 `notifications/progress` 进度通知，但客户端也要有自己的兜底超时。凭据不要通过命令行参数传递，子进程环境变量只注入必要的几个，避免把宿主的密钥全部暴露给第三方 Server。远程 SSE Server 要防止 SSRF 和跨租户会话串线，会话失效与重连策略要在客户端实现；stdio 场景下则要保证 stdout 干净，日志全部走 stderr。
 
 MCP 最大的价值在于复用：同一个内部数据查询服务写一次，就能被多个 Host 使用，而不是每做一个应用都重复定义工具。但如果只有一个应用、两三个固定工具，原生工具调用已经足够，引入 MCP 反而多一层进程和协议调试。先想清楚要解决的是复用和治理，还是只是赶一个协议潮流，再决定要不要引入。
+
+## 参考文档
+
+- [MCP Specification 2024-11-05 — Architecture](https://modelcontextprotocol.io/specification/2024-11-05/architecture)
+- [MCP Specification 2024-11-05 — Server Tools](https://modelcontextprotocol.io/specification/2024-11-05/server/tools)
+- [MCP Specification 2024-11-05 — Transports](https://modelcontextprotocol.io/specification/2024-11-05/basic/transports)
+- [Anthropic — Introducing the Model Context Protocol](https://www.anthropic.com/news/model-context-protocol)
+- [Simon Willison — Introducing the Model Context Protocol](https://simonwillison.net/2024/Nov/25/model-context-protocol/)

@@ -106,3 +106,11 @@ def evaluate(query_vecs, doc_vecs, doc_ids, labels, k=5):
 ## 选型时的默认路径
 
 如果重新搭一个中文为主、数据量中等的检索系统，默认候选可以定在 1024 到 1536 维左右，例如本地部署 bge-m3 或调用 text-embedding-3-small，先用 200 条以上真实查询做离线评测，确认 Recall@5、MRR、延迟和成本都能接受，再决定要不要增加维度或换商用模型。维度只是参数之一，把评测、索引版本管理和重建流程做扎实，比盲目追高维更值钱。
+
+## 参考文档
+
+- [OpenAI API — Vector Embeddings](https://developers.openai.com/api/docs/guides/embeddings)
+- [OpenAI — New Embedding Models and API Updates](https://openai.com/index/new-embedding-models-and-api-updates/)
+- [Hugging Face — BAAI/bge-m3 Model Card](https://huggingface.co/BAAI/bge-m3)
+- [Hugging Face Blog — MTEB: Massive Text Embedding Benchmark](https://huggingface.co/blog/mteb)
+- [arXiv — Matryoshka Representation Learning](https://arxiv.org/abs/2205.13147)

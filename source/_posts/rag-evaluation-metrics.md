@@ -92,3 +92,11 @@ def faithfulness(answer, contexts, question, call_llm):
 离线评测负责回归和上线门槛，线上反馈负责发现离线没覆盖的问题。线上可以看点赞点踩、引用展开率、追问率、转人工比例和延迟成本，并定期从低分会话和异常拒答样本里抽样，脱敏标注后加入测试集。要注意离线指标和线上满意度不一定强相关，比如忠实度提高了，但回答变得过于保守或冗长，用户可能更不满意。所以最好固定一批真实问题做人工盲评，把自动评分和人工判断的偏差记录下来。
 
 落地时有几个容易被忽略的边界：别为了让总分涨一点而过度拟合某个裁判模型；报告指标时带上样本量、类别和版本；把测试集、提示词和检索配置一起纳入版本管理；每次尽量只改一个变量，记录分块策略、检索参数和模型版本。RAG 评测更像一套监控系统，价值不在于给出一个漂亮的总分，而在于每次改动时能快速说清哪里变好了、哪里被弄坏了。
+
+## 参考文档
+
+- [Ragas Docs — Faithfulness](https://docs.ragas.io/en/v0.2.9/concepts/metrics/available_metrics/faithfulness/)
+- [Ragas Docs — Context Precision](https://docs.ragas.io/en/v0.2.9/concepts/metrics/available_metrics/context_precision/)
+- [Ragas Docs — Context Recall](https://docs.ragas.io/en/v0.2.9/concepts/metrics/available_metrics/context_recall/)
+- [RAGAS: Automated Evaluation of Retrieval Augmented Generation](https://arxiv.org/abs/2309.15217)
+- [Zilliz Blog — RAG Evaluation Using Ragas](https://zilliz.com/blog/rag-evaluation-using-ragas)

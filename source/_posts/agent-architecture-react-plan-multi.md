@@ -108,3 +108,11 @@ def run_agent(client, messages, tools, execute_tool,
 Agent 的评测不能只看最终答案对不对。任务成功率、工具选择是否正确、平均步数、无效调用比例、单任务成本、人工介入率和恢复成功率都应该进入报表。工具可以 mock，构造一批固定场景回放，覆盖工具超时、返回空结果、参数非法、上游格式变化等情况，改提示词或换模型时跑回归。真实流量里随机抽检失败轨迹，比只看平均成功率更有用。
 
 选型上更稳妥的顺序是：先做单 Agent 的 ReAct 循环，把工具定义、状态、预算、幂等和审计做扎实；任务长度确实超出短循环能力时，再引入显式的计划步骤和重规划；有验证器时才加 Reflection；只有权限、上下文或并行需求明确时才拆多 Agent。框架能帮忙管理图和检查点，但不会替你设计工具边界和失败恢复。Agent 稳不稳定，大部分取决于这些朴素的工程约束，而不是用了多少种模式。
+
+## 参考文档
+
+- [ReAct: Synergizing Reasoning and Acting in Language Models](https://arxiv.org/abs/2210.03629)
+- [Reflexion: Language Agents with Verbal Reinforcement Learning](https://arxiv.org/abs/2303.11366)
+- [Anthropic — Building effective agents](https://www.anthropic.com/research/building-effective-agents)
+- [LangChain Docs — Multi-agent](https://docs.langchain.com/oss/python/langchain/multi-agent)
+- [LangChain Blog — Plan-and-Execute Agents](https://www.langchain.com/blog/plan-and-execute-agents)

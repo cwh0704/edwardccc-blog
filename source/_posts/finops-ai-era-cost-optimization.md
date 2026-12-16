@@ -104,3 +104,11 @@ FinOps 还需要固定的节奏：每周发布按团队和产品的成本看板�
 - **不要忽略存储与网络**：向量索引、模型权重、日志留存和跨区流量常常是小刀割肉式的长期支出，且比 GPU 更难被人注意到。
 
 AI 时代的 FinOps，本质上是把工程系统和财务语言接起来。每次请求、每张 GPU、每个索引都能被归因到具体的人和业务，优化才有讨论基础；单位成本和质量、延迟一起被度量，成本优化才不会沦为只看数字的短期运动。
+
+## 参考文档
+
+- [FinOps Framework — Allocation Capability](https://www.finops.org/framework/capabilities/allocation/)
+- [FinOps Foundation — AI FinOps Overview: Managing AI Cost and Usage](https://www.finops.org/wg/finops-for-ai-overview/)
+- [FinOps Foundation — Optimizing GenAI Usage: A FinOps Perspective on Cost, Performance, and Efficiency](https://www.finops.org/wg/optimizing-genai-usage/)
+- [Kubernetes 文档 — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
+- [vLLM 文档 — Metrics](https://docs.vllm.ai/en/latest/design/metrics.html)

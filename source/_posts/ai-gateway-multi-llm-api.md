@@ -105,3 +105,11 @@ token 配额比请求数限流难得多。请求到达时输出长度未知，�
 缓存要克制。精确匹配缓存可以按租户、模型、消息内容、temperature、工具定义等字段做键，适合固定问答或模板化场景；语义缓存看起来省 token，但在业务问答里很容易把相近问题的错误答案复用出去，风险大，除非有严格的命中阈值和人工抽检。任何缓存都要按租户隔离，带用户隐私或实时数据的请求不应缓存。日志和审计同样要处理隐私，默认只记摘要、token、延迟和请求 id，完整内容按需加密留存并设置短生命周期。
 
 还有一类容易被忽略的问题是模型差异带来的隐性兼容。不同供应商对 system 消息的位置、工具调用参数、JSON 输出模式和最大上下文的处理不一样，网关做协议转换时稍不注意就会改变行为。比较稳妥的做法是给每个路由别名配一组固定的契约测试，模型或配置变更后自动跑一遍，再配合按供应商统计的 TTFT、错误率和单次成本看板。网关的价值是让切换模型和降级变成配置问题，但它不能替代对模型能力的评估，也不能为了统一接口而藏掉上游真实的错误。
+
+## 参考文档
+
+- [LiteLLM Docs — Fallbacks (Provider Failover)](https://docs.litellm.ai/docs/proxy/reliability)
+- [LiteLLM Docs — Router - Load Balancing](https://docs.litellm.ai/docs/routing)
+- [LiteLLM Docs — Virtual Keys](https://docs.litellm.ai/docs/proxy/virtual_keys)
+- [OpenAI API Docs — Error Codes](https://developers.openai.com/api/docs/guides/error-codes)
+- [Kong Blog — Kong AI Gateway Goes GA, New Capabilities Added](https://konghq.com/blog/product-releases/ai-gateway-goes-ga)

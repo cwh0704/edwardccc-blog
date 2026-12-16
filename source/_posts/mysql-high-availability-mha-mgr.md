@@ -87,3 +87,11 @@ orchestrator-client -c relocate -i db-3:3306 -d db-2:3306
 新建 MySQL 8.0 集群且能接受单主模式和多数派网络要求，优先用 InnoDB Cluster（MGR + Shell + Router），把选主和路由交给官方组合；已有异步或半同步主从架构、需要处理复杂拓扑和中间节点故障的，用 Orchestrator 配合 fencing、GTID 和半同步，注意只保留一套自动切换入口，不要让它和 Shell 或其他平台同时控制同一组实例；MHA 仅用于存量过渡。
 
 无论选哪种，落地时都要盯紧几件事：半同步状态和复制延迟要有告警，不能让自动切换选到落后太多的节点；备份从从库做并记录 GTID，恢复时要处理好 GTID 冲突；读写分离的读流量要能感知延迟；定期做故障演练，模拟主库断电、网络分区和从库故障，验证 VIP、连接池重连和候选节点规则。高可用追求的是切换可预期、数据损失可度量、故障后能验证，不必执着于“永远不切”。
+
+## 参考文档
+
+- [MySQL 8.0 Reference Manual — Group Replication](https://dev.mysql.com/doc/refman/8.0/en/group-replication.html)
+- [MySQL 8.0 Reference Manual — Semisynchronous Replication](https://dev.mysql.com/doc/refman/8.0/en/replication-semisync.html)
+- [MySQL 8.0 Reference Manual — Replication with Global Transaction Identifiers](https://dev.mysql.com/doc/refman/8.0/en/replication-gtids.html)
+- [Orchestrator Documentation — Topology Recovery](https://github.com/openark/orchestrator/blob/master/docs/topology-recovery.md)
+- [GitHub Blog — MySQL High Availability at GitHub](https://blog.github.com/engineering/infrastructure/mysql-high-availability-at-github/)

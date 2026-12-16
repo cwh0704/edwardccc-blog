@@ -118,3 +118,11 @@ required_evidence:
 ```
 
 技术选型考验的终究是判断力：知道哪些问题值得用新工具解决，哪些只是看起来酷；知道什么时候该快速试错，什么时候必须谨慎。把评估过程显式化，目的是让团队对风险和代价有共同认知，同时不会刻意拖慢决定，也给未来的自己留下可追溯的依据。
+
+## 参考文档
+
+- [AWS Well-Architected Framework](https://docs.aws.amazon.com/wellarchitected/latest/framework/framework.html)
+- [UK Government — Technology Code of Practice](https://www.gov.uk/guidance/the-technology-code-of-practice)
+- [Martin Fowler — Architecture Decision Record](https://martinfowler.com/bliki/ArchitectureDecisionRecord.html)
+- [Cognitect Blog — Documenting Architecture Decisions](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions)
+- [InfoQ — A Simple Framework for Architectural Decisions](https://www.infoq.com/articles/framework-architectural-decisions/)

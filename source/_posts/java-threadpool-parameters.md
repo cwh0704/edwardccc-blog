@@ -72,3 +72,11 @@ Future<?> future = pool.submit(() -> {
 监控方面至少关注活跃线程数、池大小、队列长度、已完成任务数和拒绝次数。队列持续增长说明消费能力不足，是雪崩前的信号；可以用 `getActiveCount()`、`getPoolSize()`、`getQueue().size()`、`getCompletedTaskCount()` 定时上报，或者通过 JMX、指标库采集。`ThreadPoolExecutor` 没有现成的拒绝计数 getter，需要在自定义 `RejectedExecutionHandler` 或重写 `rejectedExecution` 里累加；`getLargestPoolSize()` 能看出历史峰值是否接近上限。线程池也应按业务隔离：慢请求和快请求混在同一个池里，慢任务会把池占满，快任务只能排队，这就是舱壁隔离的思路。所有任务都往一个池里递归提交还要特别小心，父任务占着线程等子任务，而子任务在队列里排不到线程，池再大也会死锁。
 
 线程池里的线程会被复用，任务里设置的 `ThreadLocal` 值如果不在 `finally` 里清理，会被下一个任务读到，还可能持有大对象造成泄漏。应用关闭时调用 `shutdown()` 停止接收新任务，配合 `awaitTermination` 等待已提交任务完成并设置超时，紧急情况再 `shutdownNow()`，它会尝试中断工作线程并把队列里未执行的任务作为列表返回，但无法保证响应缓慢或忽略中断的任务立刻停止。
+
+## 参考文档
+
+- [ThreadPoolExecutor (Java Platform SE 8)](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ThreadPoolExecutor.html)
+- [Executors (Java Platform SE 8)](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/Executors.html)
+- [RejectedExecutionHandler (Java Platform SE 8)](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/RejectedExecutionHandler.html)
+- [ExecutorService (Java Platform SE 8)](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ExecutorService.html)
+- [Java ThreadPoolExecutor internals — Deepak Vadgama](https://deepakvadgama.com/blog/java-executor-internals/)

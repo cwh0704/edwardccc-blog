@@ -88,3 +88,11 @@ static String bucketKey(long userId, String field) {
 第二个坑是把大 Key 拆分后破坏了原有原子性：原本一个 `HSET`、`HMSET` 或 Lua 脚本操作的字段分散到多个 Key，就需要重新设计批量更新和一致性，不能盲目拆。Cluster 模式下多 Key 操作还要求同 slot，拆法要在“分散压力”和“操作原子”之间明确选择。
 
 第三个坑是热 Key 的发现滞后。业务突发（比如整点秒杀、活动推送）出现前并没有访问统计数据可依，临时靠 `--hotkeys` 往往来不及，需要在业务侧对已知热点维度做白名单预热和本地缓存兜底。监控上除了看实例 CPU，还应关注每个分片的 QPS、网络出入流量、`INFO commandstats` 的单命令耗时、复制延迟和客户端超时率，才能把大 Key 与热 Key 从“整体慢”里分离出来。大 Key 治理的核心是把单次操作和内存释放拆小，热 Key 治理的核心是把读压力从单个分片摊开，前者改数据布局，后者改流量路径。
+
+## 参考文档
+
+- [Redis Docs — Diagnosing Latency Issues](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)
+- [Redis Docs — SCAN Command](https://redis.io/docs/latest/commands/scan/)
+- [Redis Docs — UNLINK Command](https://redis.io/docs/latest/commands/unlink/)
+- [Redis Blog — The Little-Known Feature of Redis 4.0 That Will Speed Up Your Applications](https://redis.io/blog/the-little-known-feature-of-redis-4-0-that-will-speed-up-your-applications/)
+- [Alibaba Cloud Community — A Detailed Explanation of the Detection and Processing of BigKey and HotKey in Redis](https://www.alibabacloud.com/blog/a-detailed-explanation-of-the-detection-and-processing-of-bigkey-and-hotkey-in-redis_598143)

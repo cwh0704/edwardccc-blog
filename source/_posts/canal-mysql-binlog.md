@@ -121,3 +121,11 @@ grep 'CHANGE MASTER TO' product_base.sql
 `--single-transaction` 在 InnoDB 下提供一致性快照，`--master-data=2` 会短暂加全局读锁记录位点，并把位点以注释形式写进备份文件。把快照导入下游后，再让 Canal 从这个位点开始消费增量，两者在理论上能接上：快照反映的是位点时刻的状态，之后的变更由 binlog 补齐。实际要注意：导出窗口内避免 DDL；快照导完到消费端正常跟上之间产生的早期增量消息要和全量导入的写入做好幂等，最好按主键版本号比较，避免旧快照覆盖新增量，或者全量导入期间暂停消费、导入完成后从快照位点继续追；开启 GTID 时备份文件默认还会带上 `SET @@GLOBAL.GTID_PURGED`，导入前要确认目标库的 `gtid_executed` 状态匹配，否则用 `--set-gtid-purged=OFF` 并手工处理起点。如果 Canal 配置了 GTID 模式，起点可以直接用 `canal.instance.master.gtid` 指定，省去文件位点名和偏移量的换算。
 
 相比业务双写，监听 binlog 解耦了写路径、能覆盖所有改库方式，代价是多了一套需要监控的中间链路和最终一致的延迟；对搜索索引、缓存失效、数据仓库这类允许秒级延迟的场景，这套取舍非常划算，而对需要强一致的交易主流程，仍然应该以数据库本身为准。
+
+## 参考文档
+
+- [Canal Wiki: Introduction](https://github.com/alibaba/canal/wiki/Introduction)
+- [Canal Wiki: ClientExample](https://github.com/alibaba/canal/wiki/ClientExample)
+- [Canal Wiki: QuickStart](https://github.com/alibaba/canal/wiki/QuickStart)
+- [MySQL 8.0 Reference Manual: The Binary Log](https://dev.mysql.com/doc/refman/8.0/en/binary-log.html)
+- [Perkins4j2 的技术博客: Canal 日志增量订阅和消费](https://perkins4j2.github.io/posts/53545/)

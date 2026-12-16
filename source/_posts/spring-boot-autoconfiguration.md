@@ -97,3 +97,11 @@ com.example.sms.autoconfigure.SmsAutoConfiguration
 自动配置不生效时，先打开调试开关：启动参数加 `--debug`，或者在 `application.properties` 里设置 `debug=true`。启动日志会打印 condition evaluation report，分为 Positive matches、Negative matches、Exclusions、Unconditional classes 几部分，能直接看到某个自动配置类为什么没匹配：缺类、属性不匹配，还是容器里已经存在同类型 Bean。临时排除某个自动配置可以用 `@SpringBootApplication(exclude = DataSourceAutoConfiguration.class)` 或配置 `spring.autoconfigure.exclude`。
 
 其它常见问题包括：`spring.factories` 的 key 拼错或者文件不在 `META-INF` 下，导致类根本没被发现；自己写的自动配置类没有登记到 `spring.factories`，却恰好位于启动类扫描的包下，会被当成普通 `@Configuration` 直接生效，看起来像自动配置在起作用（登记过的自动配置类会被 `AutoConfigurationExcludeFilter` 从组件扫描中过滤掉，不会重复注册）；覆盖第三方 Bean 时只加了自己的实现，没有确认对方是否带 `@ConditionalOnMissingBean`，可能出现两个同类型 Bean 注入冲突；配置项前缀写错或类型不匹配时，属性绑定不一定报错，可能悄悄保持默认值，让条件判断走向反面。按“发现配置类、条件匹配、属性绑定”三步排查，比死记哪个 starter 包含什么更有效。
+
+## 参考文档
+
+- [Spring Boot 1.5.10 Reference Guide — Auto-configuration](https://docs.spring.io/spring-boot/docs/1.5.10.RELEASE/reference/html/using-boot-auto-configuration.html)
+- [Spring Boot 1.5.10 Reference Guide — Creating your own auto-configuration](https://docs.spring.io/spring-boot/docs/1.5.10.RELEASE/reference/html/boot-features-developing-auto-configuration.html)
+- [Spring Framework 4.3 Reference — Conditionally include @Configuration classes or @Bean methods](https://docs.spring.io/spring-framework/docs/4.3.x/spring-framework-reference/html/beans.html#beans-java-conditional)
+- [Designing your own Spring Boot starter – part 1 — Nicolas Fränkel](https://blog.frankel.ch/designing-your-own-spring-boot-starter/1/)
+- [Get along with your Spring Boot Starter — Grzegorz Poznachowski](https://blog.poznachowski.pl/posts/get-along-with-your-spring-boot-starter/)

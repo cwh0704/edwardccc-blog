@@ -116,3 +116,11 @@ GPU 推理扩容最慢的环节往往不是调度，而是镜像拉取、模型�
 - **监控要覆盖两层**：只盯 Pod 数量和 GPU 利用率不够，还要看 Serve 队列时间、TTFT、每副本进行中请求数、Ray worker 驱逐次数和缩容导致的请求中断率。
 
 弹性扩缩容的目标不是把 GPU 吃满，而是在延迟 SLO 和资源成本之间找平衡。先保证最小副本能撑住日常流量，再用排队指标驱动 Serve 和 Ray 层扩副本，最后用节点预热和镜像缓存解决冷启动；每一步都验证端到端 TTFT 和单位 token 成本，比一上来就调 HPA 参数靠谱得多。
+
+## 参考文档
+
+- [Ray Documentation — KubeRay Autoscaling](https://docs.ray.io/en/latest/kuberay/user-guides/configuring-autoscaling.html)
+- [Ray Documentation — Deploy Ray Serve Applications](https://docs.ray.io/en/latest/kuberay/user-guides/rayservice.html)
+- [Ray Documentation — Ray Serve Autoscaling](https://docs.ray.io/en/latest/serve/autoscaling-guide.html)
+- [Kubernetes Documentation — Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/)
+- [Anyscale Blog — Introducing KubeRay v1.4](https://www.anyscale.com/blog/kuberay-v1-4)

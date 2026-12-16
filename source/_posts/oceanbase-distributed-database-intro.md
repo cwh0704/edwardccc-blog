@@ -91,3 +91,11 @@ SHOW VARIABLES LIKE '%timeout%';
 连接池获取连接后的校验 SQL 用 `SELECT 1` 即可；如果有依赖 MySQL 特定 session 变量初始化的 ORM，比如修改 `sql_mode`、字符集或时区，建议在连接池初始化时显式执行并验证。超时设置也不要照搬 MySQL 的值，批量导入或大查询很容易先撞上 `ob_query_timeout`。
 
 运维层面，OceanBase 把节点、租户资源规格、副本位置和合并策略都作为一等概念。磁盘水位、MemTable 内存比例、合并窗口、日志盘容量直接影响写入稳定性，和单机 MySQL 只看数据盘不是一回事；合并期间 CPU 和 IO 会上升，大表多的集群要避开业务高峰安排合并。它适合对多副本强一致、水平扩展和国产化兼容有明确要求的核心 OLTP 场景；如果只是普通 Web 业务，单机 MySQL 加半同步复制已经够用，引入 OceanBase 带来的学习成本和运维成本未必划算。兼容性做得再好，迁移决策也应该建立在真实 SQL 回放和压测结果上，而不是语法能跑通就签收。
+
+## 参考文档
+
+- [OceanBase Database V3.2.3 — MySQL 兼容性对比](https://www.oceanbase.com/docs/enterprise-oceanbase-database-cn-10000000000354623)
+- [OceanBase Database V4.1.0 — 数据库连接和路由概述](https://www.oceanbase.com/docs/common-oceanbase-database-cn-10000000001698970)
+- [OceanBase Database — System Architecture](https://docs.oceanbase.com/oceanbase-database/V4.6.0-system-architecture)
+- [OceanBase Database — Paxos Protocol](https://docs.oceanbase.com/oceanbase-database/V4.6.0-paxos-protocol)
+- [OceanBase 社区博客 — 实战教程第四章4.1：OceanBase 的 MySQL 兼容性简介](https://open.oceanbase.com/blog/8600173)

@@ -106,3 +106,11 @@ Pulsar 要盯 Bookie 磁盘水位、ledger 复制延迟和 Broker 读缓存，Bo
 RocketMQ 的共享 CommitLog 让磁盘 IO 更平稳，但热点 topic 的消费堆积、索引文件膨胀也会拖慢定位；顺序消息重试时会阻塞同队列后续消息，必须配合告警、重试上限和死信处理。定时消息依赖 Broker 内部定时存储，升级或迁移集群时要确认定时消息的状态兼容。
 
 建议尽量统一到一种核心 MQ，减少团队要掌握的故障模型；如果确实同时有流处理和业务消息，可以按“Kafka 做数据管道、RocketMQ 做业务消息”的边界划分。选型文档里写清每个决定的取舍和退出成本，比只列功能对比表更有价值；换消息中间件比换缓存难得多，前期多花两周做压测和故障演练，远比上线后返工便宜。
+
+## 参考文档
+
+- [Apache Kafka 3.8 Documentation — Design](https://kafka.apache.org/38/design)
+- [Apache Pulsar 3.3 Documentation — Messaging](https://pulsar.apache.org/docs/3.3.x/concepts-messaging/)
+- [Apache RocketMQ 5.x Documentation — Delay Message](https://rocketmq.apache.org/docs/featureBehavior/02delaymessage/)
+- [Apache RocketMQ 5.x Documentation — Transaction Message](https://rocketmq.apache.org/docs/featureBehavior/04transactionmessage/)
+- [StreamNative Blog — How Pulsar's architecture delivers better performance than Kafka](https://streamnative.io/blog/how-pulsars-architecture-delivers-better-performance-than-kafka)

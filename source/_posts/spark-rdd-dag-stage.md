@@ -61,3 +61,11 @@ Shuffle 要把 map 端结果写成本地临时文件，再通过网络传给 red
 - **`mapPartitions` 的陷阱**：适合复用数据库连接、批量初始化资源，但一个分区对应一个迭代器，只能消费一次；失败重试会重新执行整个分区的函数，外部副作用要幂等；分区很大时一次性物化整个迭代器还会带来内存峰值。
 
 RDD 的优势是控制粒度细，适合非结构化数据清洗和需要自定义分区、自定义算子的场景；但日常的统计分析，用 DataFrame/Spark SQL 让优化器做列裁剪和谓词下推，通常比手写 RDD 更省心。下一篇文章会从执行计划的角度看 Spark SQL 是怎么把一条 SQL 变成可执行任务的。
+
+## 参考文档
+
+- [Spark 3.0.1 Documentation — RDD Programming Guide](https://archive.apache.org/dist/spark/docs/3.0.1/rdd-programming-guide.html)
+- [Spark 3.0.1 Documentation — Job Scheduling](https://archive.apache.org/dist/spark/docs/3.0.1/job-scheduling.html)
+- [Spark 3.0.1 Documentation — Tuning Spark](https://archive.apache.org/dist/spark/docs/3.0.1/tuning.html)
+- [Apache Spark: core concepts, architecture and internals](https://datastrophic.io/core-concepts-architecture-and-internals-of-apache-spark/#splitting-dag-into-stages)
+- [Understanding Apache Spark Shuffle](https://www.philipp-brunenberg.de/entries/understanding-spark-shuffle.html)

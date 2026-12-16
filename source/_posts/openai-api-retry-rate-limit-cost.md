@@ -132,3 +132,10 @@ llm:
 工程化最后一步是让成本和质量可见。每次调用至少记录：功能标识、模型、输入和输出 token、耗时、重试次数、状态码、`finish_reason`、服务端返回的 request id。不要默认把完整 prompt 和回答落盘，里面可能有用户隐私，调试日志要采样并脱敏。监控面板至少关注四类指标：429 比例、重试比例与最终失败率、P95/P99 延迟、按功能拆分的每日 token 和折算费用。给每日预算设告警，同时也监控 `finish_reason=length` 的比例，它偏高说明 `max_tokens` 不够或模型没有按预期结束，用户体验已经在受损。
 
 线上稳定运行一段时间后，比调小重试次数更有价值的是回看失败样本：哪些 429 是因为并发没限住，哪些超时是因为输出太长，哪些费用来自无效的历史重发。把这些原因逐个消掉，比任何单一参数都更有效。
+
+## 参考文档
+
+- [OpenAI API Docs — Rate limits](https://developers.openai.com/api/docs/guides/rate-limits)
+- [OpenAI API Docs — Error codes](https://developers.openai.com/api/docs/guides/error-codes)
+- [OpenAI Cookbook — How to handle rate limits](https://github.com/openai/openai-cookbook/blob/main/examples/How_to_handle_rate_limits.ipynb)
+- [AWS Architecture Blog — Exponential Backoff And Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/)

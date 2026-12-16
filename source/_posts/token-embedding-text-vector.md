@@ -113,3 +113,11 @@ LIMIT 5;
 - 检索内容不可信。检索到的文档可能包含过期信息甚至恶意指令。拼接进提示词时要明确区分“检索到的内容”和“系统指令”，不要把文档内容直接当作可执行的要求。
 
 把 Token、向量和索引这三层分开理解后，语义检索就从“调个接口”变成了可度量的工程问题：切块有指标，召回可评估，模型版本可追踪，费用和延迟也可控。固定好切块与 Token 预算、模型版本和评估集，再调 HNSW 参数，后面的问答效果才有稳定的地基。
+
+## 参考文档
+
+- [OpenAI API — Vector embeddings](https://developers.openai.com/api/docs/guides/embeddings)
+- [tiktoken README](https://github.com/openai/tiktoken/blob/main/README.md)
+- [pgvector README](https://github.com/pgvector/pgvector/blob/master/README.md)
+- [Supabase Docs — pgvector: Embeddings and vector similarity](https://supabase.com/docs/guides/database/extensions/pgvector)
+- [Supabase Blog — Storing OpenAI embeddings in Postgres with pgvector](https://supabase.com/blog/openai-embeddings-postgres-vector)

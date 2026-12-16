@@ -90,3 +90,11 @@ public class RefundRecordService {
 - 用 `TransactionTemplate` 在测试里执行一段会抛异常的写入，确认事务管理器和数据源配置正确，再排查业务代码。
 
 更关键的是把事务边界想清楚：事务只覆盖一次数据库连接上的本地操作，发 MQ 消息、调远程接口、写 Redis 都不在事务里。数据库回滚了，消息可能已经发出去了。这类跨系统一致性要靠本地消息表、重试、补偿或对账来解决，多标一个注解解决不了。
+
+## 参考文档
+
+- [Spring Framework 5.0.x Reference — Understanding AOP Proxies](https://docs.spring.io/spring-framework/docs/5.0.8.RELEASE/spring-framework-reference/core.html#aop-understanding-aop-proxies)
+- [Spring Framework 5.0.x Reference — Using @Transactional](https://docs.spring.io/spring-framework/docs/5.0.8.RELEASE/spring-framework-reference/data-access.html#transaction-declarative-annotations)
+- [Spring Framework 5.0.x Reference — @Transactional Settings](https://docs.spring.io/spring-framework/docs/5.0.8.RELEASE/spring-framework-reference/data-access.html#transaction-declarative-attransactional-settings)
+- [Spring Framework 5.0.x Reference — Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/docs/5.0.8.RELEASE/spring-framework-reference/data-access.html#transaction-declarative-rolling-back)
+- [Scary pitfalls when using Spring annotation based transactions](https://www.bitbreeds.com/Blog/scary-pitfalls-when-using-spring-annotation-based-transactions/)

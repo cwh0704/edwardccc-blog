@@ -101,3 +101,11 @@ try {
 虚拟线程适合大量并发、请求时间主要花在等待 IO、且瓶颈可以通过水平扩展解决的服务，比如聚合多个下游接口的 BFF、网关类接口。对以 CPU 计算为主，或者数据库本身已经饱和的服务，收益非常有限。另外，`CompletableFuture.supplyAsync` 不传执行器时用的是公共 ForkJoinPool，`parallelStream` 也仍然是平台线程并行，这些路径不会因为你打开了 Boot 开关就自动虚拟线程化，需要显式传入虚拟线程执行器。
 
 比较稳妥的落地顺序是：先升级到 JDK 21 和 Spring Boot 3.2，从一个 IO 密集服务开始打开开关，压测对比吞吐和 P99；同时开启 pinning 追踪和 JFR，逐个修掉 `synchronized` 阻塞与长事务；给每个下游入口补上信号量或限流，给连接池设好获取超时；确认驱动和常见库不再 pin 或者 pin 的影响可控，再扩大范围。把这几步走完，虚拟线程带来的才是可预测的并发能力，而不是又一轮难以归因的尾延迟抖动。
+
+## 参考文档
+
+- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444)
+- [Java SE 21 Core Libraries — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
+- [Java SE 21 API — Executors](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html)
+- [Spring Boot 3.2.1 Reference — Virtual Threads](https://docs.spring.io/spring-boot/docs/3.2.1/reference/html/features.html#features.spring-application.virtual-threads)
+- [Spring Blog — Embracing Virtual Threads](https://spring.io/blog/2022/10/11/embracing-virtual-threads/)

@@ -96,3 +96,11 @@ ALTER TABLE t_event SET (
 SQL 和连接层面的差异也要提前改：标识符不带引号时 PG 会折叠成小写，不能用反引号；`INSERT ... ON DUPLICATE KEY UPDATE` 要改成 `INSERT ... ON CONFLICT ... DO UPDATE`；`LIMIT offset, count` 改成 `LIMIT count OFFSET offset`；`IFNULL` 换成 `COALESCE`，字符串拼接用 `||`（MySQL 里 `||` 默认是逻辑或）。序列 `nextval` 和 MySQL 的 `AUTO_INCREMENT` 一样不随事务回滚，号段跳空是正常现象；`boolean` 是独立类型，不再用 `tinyint(1)` 糊弄。PG 每个连接是一个后端进程，创建成本比 MySQL 线程高，更依赖 PgBouncer 这类连接池；使用事务级连接池时要注意会话级状态、临时表、会话级 advisory lock 和预处理语句的兼容性。
 
 应用层要把序列化失败（40001）、死锁（40P01）和锁超时（55P03）都当作可重试错误，配合指数退避和业务幂等。MVCC 只是并发控制的基础，上生产之前把这些失败路径和运维监控想清楚，比单纯对照参数表重要得多。
+
+## 参考文档
+
+- [PostgreSQL 15 Documentation — Transaction Isolation](https://www.postgresql.org/docs/15/transaction-iso.html)
+- [PostgreSQL 15 Documentation — Routine Vacuuming](https://www.postgresql.org/docs/15/routine-vacuuming.html)
+- [PostgreSQL 15 Documentation — Heap-Only Tuples (HOT)](https://www.postgresql.org/docs/15/storage-hot.html)
+- [MySQL 8.0 Reference Manual — InnoDB Multi-Versioning](https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/innodb-multi-versioning.html)
+- [EDB Blog — MySQL vs. PostgreSQL, Part 2: VACUUM vs. Purge](https://www.enterprisedb.com/blog/mysql-vs-postgresql-part-2-vacuum-vs-purge)

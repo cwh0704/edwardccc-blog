@@ -154,3 +154,11 @@ spark.dynamicAllocation.executorIdleTimeout=60s
 - **大镜像的冷启动**：把依赖打进镜像解决了分发问题，但镜像越大，节点首次拉取越慢，自动扩容时延迟明显。基础镜像尽量精简，依赖仓库用内网镜像缓存，节点池可以考虑预拉基础镜像。
 
 Spark on Kubernetes 的资源隔离粒度是 Pod，不是 YARN 的队列，灵活但更依赖提交方自觉。把 ServiceAccount、模板和配额做成标准脚手架，再让作业填参数，比每个团队各自写一套 `spark-submit` 要稳得多。
+
+## 参考文档
+
+- [Running Spark on Kubernetes — Spark 3.4.1 Documentation](https://archive.apache.org/dist/spark/docs/3.4.1/running-on-kubernetes.html)
+- [Job Scheduling: Dynamic Resource Allocation — Spark 3.4.1 Documentation](https://archive.apache.org/dist/spark/docs/3.4.1/job-scheduling.html#dynamic-resource-allocation)
+- [Kubernetes Documentation — Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/)
+- [Kubernetes Documentation — Limit Ranges](https://kubernetes.io/docs/concepts/policy/limit-range/)
+- [AWS Containers Blog — Best practices for running Spark on Amazon EKS](https://aws.amazon.com/blogs/containers/best-practices-for-running-spark-on-amazon-eks/)

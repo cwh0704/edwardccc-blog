@@ -108,3 +108,11 @@ public String queryOrder(String orderId) {
 - **可观测**：QPS、错误率、延迟分位、线程池活跃与队列长度、数据库连接使用率、MQ 堆积量。
 
 高并发设计的本质是让每一层只做能力之内的事，超出能力的部分尽早、可控地失败或排队。所有组件都有上限，别把消息队列当无限海绵，也别把线程数当成性能开关。
+
+## 参考文档
+
+- [Redis Docs — Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/)
+- [Java SE 11 API — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
+- [Java SE 11 API — CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
+- [Martin Fowler — CircuitBreaker](https://martinfowler.com/bliki/CircuitBreaker.html)
+- [AWS Architecture Blog — Exponential Backoff and Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/)

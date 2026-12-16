@@ -96,3 +96,11 @@ BI 喜欢聚合、口径稳定的宽表，AI 系统却常需要原文、细粒�
 判断架构该走到哪一步，可以问三个问题：业务是否已经有多个独立数据域？领域团队是否有工程能力和预算长期运营数据？平台是否已经能提供自助发布、契约校验和自动化治理？三个都满足，再谈 Data Mesh；否则先把中央平台、开放表格式、Catalog 和数据契约做扎实。
 
 常见反模式包括：把 Catalog 当元数据文档站；血缘在文件拷贝处断裂；质量门禁告警后静默放行；AI 团队绕过治理把数据复制到影子管道和私有向量库；文档更新或权限回收后嵌入索引长期不刷新；把 Lakehouse 当选型口号却不解决小文件和元数据治理；或者把 Data Mesh 等同于部门改名。更可靠的做法是把受治理的 AI 就绪数据集当作平台的一等产品提供出去，用契约覆盖、SLA 达成率、血缘覆盖率、ACL 正确性测试和嵌入新鲜度这些可量化的指标来衡量，而不是靠架构名词。
+
+## 参考文档
+
+- [Martin Fowler — How to Move Beyond a Monolithic Data Lake to a Distributed Data Mesh](https://martinfowler.com/articles/data-monolith-to-mesh.html)
+- [Martin Fowler — Data Mesh Principles and Logical Architecture](https://martinfowler.com/articles/data-mesh-principles.html)
+- [Databricks Blog — What Is a Lakehouse?](https://www.databricks.com/blog/2020/01/30/what-is-a-data-lakehouse.html)
+- [Apache Iceberg — Table Spec](https://iceberg.apache.org/spec/#iceberg-table-spec)
+- [Hidden Technical Debt in Machine Learning Systems (NeurIPS 2015)](https://papers.nips.cc/paper_files/paper/2015/hash/86df7dcfd896fcaf2674f757a2463eba-Abstract.html)

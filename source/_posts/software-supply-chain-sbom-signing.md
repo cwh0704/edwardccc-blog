@@ -105,3 +105,11 @@ SBOM 和扫描结果并不等于安全结论。扫描器会报大量“有漏洞
 签名证明的是来源和完整性，不代表镜像本身没被投毒，流水线自身的安全同样重要：第三方 Action 固定到完整提交哈希、令牌最小权限、受保护分支与环境审批、构建日志里不打印敏感信息。依赖混淆、typosquatting、构建时从不可信源下载脚本，也都属于供应链的一部分。
 
 推进顺序可以按收益排：先把部署固定到镜像摘要并禁止可变 tag，再做基础镜像精简和构建扫描；接着每次构建保存 SBOM，并定期用最新漏洞库重扫历史制品；然后上 keyless 签名与准入校验；最后补构建溯源与 SLSA 相关实践。每一步都能独立带来收益，不需要等一个大而全的平台。
+
+## 参考文档
+
+- [SPDX Specification v2.3.1](https://spdx.github.io/spdx-spec/v2.3.1/)
+- [CycloneDX Specification Overview](https://cyclonedx.org/specification/overview/)
+- [Sigstore — Verifying Signatures](https://docs.sigstore.dev/cosign/verifying/verify/)
+- [SLSA Security Levels](https://slsa.dev/spec/v1.0/levels)
+- [Achieving SLSA 3 Compliance with GitHub Actions and Sigstore](https://github.blog/security/supply-chain-security/slsa-3-compliance-with-github-actions/)

@@ -89,3 +89,11 @@ VALUES ('reconcile:20200710:account-10086', 0, NOW());
 超时和中断是另一个坑。调度中心根据配置的超时时间判断任务超时并标记失败，但 HTTP 调用超时并不等于执行器里的线程真的停下来，长任务可能还在后台运行，这时调度中心又派发了重试，就会出现同一任务并发执行。解决办法是把超时时间设得比正常耗时留足余量，同时在处理器内部用可中断的循环主动检查超时和停止标志。日志与告警方面，执行器本地日志文件受 `logpath` 和 `logretentiondays` 限制，调度中心只展示回调结果摘要，关键失败信息要写进异常堆栈或用 `XxlJobLogger.log` 输出，否则执行器离线后问题很难追查。调度中心本身和数据库也要有备份与监控，它虽然不承接业务流量，但挂了之后所有定时任务都会停摆。
 
 比起每台机器上写 `@Scheduled` 或引 Quartz 集群，XXL-JOB 更大的价值是把“什么时候触发、发给谁、成败如何”从业务代码里抽了出来，并且自带执行器路由和分片广播。但它解决的是调度和分发，不解决任务本身的幂等与数据一致，这两块仍然要在业务侧认真设计。
+
+## 参考文档
+
+- [XXL-JOB 官方文档（英文版）](https://www.xuxueli.com/xxl-job/en/)
+- [XXL-JOB v2.2.0 README](https://github.com/xuxueli/xxl-job/blob/v2.2.0/README.md)
+- [XXL-JOB v2.2.0 English Documentation](https://github.com/xuxueli/xxl-job/blob/v2.2.0/doc/XXL-JOB-English-Documentation.md)
+- [博客园: 一文读懂分布式任务调度平台XXL-JOB](https://www.cnblogs.com/caison/p/11641161.html)
+- [博客园: xxl-job源码分析](https://www.cnblogs.com/guoyinli/p/11555035.html)

@@ -118,3 +118,11 @@ def rerank(question: str, candidates: list[dict], top_n: int = 5):
 几个常见坑：块里丢失表格结构和页码，导致答案对但引用错；换了 embedding 模型却没有全量重建索引，新旧向量不可比，查询结果会悄悄变差；把召回数量调大当作提效手段，实际上引入噪声、增加 token 成本和首次响应时间，还可能触发长上下文中间的注意力衰减，最好把最相关的片段放在上下文开头和结尾；中文 BM25 没配分词器，关键词路等于没有；元数据（版本、权限、生效时间）过滤缺失，把过期文档召回来；多查询改写（multi-query）能提高召回，但成倍增加延迟，要放在重排前并限制改写数量；召回内容里的指令注入也会影响生成，文档内容要在提示词里明确标成不可信数据。
 
 比较稳妥的优化顺序是：先把文档解析和分块做好，再补混合召回，然后上重排，最后调生成提示词；每一步都在评测集上验证，再决定要不要换向量库或模型。跳过评测直接堆组件，通常只是把问题搬到了别处。
+
+## 参考文档
+
+- [PostgreSQL 16 Documentation — Controlling Text Search](https://www.postgresql.org/docs/16/textsearch-controls.html)
+- [Elasticsearch 8.13 Reference — Reciprocal Rank Fusion](https://www.elastic.co/guide/en/elasticsearch/reference/8.13/rrf.html)
+- [Sentence Transformers Documentation — Cross-Encoder Usage](https://www.sbert.net/docs/cross_encoder/usage/usage.html)
+- [Elasticsearch Labs — Improving Information Retrieval: Hybrid Retrieval](https://www.elastic.co/search-labs/blog/improving-information-retrieval-elastic-stack-hybrid)
+- [Microsoft Tech Community — Azure AI Search: Hybrid Retrieval and Reranking](https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/azure-ai-search-outperforming-vector-search-with-hybrid-retrieval-and-reranking/3929167)

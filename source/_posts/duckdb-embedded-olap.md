@@ -71,3 +71,11 @@ table = con.execute("""
 **数据读取的细节。** `read_csv_auto` 只抽样部分行推断列类型，前几行都是数字、后面混入空串的列就会报错，生产脚本应显式给出 `columns` 或完整读取选项；Hive 分区列会自动推断为 DATE、TIMESTAMP 或 BIGINT，推断不符合预期时用 `hive_types` 指定或用 SQL 显式转换；Parquet 小文件过多会让调度和元数据开销盖过扫描收益，归档时记得合并或按分区重写。另外，多次查询同一个 CSV 会重复解析，导入成原生表或 Parquet 再查更划算。
 
 **能力边界。** DuckDB 没有分布式执行，数据量超过单机内存和磁盘承受范围时，该上 Spark 或分布式数仓还是得上；高并发点查交给 Redis 或 OLTP 数据库更合适。它真正擅长的是单机范围内的分析：ETL 原型、离线对账、日志排查、数据管道测试和嵌入式分析功能。
+
+## 参考文档
+
+- [DuckDB 1.4 Docs — Reading and Writing Parquet Files](https://duckdb.org/docs/1.4/data/parquet/overview.html)
+- [DuckDB 1.4 Docs — Concurrency](https://duckdb.org/docs/1.4/connect/concurrency.html)
+- [DuckDB 1.4 Docs — Configuration](https://duckdb.org/docs/1.4/configuration/overview.html)
+- [DuckDB 1.4 Docs — Extensions](https://duckdb.org/docs/1.4/extensions/overview.html)
+- [Why Use DuckDB for Analytics?](https://motherduck.com/blog/six-reasons-duckdb-slaps/)

@@ -134,3 +134,11 @@ public final class SnowflakeIdGenerator {
 接入前还要接受这些边界：唯一约束只在单个分片内有效，全局唯一要靠全局 ID 或额外的唯一性校验；ShardingSphere-JDBC 支持本地事务，跨库事务需要 XA 或最终一致性方案，性能和可用性都有取舍；SQL 兼容性不是 100%，复杂子查询、部分函数和跨分片 JOIN 可能被拒绝或退化成广播执行；分页排序字段不带分片键时会扫描所有分片。JDBC 版本对应用侵入小，但每个实例都要加载分片逻辑；Proxy 版本对多语言友好，但多了一跳网络和一套独立部署运维成本，按团队规模和接入语言选。
 
 判断标准可以落到一张清单上：索引、缓存、归档、读写分离是否都已用到位；核心查询是否都能带上分片键；全局 ID、跨库分页和扩容迁移方案是否已经确定。四项都满足再动手；分库分表适合作为压箱底的扩容手段，不适合作为新项目的默认架构。
+
+## 参考文档
+
+- [ShardingSphere 4.0.0 文档 — Distributed Primary Key](https://shardingsphere.apache.org/document/4.0.0/en/features/sharding/concept/key-generator/)
+- [ShardingSphere 4.0.0 文档 — Sharding](https://shardingsphere.apache.org/document/4.0.0/en/features/sharding/concept/sharding/)
+- [ShardingSphere 4.0.0 文档 — Pagination](https://shardingsphere.apache.org/document/4.0.0/en/features/sharding/use-norms/pagination/)
+- [ShardingSphere 4.0.0 文档 — Scaling Core Concept](https://shardingsphere.apache.org/document/4.0.0/en/features/scaling/concept/)
+- [Vitess Blog — Choosing a Primary Vindex](https://vitess.io/blog/2019-02-07-choosing-a-vindex/)

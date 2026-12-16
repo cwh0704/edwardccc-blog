@@ -87,3 +87,11 @@ ORDER BY o.created_at DESC, o.id DESC;
 ```
 
 排序字段如果可能重复，需要补一个唯一列（通常是主键）作为第二排序键，否则翻页边界和游标都可能不稳定。任何索引方案最终都要基于真实的数据分布和查询模式判断，本地几万行样本模拟出来的执行计划，放到线上数据倾斜的场景里未必相同。
+
+## 参考文档
+
+- [MySQL 8.0 Reference Manual — How MySQL Uses Indexes](https://dev.mysql.com/doc/refman/8.0/en/mysql-indexes.html)
+- [MySQL 8.0 Reference Manual — EXPLAIN Output Format](https://dev.mysql.com/doc/refman/8.0/en/explain-output.html)
+- [MySQL 8.0 Reference Manual — Index Condition Pushdown Optimization](https://dev.mysql.com/doc/refman/8.0/en/index-condition-pushdown-optimization.html)
+- [Use The Index, Luke — The right column order in multi-column indexes](https://use-the-index-luke.com/sql/where-clause/the-equals-operator/concatenated-keys)
+- [Use The Index, Luke — Anatomy of an SQL Index](https://use-the-index-luke.com/sql/anatomy)

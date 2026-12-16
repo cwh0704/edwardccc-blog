@@ -73,3 +73,11 @@ ResultSet rs = ps.executeQuery();
 对初级工程师尤其要强调：先自己写接口和关键逻辑，再用 AI 补实现或写测试；直接让工具生成整个模块会跳过最重要的建模练习，长期看会削弱排查和设计能力。团队层面可以积累一份内部提示词与避坑清单，比如项目常用分层、错误码规范、测试框架版本和已知的不安全写法，写进仓库里的开发说明文档，比每个人临时摸索高效。
 
 比较稳妥的边界是：让模型加速编写和验证，把需求澄清、接口设计、安全审查和最终责任留在人这边。模型能力继续提升后，具体分工还会移动，但可验证性和责任归属不会因为工具变化而外包。
+
+## 参考文档
+
+- [GitHub Docs — Responsible use of GitHub Copilot features](https://docs.github.com/en/copilot/responsible-use)
+- [The GitHub Blog — Responsible AI pair programming with GitHub Copilot](https://blog.github.com/ai-and-ml/github-copilot/responsible-ai-pair-programming-with-github-copilot/)
+- [OWASP Top 10 for Large Language Model Applications 2023 (PDF)](https://owasp.github.io/www-project-top-10-for-large-language-model-applications/assets/PDF/OWASP-Top-10-for-LLMs-2023-v1_1.pdf)
+- [Simon Willison — Prompt injection: What's the worst that can happen?](https://simonwillison.net/2023/Apr/14/worst-that-can-happen/)
+- [Asleep at the Keyboard? Assessing the Security of GitHub Copilot's Code Contributions (arXiv)](https://arxiv.org/abs/2108.09293)

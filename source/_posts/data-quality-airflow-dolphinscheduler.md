@@ -119,3 +119,11 @@ WHERE dt = '${bizdate}';
 - 调度成功不等于 SLA 达成。任务 3 点才跑完、报表 2 点半就要出，调度器不会报错。需要配置 SLA 或单独监控链路完成时间。
 
 调度器、质量规则和告警策略要一起设计：调度器保证顺序和重试，质量任务把“错误的数据”变成“失败的节点”，告警让人在正确的时间知道。只做前一段，链路看起来很稳，实际上只是把问题交给了下游。
+
+## 参考文档
+
+- [Apache Airflow 2.7.1 Documentation — DAGs](https://airflow.apache.org/docs/apache-airflow/2.7.1/core-concepts/dags.html)
+- [Apache Airflow 2.7.1 Documentation — TaskFlow API](https://airflow.apache.org/docs/apache-airflow/2.7.1/tutorial/taskflow.html)
+- [Apache Airflow 2.7.1 Documentation — Data-aware Scheduling](https://airflow.apache.org/docs/apache-airflow/2.7.1/authoring-and-scheduling/datasets.html)
+- [Apache DolphinScheduler 3.1.9 Documentation — Architecture Design](https://github.com/apache/dolphinscheduler/blob/3.1.9/docs/docs/en/architecture/design.md)
+- [Astronomer — How to Implement Data Quality Checks Using Airflow](https://www.astronomer.io/blog/how-to-keep-data-quality-in-check-with-airflow/)

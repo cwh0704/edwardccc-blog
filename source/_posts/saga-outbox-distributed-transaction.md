@@ -111,3 +111,11 @@ Outbox 保证的是至少一次投递：relay 发完消息还没删记录就崩�
 顺序方面，Kafka 只保证单分区有序，所以 relay 投递时要用 `aggregate_id` 作为消息 key，保证同一个订单的事件落到同一分区。轮询式 relay 如果多线程并发发送同一聚合的事件，可能打乱顺序，宁可让同一聚合串行，或者由消费端按 `aggregate_version` 丢弃旧事件；同一消费组内如果对单个分区开多线程并行处理，也会破坏顺序，需要按 key 分线程或串行处理。开启幂等生产者时保持 `max.in.flight.requests.per.connection` 不超过 5，避免重试和并发发送打乱同一分区的消息顺序。
 
 几个容易忽略的坑：outbox 表不能无限增长，需要有归档或清理任务，但清理必须在确认下游已消费之后；CDC 初次快照会产出存量 outbox 记录，上线前要把历史表清掉或隔离；大量 outbox 写入会增大事务体积，payload 不要塞整张实体，只放事件必要字段，大字段可以放对象存储只传引用；监控必须覆盖 outbox 最老未投递记录的年龄和 Saga 卡在某个状态的订单数量，这两项比错误率更早暴露链路断裂。如果相关数据其实都在同一个数据库里，本地事务比 Saga 可靠得多，没必要为了架构形式额外拆出 Saga 和 Outbox。
+
+## 参考文档
+
+- [Azure Architecture Center — Saga Design Pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/saga)
+- [Debezium 2.7 — Outbox Event Router](https://debezium.io/documentation/reference/2.7/transformations/outbox-event-router.html)
+- [PostgreSQL 16 — SELECT (Locking Clause)](https://www.postgresql.org/docs/16/sql-select.html#SQL-FOR-UPDATE-SHARE)
+- [Debezium Blog — Reliable Microservices Data Exchange With the Outbox Pattern](https://debezium.io/blog/2019/02/19/reliable-microservices-data-exchange-with-the-outbox-pattern/)
+- [Microservices.io — Pattern: Saga](https://microservices.io/patterns/data/saga.html)

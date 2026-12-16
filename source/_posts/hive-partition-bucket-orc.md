@@ -71,3 +71,11 @@ ORC 与 Parquet 怎么选，主要看生态：如果主要查询引擎是 Hive �
 **数据倾斜。** join key 含大量 NULL 或少数热点值会让个别 reducer 耗时远超其他。处理思路是先把 NULL 过滤或替换成随机值，热点 key 做两阶段聚合或拆表，必要时开启 `hive.groupby.skewindata=true` 让 group by 先随机分发再二次聚合。join 侧可以打开 `hive.optimize.skewjoin=true`，当同一个 key 的行数超过 `hive.skewjoin.key`（默认 100000）时把倾斜 key 单独拿出来放到后续 map join 作业里处理；这些配置只能缓解，根治还是要从数据分布入手。
 
 **列裁剪与分区过滤要写对。** `SELECT *` 会让 ORC 读取所有列；对分区列使用函数会导致裁剪失败；时间列做范围过滤时用半开区间，别把列包进函数里。排查扫描量异常时，用 `EXPLAIN`（必要时 `EXPLAIN EXTENDED`）看 TableScan 的过滤条件和分区信息，再结合任务实际读取的文件数或 split 数确认裁剪是否发生。另外，分区不是越细越好，按小时分区要权衡小文件数量，必要时用“日期分区 + 分桶”的组合替代过细分区。小文件多到一定程度时，调大 reducer 内存或改队列都没有用，回到写入端做合并才是正解。
+
+## 参考文档
+
+- [Apache Hive — LanguageManual DDL](https://cwiki.apache.org/confluence/spaces/Hive/pages/27362034/LanguageManual+DDL)
+- [Apache Hive — LanguageManual ORC](https://cwiki.apache.org/confluence/spaces/Hive/pages/31818911/LanguageManual+ORC)
+- [Apache Hive — Configuration Properties](https://cwiki.apache.org/confluence/spaces/Hive/pages/27842758/Configuration+Properties)
+- [Apache ORC — ORC Specification v1](https://orc.apache.org/specification/ORCv1/)
+- [ORCFile in HDP 2: Better Compression, Better Performance](https://www.cloudera.com/blog/technical/orcfile-in-hdp-2-better-compression-better-performance.html)

@@ -88,3 +88,11 @@ WHERE dt = '${bizdate}';
 治理最容易失败的地方是“先建平台，后接流程”。比较有效的推进顺序是：先选十几张最核心的表，补上负责人和上下游，把血缘跑通；接着把每个核心任务的输入输出接到事件上报，校验血缘准确度；再给其中最重要的几张表配置阻断规则和 SLA 告警；之后扩展到更多域。指标上可以看核心资产覆盖率、关键字段血缘完整率、质量规则阻断的有效性和平均发现时间。
 
 还有几个技术坑要提前防。元数据过期比没有更糟，表已经改名而目录里还在，会影响基于血缘的发布检查，所以采集调度要和 schema 变更打通，最好能订阅 DDL 事件触发增量刷新。字段级血缘对 `SELECT *` 的展开需要读取当时的 schema 快照，事后补算会失真。质量规则记得带分区条件，否则每跑一次就是全表扫描；大表可以先采样或做分区级聚合。PII 字段只靠列名正则识别误报率高，最好在建模时给字段打标签，再由策略统一检查。治理是长期的运营工作，工具只负责让责任、链路和规则可见，真正的闭环靠人把变更流程和值班流程改过来。
+
+## 参考文档
+
+- [DataHub Documentation — About DataHub Lineage](https://docs.datahub.com/docs/features/feature-guides/lineage)
+- [OpenLineage Specification — Column Level Lineage Dataset Facet](https://openlineage.io/docs/spec/facets/dataset-facets/column_lineage_facet/)
+- [OpenLineage Documentation — Column-Level Lineage (Spark)](https://openlineage.io/docs/integrations/spark/spark_column_lineage/)
+- [Great Expectations Documentation — Expectation](https://docs.greatexpectations.io/docs/0.18/reference/learn/terms/expectation/)
+- [DataHub Blog — Say Hello to Column-Level Lineage in DataHub v0.9.0](https://datahub.com/blog/its-here-say-hello-to-column-level-lineage-in-datahub/)

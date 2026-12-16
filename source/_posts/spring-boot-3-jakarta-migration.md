@@ -122,3 +122,11 @@ management:
 若考虑 GraalVM 原生镜像，Boot 3 的 AOT 支持确实是亮点，但它需要 GraalVM 22.3 及以上以及第三方库提供可达性元数据或反射配置；2023 年初并不是所有依赖都能无痛支持，业务服务不必把它作为升级前置目标。
 
 迁移的工作量大头不在业务代码，而在依赖兼容、安全配置和框架细节。按顺序推进能少踩不少坑：先把 Java 升到 17、Boot 升到 2.7 并清掉废弃 API；再处理 javax import、自动配置文件和 Security 配置；然后用全量集成测试覆盖鉴权、路径匹配、异常格式和监控指标；最后灰度上线并准备好回滚。
+
+## 参考文档
+
+- [Spring Boot 3.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.0-Migration-Guide)
+- [Spring Boot 3.0.1 Reference — System Requirements](https://docs.spring.io/spring-boot/docs/3.0.1/reference/html/getting-started.html#getting-started.system-requirements)
+- [Apache Tomcat 10 Migration Guide](https://tomcat.apache.org/migration-10.html)
+- [Spring Blog — Spring Boot 3.0 Goes GA](https://spring.io/blog/2022/11/24/spring-boot-3-0-goes-ga/)
+- [Spring Blog — Spring Security 5.8 and 6.0 are now GA](https://spring.io/blog/2022/11/21/spring-security-5-8-and-6-0-are-now-ga/)

@@ -134,3 +134,11 @@ Head-based 采样在入口就决定了是否保留，成本低、实现简单，
 这样日志系统按 `trace_id` 建立字段索引后，一条链路对应的日志就能被检出来。坑在于 MDC 是 ThreadLocal 的：线程池复用、`@Async`、CompletableFuture 和定时任务都会丢失上下文，而且在线程归还池子之前如果没有清理，下一条无关请求的日志会带着上一条的 TraceID，污染检索结果。需要用支持上下文传递的装饰器（如 Spring 的 `TaskDecorator`、OpenTelemetry Context 的包装工具）或 TransmittableThreadLocal 处理异步边界，并在 finally 里清理 MDC。跨 HTTP 和 gRPC 时要透传 `traceparent`，消息队列则要把上下文写进消息头，消费端创建新 span 时用 link 指向生产端，而不是简单复用一个父子关系，因为生产与消费在时间上已经解耦。
 
 另一个常见误区是认为接入了追踪就能自动关联指标。Exemplar、spanmetrics、日志字段是三种独立的工程实现，需要分别配置并验证。验收时可以按三步走：从面板上的一个高延迟 exemplar 点进去能落到 trace，从 trace 能跳到对应服务实例，从 trace 详情能查到同一请求的日志；三跳都走通，指标、链路和日志才算真正串起来。
+
+## 参考文档
+
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+- [OpenTelemetry Documentation — Traces](https://opentelemetry.io/docs/concepts/signals/traces/)
+- [OpenTelemetry Specification — Metrics Data Model: Exemplars](https://github.com/open-telemetry/opentelemetry-specification/blob/main/specification/metrics/data-model.md#exemplars)
+- [OpenMetrics Specification — Exemplars](https://github.com/prometheus/OpenMetrics/blob/main/specification/OpenMetrics.md#exemplars)
+- [What's New in Prometheus 2.26? (PromLabs Blog)](https://promlabs.com/blog/2021/04/01/whats-new-in-prometheus-2-26/)

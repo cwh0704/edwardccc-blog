@@ -99,3 +99,10 @@ WHEN NOT MATCHED THEN INSERT *;
 还要看运维成本。数据湖表不是建完就结束：small file 要靠 compaction 合并；Iceberg 要定期清理旧快照和孤儿文件，否则元数据拖慢查询；Hudi 要调 compaction 与 clean 的触发频率，MOR 表读放大和压缩延迟需要监控；Delta 要处理 checkpoint 和 `OPTIMIZE`。对象存储上的并发写还需要额外锁或元数据服务，HDFS 的 rename 是原子的，对象存储不是，两个任务同时写同一张表时必须确认 catalog 或存储层能提供原子提交，否则可能互相覆盖。2021 年这些项目的版本迭代都很快，小版本之间的行为差异和引擎适配必须用真实数据压一遍再定。
 
 不要把 Lakehouse 当成替换数仓的银弹。如果表每天只追加一次、查询以固定报表为主，Hive 分区表加调度重跑仍然够用；当业务开始要求行级更新、频繁补数、多引擎共享和审计回溯时，才值得引入这些表格式。选型时先问清“谁在写、多久写一次、谁在读、是否要回看历史”，答案往往比社区热度更有用。
+
+## 参考文档
+
+- [Apache Iceberg Table Spec](https://github.com/apache/iceberg/blob/main/format/spec.md)
+- [Apache Hudi Documentation — Table & Query Types](https://hudi.apache.org/docs/table_types/)
+- [Delta Lake Protocol Specification](https://github.com/delta-io/delta/blob/master/PROTOCOL.md)
+- [Databricks Blog — Open Sourcing Delta Lake](https://www.databricks.com/blog/2019/04/24/open-sourcing-delta-lake.html)

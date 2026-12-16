@@ -157,3 +157,11 @@ func produce(ctx context.Context) <-chan int {
 排查时先看数量趋势，再抓现场。`runtime.NumGoroutine()` 适合暴露成监控指标看趋势，真正定位还是靠 `pprof` 的 goroutine profile，用 `?debug=2` 能看到每个协程等待在哪个 channel 操作和哪一行代码，同一条栈出现上千次基本就是泄漏源。单元测试里可以用 `go.uber.org/goleak` 检查测试结束后残留的协程，避免泄漏被下次测试运行时掩盖。
 
 写并发代码前，先回答三个问题：谁关闭它的输入 channel、谁通知它退出、它退出时谁会关闭输出 channel；这三个问题答不上来，就先别急着写 `go`。
+
+## 参考文档
+
+- [Go Concurrency Patterns: Context](https://go.dev/blog/context)
+- [Go Concurrency Patterns: Pipelines and cancellation](https://go.dev/blog/pipelines)
+- [context package documentation](https://pkg.go.dev/context#Context)
+- [The Go Language Specification — Channel types](https://go.dev/ref/spec#Channel_types)
+- [Never start a goroutine without knowing how it will stop (Dave Cheney)](https://dave.cheney.net/2016/12/22/never-start-a-goroutine-without-knowing-how-it-will-stop)

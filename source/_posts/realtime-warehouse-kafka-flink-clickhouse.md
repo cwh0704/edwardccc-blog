@@ -122,3 +122,11 @@ GROUP BY shop_id;
 - **迟到数据**：超过 watermark 的事件会被丢弃或需要配置侧输出流；允许迟到时间越大，结果越准但延迟越高；对账类场景要按天与离线数仓对账，发现口径或漏数差异。
 - **回灌与修正**：Kafka 保留期决定能回放多久；修正历史数据通常另建新表回灌后切换查询表，避免在生产表上做大规模 mutation。
 - **不要过度实时**：分钟级大屏用这套链路很合适，但复杂多表关联、历史回溯和强一致财务口径仍应交给离线数仓。实时和离线共用同一份指标定义、定期对账，才是实时数仓能长期可信的前提。
+
+## 参考文档
+
+- [Debezium 1.9 Documentation — Debezium Connector for MySQL](https://debezium.io/documentation/reference/1.9/connectors/mysql.html)
+- [Apache Flink 1.15 Documentation — Joins](https://nightlies.apache.org/flink/flink-docs-release-1.15/docs/dev/table/sql/queries/joins/)
+- [ClickHouse Documentation — ReplacingMergeTree Table Engine](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/replacingmergetree)
+- [Alibaba Cloud Community — Open-Source Real-Time Data Warehouse Solution Based on EMR OLAP](https://www.alibabacloud.com/blog/598583)
+- [eBay Tech Blog — Block Aggregator: Real-time Data Ingestion from Kafka to ClickHouse with Deterministic Retries](https://innovation.ebayinc.com/stories/block-aggregator-real-time-data-ingestion-from-kafka-to-clickhouse-with-deterministic-retries/)

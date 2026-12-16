@@ -111,3 +111,11 @@ consumer.seek(System.currentTimeMillis() - 60_000L);
 - **订阅类型的选择**：`Shared` 订阅便于水平扩展和灾备接管，但单 key 的多条消息可能被不同消费者并发处理；需要按键顺序时用 `Key_Shared` 或 `Failover`，并明确切换时消费者组如何交接。`Key_Shared` 下 producer 需要设置 key，批量发送时还要保证同一 key 落在同一批次，否则容易破坏顺序。
 - **保留与复制延迟监控**：监控每个远端集群的复制 backlog、复制速率和存储水位，retention 一旦小于故障窗口就会永久丢失未复制的数据；订阅复制本身也依赖周期性快照，故障期间对端离线会导致这段时间的快照缺失，恢复后不会自动补上缺失期间的位点更新，必要时仍需手动重置游标。
 - **多活不是配完 namespace 就结束**：需要持续演练切换、定期对账，并确认 producer 去重、消费幂等、版本合并这些应用侧约束在故障路径上同样生效。
+
+## 参考文档
+
+- [Apache Pulsar 2.10 — Geo Replication](https://pulsar.apache.org/docs/2.10.x/concepts-replication/)
+- [Apache Pulsar 2.10 — Pulsar Geo-Replication](https://pulsar.apache.org/docs/2.10.x/administration-geo/)
+- [Apache Pulsar 2.10 — Message Deduplication](https://pulsar.apache.org/docs/2.10.x/cookbooks-deduplication/)
+- [Apache Pulsar 2.10 — Managing Namespaces](https://pulsar.apache.org/docs/2.10.x/admin-api-namespaces/)
+- [StreamNative Blog — What's New in Apache Pulsar 2.10](https://streamnative.io/blog/new-apache-pulsar-2-10)

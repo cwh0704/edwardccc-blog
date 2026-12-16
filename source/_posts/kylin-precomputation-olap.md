@@ -127,3 +127,11 @@ GROUP BY order_date, city_id;
 ClickHouse、Presto 这类引擎近年来发展很快，按需计算、灵活支持临时 SQL、数据延迟低，配合物化视图和预聚合也能做高性能报表，但高并发扫描受集群资源约束，临时查询和重度报表往往互相影响。Kylin 的优势在于把固定查询模式压到极致：维度稳定、并发高、延迟要求苛刻的报表场景仍然很合适；劣势是灵活性差、运维组件多、数据延迟高、模型变更成本大。
 
 很多场景的实际选择是组合：实时查询和 ad-hoc 分析走 ClickHouse，固定报表和看板走预计算层。选型前先回答三个问题：查询模式是否稳定可枚举，延迟和并发要求有多高，数据能接受多长的延迟。如果报表 SQL 经常临时加维度、业务口径一周改几次，预计算的维护成本可能比收益更高；反之，几百个固定报表同时在线、要求亚秒级响应的场景，预计算的价值就很直接。
+
+## 参考文档
+
+- [Apache Kylin Documentation — Model](https://kylin.apache.org/docs/model/intro/)
+- [Apache Kylin Documentation — Aggregate Index](https://kylin.apache.org/docs/model/manual/aggregation_group/)
+- [Apache Kylin Documentation — Manual Modeling](https://kylin.apache.org/docs/model/manual/modeling/)
+- [Architecture of Kylin 4.X (Apache Kylin Wiki)](https://cwiki.apache.org/confluence/spaces/KYLIN/pages/158868256/Architecture+of+Kylin+4.X)
+- [Apache Kylin: Architecture, Challenges & Optimization (Tiger Analytics)](https://www.tigeranalytics.com/perspectives/blog/unlocking-data-insights-what-you-must-know-about-apache-kylin/)

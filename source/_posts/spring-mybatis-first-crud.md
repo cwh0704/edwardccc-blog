@@ -130,3 +130,11 @@ public class UserService {
 `SqlSession` 本身不是线程安全的，不要存成单例字段共享；`SqlSessionTemplate` 才是线程安全的，内部通过代理为每次调用获取合适的会话。使用 Spring 管理的 Mapper 时有一个反直觉的行为：即使连接关了自动提交，只要当前不在 Spring 事务中，每次 Mapper 调用都会被自动提交，结束后会话即关闭，对 Spring 管理的 `SqlSession` 调 `commit()`、`rollback()` 或 `close()` 还会抛 `UnsupportedOperationException`。如果绕过 Mapper 直接注入 `SqlSessionFactory` 调 `openSession()`，MyBatis 默认不开自动提交，写操作必须自己 `commit()` 并 `close()`，`openSession(true)` 则脱离 Spring 事务管理。
 
 Web 环境里，`ContextLoaderListener` 加载的根上下文被重复加载，或者事务注解所在的包不在组件扫描范围内，表现同样是不报错但事务没起作用。遇到“怎么都不回滚”，先确认 Service Bean 是不是代理对象，再检查连接上的 `autocommit` 状态，比盲改配置快得多。
+
+## 参考文档
+
+- [MyBatis 3 — Configuration](https://mybatis.org/mybatis-3/configuration.html)
+- [MyBatis 3 — Mapper XML Files](https://mybatis.org/mybatis-3/sqlmap-xml.html)
+- [mybatis-spring — Mappers](https://mybatis.org/spring/mappers.html)
+- [mybatis-spring — Transactions](https://mybatis.org/spring/transactions.html)
+- [MyBatis Tutorial: Part 4 – Spring Integration — SivaLabs](https://www.sivalabs.in/blog/mybatis-tutorial-part4-spring-integration/)

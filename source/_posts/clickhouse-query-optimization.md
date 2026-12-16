@@ -118,3 +118,11 @@ GROUP BY event_date, shop_id;
 7. 分布式场景下确认过滤条件能下推到各分片，跨分片聚合和去重尽量放在预聚合表里做，避免 `uniqExact` 这类操作在发起节点汇总海量中间结果。
 
 优化的顺序其实和读取路径一致：先让查询只读必要的分区和列，再让过滤尽早生效，最后才用跳数索引和物化视图去补足特定查询模式。
+
+## 参考文档
+
+- [ClickHouse Documentation — A Practical Introduction to Primary Indexes](https://clickhouse.com/docs/guides/clickhouse/data-modelling/sparse-primary-indexes)
+- [ClickHouse Documentation — Understanding Data Skipping Indexes](https://clickhouse.com/docs/concepts/features/performance/skip-indexes/skipping-indexes)
+- [ClickHouse Documentation — Materialized Views](https://clickhouse.com/docs/concepts/features/materialized-views)
+- [ClickHouse Primary Keys (Altinity Blog)](https://altinity.com/blog/2017-11-27-clickhouse-primary-keys)
+- [ClickHouse Materialized Views Illuminated, Part 1 (Altinity Blog)](https://altinity.com/blog/clickhouse-materialized-views-illuminated-part-1)

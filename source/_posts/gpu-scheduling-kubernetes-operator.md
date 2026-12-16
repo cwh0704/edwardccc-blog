@@ -89,3 +89,11 @@ spec:
 - 时间片共享下把显存需求大的服务混部，结果互相 OOM，必须限制显存或干脆用 MIG。
 - 多机推理缺少 gang scheduling：分布式推理的多个 Pod 必须同时启动，如果有 Pod 一直 Pending，已经占用的 GPU 会白白浪费，这时需要引入支持队列和成组调度的组件（例如 Volcano 或 Kueue），或者至少用节点亲和加预留来控制。
 - 把 GPU 资源的“分配率”和“利用率”混为一谈。前者来自调度器，后者来自 DCGM，两者不一致往往意味着资源申请粒度过粗或任务本身没有真正跑满。
+
+## 参考文档
+
+- [Kubernetes Docs — Device Plugins](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/)
+- [Kubernetes Docs — Schedule GPUs](https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/)
+- [NVIDIA GPU Operator — Time-Slicing GPUs in Kubernetes](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/gpu-sharing.html)
+- [NVIDIA GPU Operator — GPU Operator with MIG](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/gpu-operator-mig.html)
+- [NVIDIA DCGM Exporter Documentation](https://docs.nvidia.com/datacenter/cloud-native/gpu-telemetry/latest/dcgm-exporter.html)

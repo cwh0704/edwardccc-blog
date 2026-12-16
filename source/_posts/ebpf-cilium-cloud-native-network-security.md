@@ -141,3 +141,11 @@ spec:
 - **可观测性要控量**：流事件是节点本地环形缓冲，上线前要估算事件量、采样策略和保留周期；拒绝原因和依赖拓扑指标通常比全量流日志更有性价比。
 
 Cilium 用 eBPF 把转发、策略执行和流观测收敛到同一个数据面，减少了组件数量和规则刷新成本，也让排障证据更直接。但它带来的是更强的底层能力，不会减少设计责任：策略语义、身份边界和加密流量的可见性，仍然要按业务逐一确认。
+
+## 参考文档
+
+- [Cilium 文档 — Network Policy Language](https://docs.cilium.io/en/stable/security/policy/language/)
+- [Cilium 文档 — Network Observability with Hubble](https://docs.cilium.io/en/stable/observability/hubble/)
+- [Cilium 文档 — eBPF Datapath](https://docs.cilium.io/en/stable/network/ebpf/)
+- [Tetragon 文档 — Tracing Policy](https://tetragon.io/docs/concepts/tracing-policy/)
+- [Isovalent Blog — Cilium 1.14: Mutual Authentication, Service Mesh and More](https://isovalent.com/blog/post/cilium-release-114/)

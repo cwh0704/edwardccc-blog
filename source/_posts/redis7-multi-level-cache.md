@@ -97,3 +97,11 @@ RedisMessageListenerContainer cacheInvalidationContainer(RedisConnectionFactory 
 多级缓存把一致性从“Redis 与数据库”之间扩大到了“每个实例内存与数据库”之间。适合它的场景是读多写少、能接受秒级最终一致的数据，比如商品详情、配置、类目；账户余额、库存扣减这类强一致数据不要放进 L1。上线前还要评估 JVM 内存和 GC：本地缓存容量必须有上限，容器 cgroup 内存限制下要留出堆外和线程栈的空间，否则缓存反而把服务拖垮。
 
 观测上至少看 L1 命中率、L2 命中率、回源 QPS、失效广播延迟，以及 Redis 连接数、出口流量和内存变化。用客户端缓存时还要监控追踪表大小、失效消息积压和客户端处理耗时，及时清理异常断开的订阅连接；连接重建期间客户端本地缓存会整体失效，短时间内回源量可能突然升高，需要余量。降级开关也要提前准备：Redis 故障时允许短时间依赖本地旧值并熔断回源，比所有请求直接压到数据库安全得多。
+
+## 参考文档
+
+- [Redis Docs — Client-side Caching Introduction](https://redis.io/docs/latest/develop/clients/client-side-caching/)
+- [Redis Docs — Redis Functions](https://redis.io/docs/latest/develop/programmability/functions-intro/)
+- [Redis Docs — HPEXPIRE Command](https://redis.io/docs/latest/commands/hpexpire/)
+- [Spring Data Redis Reference — Pub/Sub Messaging](https://docs.spring.io/spring-data/redis/reference/redis/pubsub.html)
+- [Redis Blog — Server-Assisted Client-Side Caching in Python](https://redis.io/blog/redis-assisted-client-side-caching-in-python/)

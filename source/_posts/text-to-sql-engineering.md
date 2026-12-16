@@ -106,3 +106,11 @@ CREATE POLICY tenant_only ON analytics.orders
 权限上优先使用数据库原生能力：只读角色、独立从库、行级策略、敏感列放在脱敏视图后面，应用层只负责传递租户上下文。审计日志记录提问人、问题、生成的 SQL、访问的表与行数、耗时和执行状态，原始结果数据不落日志。还要注意 Schema 注释、表名和示例值本身也可能被用作提示注入的载体，检索到的元数据要在 prompt 里明确标记为“数据”，不能提升为系统指令。
 
 评测要区分两层：语法与执行成功只是底线，真正要看的是结果集是否正确。基准集应覆盖简单查询、多表 JOIN、聚合口径、歧义问题、不存在的字段和需要拒答的危险请求；结果比对前统一列顺序、数值容差和空值处理，执行准确率之外再看完全匹配率和安全拦截率。每次改 Schema、换模型或调 Prompt 都跑一遍回归，观察各类别准确率与延迟、成本的变化。做到这一步，Text-to-SQL 才从一个玩具变成能交给业务使用的查询入口。
+
+## 参考文档
+
+- [PostgreSQL Documentation — Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
+- [PostgreSQL Documentation — GRANT](https://www.postgresql.org/docs/current/sql-grant.html)
+- [Spider: A Large-Scale Human-Labeled Dataset for Text-to-SQL](https://arxiv.org/abs/1809.08887)
+- [Can LLM Already Serve as A Database Interface? (BIRD Benchmark)](https://arxiv.org/abs/2305.03111)
+- [Practical Text-to-SQL for Data Analytics](https://www.linkedin.com/blog/engineering/ai/practical-text-to-sql-for-data-analytics)

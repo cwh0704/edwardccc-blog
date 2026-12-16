@@ -91,3 +91,11 @@ JOIN (SELECT id FROM t_order WHERE status = 1
 两个容易忽略的边界：MySQL 5.7 的 `EXPLAIN` 不会真正执行 SQL，也不支持 `EXPLAIN ANALYZE`（8.0.18 才加入），所以它给出的行数是估算，遇到统计信息严重失真时要以实际执行情况为准；`ORDER BY ... LIMIT` 在分页参数很大时，哪怕索引和排序都正确，代价也会线性上升，这时问题已经从索引设计变成了数据模型设计，靠加索引救不回来。
 
 排查慢查询时，先拿执行计划和实际扫描行数对照，再判断是索引失效、排序回表还是优化器估算偏了；单条 SQL 优化完，还要用同类查询和写入压测确认代价没有转移到别处。
+
+## 参考文档
+
+- [MySQL 8.0 Reference Manual: EXPLAIN Output Format](https://dev.mysql.com/doc/refman/8.0/en/explain-output.html)
+- [MySQL 8.0 Reference Manual: Optimizing Queries with EXPLAIN](https://dev.mysql.com/doc/refman/8.0/en/using-explain.html)
+- [MySQL 8.0 Reference Manual: The Slow Query Log](https://dev.mysql.com/doc/refman/8.0/en/slow-query-log.html)
+- [MySQL Server Blog: MySQL EXPLAIN Explained](https://dev.mysql.com/blog-archive/mysql-explain-explained/)
+- [Severalnines: Using Explain to Improve SQL Query Performance](https://severalnines.com/blog/using-explain-improve-sql-query-performance)

@@ -90,3 +90,11 @@ CALL lake.system.remove_orphan_files(
 第三个坑是并发提交。Iceberg 用乐观并发控制，两个任务同时改同一张表时，后提交的一方可能收到 `CommitFailedException`，通常需要重试整个提交周期，默认重试次数是 4，可以通过 `commit.retry.num-retries` 调整。不要让十几个作业同时写同一张表，按分区拆开调度会好很多。对象存储目录不要手工挪动或删除文件，表之外的人为操作很容易制造出 catalog 不认识的孤儿文件，或者直接破坏正在使用的数据。
 
 第四个坑是分区演化后未重写的旧数据。新增分区字段后，只有新写入的文件按新规范组织，查老时间段仍然会落到旧分区规范上，裁剪效果可能不如预期；必要时要触发一次全表或指定时间范围的 rewrite，让数据按当前规范重新布局。上线前可以在测试环境模拟一次分区规范变更，用 `EXPLAIN` 和文件扫描数确认旧数据还能被正确裁剪。把 compaction、manifest 合并、快照过期和孤儿文件清理做成固定任务并监控耗时与删除量，Iceberg 表才能长期保持健康。
+
+## 参考文档
+
+- [Maintenance — Apache Iceberg Documentation](https://iceberg.apache.org/docs/latest/maintenance/)
+- [Evolution — Apache Iceberg Documentation](https://iceberg.apache.org/docs/latest/evolution/)
+- [Spark Configuration (Catalogs) — Apache Iceberg Documentation](https://iceberg.apache.org/docs/latest/spark-configuration/)
+- [Use Apache Iceberg in a data lake to support incremental data processing — AWS Big Data Blog](https://aws.amazon.com/blogs/big-data/use-apache-iceberg-in-a-data-lake-to-support-incremental-data-processing/)
+- [How Cloudinary transformed their petabyte scale streaming data lake with Apache Iceberg and AWS Analytics — AWS Big Data Blog](https://aws.amazon.com/blogs/big-data/how-cloudinary-transformed-their-petabyte-scale-streaming-data-lake-with-apache-iceberg-and-aws-analytics/)

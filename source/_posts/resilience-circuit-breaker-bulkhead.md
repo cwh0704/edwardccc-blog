@@ -93,3 +93,11 @@ public InventoryDTO fallbackInventory(Long skuId, Throwable ex) {
 几种组合最容易把保护变成放大器。超时没配就配重试，下游卡 10 秒，每次重试也要等 10 秒，数据库连接和线程被拉得更长，重试只是把请求数乘了几倍。所有层都做重试且没有退避抖动，故障恢复时形成重试风暴。对写接口无脑重试导致重复扣款或重复下单，幂等键必须由业务层保证，不能寄希望于网络不会重试。降级方法里又去调用另一个依赖，或者把主流程异常吞掉返回 `null`，结果故障从超时变成空指针和脏数据。舱壁队列设得很大甚至无界，排队时间远远超过调用超时，请求在队列里等到超时再被拒绝，指标上看起来“没报错”，实际上都在排队。
 
 一个可执行的落地顺序是：先给所有外部依赖列清单，区分强依赖和弱依赖，逐条配超时和 Deadline；接着为核心依赖做隔离并确认连接池分隔；然后上熔断，重点看慢调用指标；重试和降级放在后面，每一次降级都要有业务确认和告警。压测时专门把某个下游注入延迟和 50% 错误，确认核心链路耗时还在预算内、降级指标有增长、没有出现大面积线程耗尽，这比只对着配置参数检查可靠得多。
+
+## 参考文档
+
+- [Martin Fowler — CircuitBreaker](https://martinfowler.com/bliki/CircuitBreaker.html)
+- [Azure Architecture Center — Circuit Breaker Pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker)
+- [Resilience4j Documentation — CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker)
+- [Resilience4j Documentation — Bulkhead](https://resilience4j.readme.io/docs/bulkhead)
+- [AWS Builders' Library — Timeouts, retries, and backoff with jitter](https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter)

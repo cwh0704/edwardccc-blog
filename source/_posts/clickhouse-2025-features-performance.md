@@ -103,3 +103,12 @@ WHERE ts >= '2025-07-01 00:00:00'
 新特性好用，但升级时最容易忽略的是默认行为和设置项变化。较稳妥的做法是先在测试集群用真实查询回放，对比 `system.query_log` 里的扫描行数和耗时，再灰度切流量；升级期间关注 merge 队列、patch part 和 mutation 堆积，滚动升级时可以用 `compatibility` 设置临时贴近旧版本默认值，但不要长期依赖它。新类型和新语法也要看生态工具版本，客户端驱动、ORM 和备份工具未必第一时间适配 JSON 子列或新设置项。
 
 分区设计上更不要因为支持了新类型就违背老原则：按高基数字段（比如 uid）做分区会让分区数量暴涨，元数据加载变慢，按天或按月分区配合合理的 ORDER BY 才是基本盘。评估一个特性是否值得开启时，先问它优化的是扫描、合并还是写入路径，再看自己的瓶颈在哪一侧；不加区分地打开所有新开关，往往只是把问题从查询延迟转移到后台合并和存储空间上。
+
+## 参考文档
+
+- [JSON Data Type — ClickHouse Documentation](https://clickhouse.com/docs/reference/data-types/newjson)
+- [Projections — ClickHouse Documentation](https://clickhouse.com/docs/concepts/features/projections/projections)
+- [UPDATE (Lightweight Updates) — ClickHouse Documentation](https://clickhouse.com/docs/reference/statements/update)
+- [Parallel replicas — ClickHouse Documentation](https://clickhouse.com/docs/products/cloud/features/infrastructure/parallel-replicas)
+- [How we built a new powerful JSON data type for ClickHouse — ClickHouse Blog](https://clickhouse.com/blog/a-new-powerful-json-data-type-for-clickhouse)
+- [Altinity Stable Build for ClickHouse 25.3 — Altinity Documentation](https://docs.altinity.com/releasenotes/altinity-stable-release-notes/25.3/)

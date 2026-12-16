@@ -109,3 +109,11 @@ KafkaSink<String> sink = KafkaSink.<String>builder()
 - **Checkpoint 很大但恢复很慢**：观察 Checkpoint 大小、耗时与失败原因；RocksDB 开启增量 Checkpoint、本地恢复（`state.backend.local-recovery: true`）可以减少全量拉取，但本地恢复只覆盖 keyed state，还要预留本地磁盘，节点丢失时仍会退回到远端快照。
 - **外部副作用不可回滚**：发短信、调第三方支付这类操作不在 Checkpoint 管辖范围内，Exactly-Once 只描述 Flink 状态与数据的一致性，业务效果需要靠幂等键和补偿机制保证。
 - **Checkpoint 失败阈值别调太大**：`setTolerableCheckpointFailureNumber` 给临时抖动留余量，但设置过高会让作业在状态长期无法持久化时继续跑，一旦再遇到 TaskManager 故障就会从很早的快照回放；失败次数和告警要一起配置。
+
+## 参考文档
+
+- [Apache Flink 1.15 Documentation — Working with State](https://nightlies.apache.org/flink/flink-docs-release-1.15/docs/dev/datastream/fault-tolerance/state/)
+- [Apache Flink 1.15 Documentation — Checkpointing](https://nightlies.apache.org/flink/flink-docs-release-1.15/docs/dev/datastream/fault-tolerance/checkpointing/)
+- [Apache Flink 1.15 Documentation — Stateful Stream Processing](https://nightlies.apache.org/flink/flink-docs-release-1.15/docs/concepts/stateful-stream-processing/)
+- [Apache Flink 1.15 Documentation — State Backends](https://nightlies.apache.org/flink/flink-docs-release-1.15/docs/ops/state/state_backends/)
+- [Apache Flink Blog — An Overview of End-to-End Exactly-Once Processing in Apache Flink](https://flink.apache.org/2018/02/28/an-overview-of-end-to-end-exactly-once-processing-in-apache-flink-with-apache-kafka-too/)

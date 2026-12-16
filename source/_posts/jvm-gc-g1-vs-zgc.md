@@ -82,3 +82,11 @@ java -XX:+PrintFlagsFinal -version | grep -E 'UseG1GC|UseZGC|MaxGCPauseMillis|G1
 ```
 
 调 GC 的顺序应该是先观测、再定位分配模式和停顿来源，最后才动参数或换回收器。G1 和 ZGC 不是新旧替代关系，而是吞吐、延迟、内存开销之间的不同取舍。
+
+## 参考文档
+
+- [Java 15 Garbage Collection Tuning Guide — Garbage-First (G1) Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/15/gctuning/garbage-first-garbage-collector-tuning.html)
+- [Java 15 Garbage Collection Tuning Guide — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/15/gctuning/z-garbage-collector.html)
+- [JEP 333: ZGC: A Scalable Low-Latency Garbage Collector (Experimental)](https://openjdk.org/jeps/333)
+- [JEP 377: ZGC: A Scalable Low-Latency Garbage Collector (Production)](https://openjdk.org/jeps/377)
+- [Java's new Z Garbage Collector (ZGC) is very exciting](https://www.opsian.com/blog/javas-new-zgc-is-very-exciting/)

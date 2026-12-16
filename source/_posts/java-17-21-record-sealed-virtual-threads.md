@@ -121,3 +121,11 @@ Java 21 的虚拟线程在 `synchronized` 块或方法内阻塞时，无法从�
 从 11 升 17 时语言层面几乎没有阻碍，成本集中在依赖。Spring Boot 3 把基线抬到 Java 17 并切到 `jakarta.*` 命名空间，如果还留在 Spring Boot 2.7，Java 17 也能直接运行，不必为了语言特性强行切 3。字节码工具链（ASM、Byte Buddy、Mockito、JaCoCo）和 Lombok 要优先升级，Lombok 对 JDK 内部 API 的依赖容易在新版本上出问题。构建脚本用 `--release 17` 或 `--release 21`，而不是分开设置 `-source` 和 `-target`，这样编译期会按目标 JDK 的 API 签名检查，避免误用高版本方法。
 
 虚拟线程的引入适合小步验证：挑一个低风险、以 I/O 等待为主的查询接口灰度，打开 pinning 日志，压测时同时看数据库连接池等待、下游限流和 JFR 固定事件，确认没有隐藏的 `synchronized` 热点再扩大范围。Record 和 sealed 类型可以跟着新代码自然铺开，不必专门做全量重构。真正花时间的部分，往往是旧代码和第三方库里那些默认“线程数等于并发度”的假设。
+
+## 参考文档
+
+- [JEP 395: Records](https://openjdk.org/jeps/395)
+- [JEP 409: Sealed Classes](https://openjdk.org/jeps/409)
+- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441)
+- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444)
+- [Inside Java — Virtual Threads: An Adoption Guide](https://inside.java/2023/09/20/virtual-threads-adoption-guide/)

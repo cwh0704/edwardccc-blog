@@ -136,3 +136,11 @@ done
 - **缺少稳态定义就没有学习**：没有事前指标，演练就只是制造了一次故障，无法转化为工程改进。
 
 混沌工程的目标是在可控代价下验证系统假设，故障强度本身不是成绩。当实验能被审批、编排、监控和复盘，团队讨论稳定性时才会从“希望它没事”变成“我知道它在什么情况下会怎样”。
+
+## 参考文档
+
+- [Chaos Mesh 文档 — Create Chaos Mesh Workflow](https://chaos-mesh.org/docs/create-chaos-mesh-workflow/)
+- [Chaos Mesh 文档 — Define Scheduling Rules](https://chaos-mesh.org/docs/define-scheduling-rules/)
+- [Chaos Mesh 文档 — Simulate Pod Faults](https://chaos-mesh.org/docs/simulate-pod-chaos-on-kubernetes/)
+- [Google SRE Book — Testing for Reliability](https://sre.google/sre-book/testing-reliability/)
+- [Gremlin — Chaos Engineering: the history, principles, and practice](https://www.gremlin.com/community/tutorials/chaos-engineering-the-history-principles-and-practice)

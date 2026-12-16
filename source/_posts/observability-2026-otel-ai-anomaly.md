@@ -123,3 +123,11 @@ def robust_candidates(points, season=168, min_requests=50,
 - **保留原始 OTel 数据**：存储后端和检测算法都可能更换，标准 OTLP 数据是长期资产，不要把语义绑定在某个厂商专有格式上；同时核对语义约定版本升级带来的字段改名。
 
 异常检测解决的是“信号太多、注意力有限”的问题，而不是“可以不用理解系统”。好的实现应该让值班人更快看懂异常，而不是多出一个需要猜测的黑盒。
+
+## 参考文档
+
+- [OpenTelemetry 文档 — Semantic Conventions](https://opentelemetry.io/docs/concepts/semantic-conventions/)
+- [OpenTelemetry 文档 — Collector Configuration](https://opentelemetry.io/docs/collector/configuration/)
+- [OpenTelemetry 规范 — OpenTelemetry Protocol (OTLP)](https://opentelemetry.io/docs/specs/otel/protocol/otlp/)
+- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
+- [Datadog Blog — Automatically group events and reduce noise with AI-powered Intelligent Correlation](https://www.datadoghq.com/blog/aiops-intelligent-correlation/)

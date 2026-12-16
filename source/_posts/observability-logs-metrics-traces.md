@@ -115,3 +115,11 @@ groups:
 比较高效的排障顺序是：先看大盘确认影响范围和时间点，再挑一条出错或慢的请求看链路，最后按 traceId 拉出相关日志。服务维度看 RED（请求速率、错误、耗时），资源维度看 USE（使用率、饱和度、错误）。这套顺序能避免一上来就扎进日志海里。
 
 几个高频误区：时钟不同步导致日志和链路的先后顺序对不上，NTP 要在所有节点配好；全量采样在高峰期会把 Collector 和存储压垮，通常是按比例头部采样，再配合尾部采样保留错误和慢请求，但尾部采样要预留足够缓冲内存，而且需要同一个 trace 的所有 span 汇聚到同一个 Collector 实例；指标标签基数失控往往是研发随手加业务字段造成的；日志保留期一律设得很长，账单比出事更早找上门。还有一点，三件套要有统一的资源属性（例如 `service.name`、`instance`），不然同一服务在三个系统里名字都不一样，根本关联不起来。
+
+## 参考文档
+
+- [OpenTelemetry Documentation — Traces](https://opentelemetry.io/docs/concepts/signals/traces/)
+- [OpenTelemetry Documentation — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/)
+- [Prometheus Documentation — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
+- [Google SRE Book — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/)
+- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)

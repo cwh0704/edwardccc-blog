@@ -199,3 +199,11 @@ if !controllerutil.ContainsFinalizer(&app, finalizerName) {
 - 测试。可以用 envtest 启动本地的 kube-apiserver 和 etcd 跑集成测试，验证“创建对象、生成 Deployment、状态收敛”的完整过程，比只 mock client 更能暴露缓存、默认值和 ownerReference 的问题。
 
 回到最初的需求，这个 DemoApp 控制器只做了一件事：把一组固定结构的资源从“人手维护 YAML”变成“声明一个对象”。Operator 的价值不在于 CRD 本身，而在于把领域知识和运维动作编码进不断收敛的 Reconcile 循环里。先把幂等、状态回写和子资源变更做对，再考虑复杂的多资源编排。
+
+## 参考文档
+
+- [Kubernetes Documentation — Operator pattern](https://kubernetes.io/docs/concepts/extend-kubernetes/operator/)
+- [Kubernetes Documentation — Custom Resource Definitions](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/)
+- [The Kubebuilder Book — Implementing a controller](https://book.kubebuilder.io/cronjob-tutorial/controller-implementation.html)
+- [controller-runtime — controllerutil package](https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/controller/controllerutil)
+- [Tutorial — Kubernetes Operator with Kubebuilder part 2](https://janosmiko.com/blog/2023-03-03-tutorial-kubebuilder-2/)

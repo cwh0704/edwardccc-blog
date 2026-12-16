@@ -88,3 +88,11 @@ void shouldNotOversellWhenConcurrentReserve() throws Exception {
 把 AI 产出的代码当作陌生人的 PR 来审，是成本最低的制度。审查重点放在边界条件、错误处理、资源释放、安全问题和依赖新增上，而不是格式是否工整。新增依赖要核对中央仓库中是否真实存在、维护者是否可信，模型编造包名的情况并不少见。作者必须能解释每一处改动，解释不了的代码不合并。
 
 CI 门禁是第二道保险：编译、单元测试、集成测试、静态扫描、密钥扫描和依赖白名单都应该对人和 Agent 一视同仁。新增的测试还要确认它确实在旧实现上会失败，避免生成一堆永远为真的断言。衡量效果时，不看生成了多少行代码，而看需求交付周期、审查返工次数和变更失败率。团队层面则要约定哪些工具可以用、代码和数据属于什么敏感级别、哪些仓库禁止外部模型访问，以及共享的任务说明模板；关键接口和核心逻辑仍然由人先写，样板代码和测试再交给 Agent 补。
+
+## 参考文档
+
+- [Martin Fowler — Exploring Generative AI](https://martinfowler.com/articles/exploring-gen-ai.html)
+- [OWASP Top 10 for LLM Applications — LLM01: Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)
+- [Git Documentation — git-worktree](https://git-scm.com/docs/git-worktree)
+- [Google Engineering Practices — Small CLs](https://google.github.io/eng-practices/review/developer/small-cls.html)
+- [MCP Specification 2024-11-05 — Architecture](https://modelcontextprotocol.io/specification/2024-11-05/architecture)

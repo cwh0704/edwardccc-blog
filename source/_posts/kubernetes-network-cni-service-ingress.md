@@ -127,3 +127,11 @@ spec:
 6. **抓包**：`tcpdump -i any host <pod-ip> and port <port>`，看 SYN 是否有去无回、是否反复重传，快速判断是丢包、MTU 还是策略拦截。
 
 排查 Kubernetes 网络问题时，有效的做法始终是把"Pod 到 Pod 的三层连通"和"Service/Ingress 的虚拟地址转换"分开验证：先证明后端 Pod 直连没问题，再逐层往上查命名解析、转发规则和七层代理，问题通常一两步就能收敛。
+
+## 参考文档
+
+- [Kubernetes Documentation — Cluster Networking](https://kubernetes.io/docs/concepts/cluster-administration/networking/)
+- [Kubernetes Documentation — Service](https://kubernetes.io/docs/concepts/services-networking/service/)
+- [Kubernetes Documentation — Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/)
+- [Kubernetes Documentation — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+- [Opensource.com — A Visual Guide to Kubernetes Networking Fundamentals](https://opensource.com/article/22/6/kubernetes-networking-fundamentals)

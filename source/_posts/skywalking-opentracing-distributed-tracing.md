@@ -106,3 +106,11 @@ pool.submit(RunnableWrapper.of(() -> {
 跨主机时钟偏差同样会影响排障。Span 的耗时用各机器本地时钟相减，NTP 没同步时父子 Span 的时间线会对不上，甚至出现子 Span 早于父 Span 开始的情况；如果看到诡异的负耗时，先查时间同步再怀疑代码。OAP 和 Agent 的版本也尽量保持同一大版本，Agent 上报协议变了却混用旧后端，表面上数据能进来，字段缺失或聚合错误往往要到用的时候才发现。存储侧则要提前算好保留天数与索引分片，Span 的标签和日志字段越多，单条记录越胖，查询慢的时候先看是不是 Span 数量或标签基数失控。
 
 排障顺序通常可以这样走：先把 traceId 打进每一条日志、打通 HTTP 和 RPC 传播，再让 Agent 自动埋点覆盖数据库和缓存，最后只给真正的业务边界（异步任务、MQ 消费、第三方回调）补手工 Span。OpenTracing API 可以作为埋点的抽象，但不要为了“标准”重写所有代码；链路是否完整不是目的，能把一次慢请求的时间到底花在哪里说清楚才是。
+
+## 参考文档
+
+- [SkyWalking Cross Process Propagation Headers Protocol (sw8)](https://skywalking.apache.org/docs/main/latest/en/api/x-process-propagation-headers-v3/)
+- [SkyWalking Cross Process Correlation Headers Protocol (sw8-correlation)](https://skywalking.apache.org/docs/main/latest/en/api/x-process-correlation-headers-v1/)
+- [SkyWalking Java Agent Configuration Properties](https://skywalking.apache.org/docs/skywalking-java/latest/en/setup/service-agent/java-agent/configurations/)
+- [OpenTracing Specification — The OpenTracing Data Model](https://opentracing.io/specification/#the-opentracing-data-model)
+- [Distributed Tracing, a Survey of Past and Future](https://www.spectrocloud.com/blog/distributed-tracing-past-and-future)

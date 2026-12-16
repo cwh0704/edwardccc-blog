@@ -73,3 +73,11 @@ V1 引擎还暴露了 `vllm:gpu_prefix_cache_queries` 与 `vllm:gpu_prefix_cache
 自动扩缩容是另一个坑。基于 GPU 利用率的 HPA 在推理场景基本失效：高负载时 Utilization 一直很高，低负载时一个请求也能让它看起来不低。更可靠的是基于自定义指标，比如每副本等待请求数或队列等待时间，用 KEDA 或 Prometheus Adapter 触发扩容。扩容慢也是现实，模型权重从对象存储加载可能要几十秒到几分钟，节点上提前缓存镜像和权重、设置足够的启动探针等待时间非常必要；缩容则要设置优雅退出时间，让长输出请求有机会完成，避免客户端流被硬切断。
 
 客户端中断请求时，还要确认服务端能及时取消生成。部分客户端直接断开连接，在旧版本或某些代理配置下，服务端可能还会把剩余 token 跑完，白白占用批处理槽位。把请求取消、超时和日志关联打通，再配合每副本的 `max_num_seqs`，才能让 KV Cache 的显存花在有价值的请求上。
+
+## 参考文档
+
+- [vLLM Blog — vLLM V1: A Major Upgrade to vLLM's Core Architecture](https://vllm.ai/blog/2025-01-27-v1-alpha-release)
+- [vLLM Docs — Automatic Prefix Caching](https://docs.vllm.ai/en/v0.8.4/features/automatic_prefix_caching.html)
+- [vLLM Docs — Production Metrics](https://docs.vllm.ai/en/v0.8.4/serving/metrics.html)
+- [Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/abs/2309.06180)
+- [Prometheus Docs — Query Functions (histogram_quantile)](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile)

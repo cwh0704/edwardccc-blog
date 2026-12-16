@@ -93,3 +93,11 @@ Java 8 的 GC 日志还是这套 `PrintGCDetails` 参数；统一日志（`-Xlog
 容器环境还要多一层判断。Docker 下 JVM 退出码 137 表示被内核 SIGKILL（128+9），多半是超过 cgroup 内存上限被 `OOMKilled`，而不是 Java 层抛了 `OutOfMemoryError`，所以日志和堆转储里什么都没有。2018 年常见的问题是较老的 8 版本按宿主机内存计算默认堆：8u131 之后能自动识别 Docker 的 CPU 限制，内存限制则需要显式打开实验开关 `-XX:+UnlockExperimentalVMOptions -XX:+UseCGroupMemoryLimitForHeap`，配合 `-XX:MaxRAMFraction`（默认 4，即上限的四分之一）估算堆；或者直接显式写死 `-Xmx`。`docker inspect` 看 `OOMKilled` 和退出码，再看容器 limit 与 `-Xmx` 的差值，比盲猜快得多。
 
 线上 CPU 飙高时能做的决策其实不多：抓两三次栈、看一次 GC 趋势、判断是业务代码还是 GC，然后决定重启、限流还是摘节点，剩下的交给本地复现。真正省时间的是平时把 GC 日志、堆转储目录和基础监控准备好，而不是等告警响了才想起去机器上敲命令。
+
+## 参考文档
+
+- [jstack — Java Stack Trace Tool](https://docs.oracle.com/javase/8/docs/technotes/tools/unix/jstack.html)
+- [jmap — Memory Map Tool](https://docs.oracle.com/javase/8/docs/technotes/tools/unix/jmap.html)
+- [jstat — JVM Statistics Monitoring Tool](https://docs.oracle.com/javase/8/docs/technotes/tools/unix/jstat.html)
+- [top(1) — Linux manual page](https://man7.org/linux/man-pages/man1/top.1.html)
+- [CloudFoundry: Java thread and heap dump analysis on remote containers](https://fabianlee.org/2017/12/08/cloudfoundry-java-thread-and-heap-dump-analysis-on-remote-containers/)

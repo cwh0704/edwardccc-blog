@@ -116,3 +116,11 @@ LIMIT 50;
 `ALGORITHM=INPLACE, LOCK=NONE` 明确要求在线 DDL，条件不满足时会直接报错而不是悄悄退化成锁表，这比默默阻塞业务安全；大表变更仍建议安排在低峰窗口，并提前评估磁盘和复制延迟。
 
 执行计划不是一次定终身。表从几万行涨到几百万行、数据分布变化、实例参数调整，都可能让同一个 SQL 走上不同分支。把 `EXPLAIN ANALYZE` 纳入慢 SQL 复盘流程，记录当时的实际 rows、loops、访问路径和统计信息状态，比背“索引失效的十条规则”可靠得多。
+
+## 参考文档
+
+- [MySQL 8.0 Reference Manual — EXPLAIN Statement](https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/explain.html)
+- [MySQL 8.0 Reference Manual — EXPLAIN Output Format](https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/explain-output.html)
+- [MySQL 8.0 Reference Manual — ANALYZE TABLE Statement](https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/analyze-table.html)
+- [MySQL 8.0 Reference Manual — Configuring Persistent Optimizer Statistics Parameters](https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/innodb-persistent-stats.html)
+- [Percona Blog — Using Explain Analyze in MySQL 8](https://www.percona.com/blog/using-explain-analyze-in-mysql-8/)

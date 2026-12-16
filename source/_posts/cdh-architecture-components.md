@@ -94,3 +94,11 @@ chronyc tracking 2>/dev/null || ntpstat
 如果集群启用了 Kerberos 和 Sentry，权限问题会在升级或新增服务时集中爆发：keytab 过期、服务主体配置漏项、Hive 与 Impala 的授权模型不同步都会导致作业失败。Kerberos 默认允许的时钟偏差只有几分钟，前面提到的 NTP 检查在这里直接关系到认证是否成功。安全认证最好在集群搭建初期就规划好，比上线后再补要省很多事。
 
 版本与生命周期也影响选型。2021 年 1 月底起 Cloudera 的软件下载需要有效订阅，CDH 6.3.2 是此前的最后一个可免费获取的版本，后续维护版本和 CDP 转向订阅制，很多团队在这个时间点开始评估迁移到 CDP、云上托管服务或者开源栈。CDH 6.3 自带的 Spark 仍是 2.4，而社区 3.x 已经普及，需要 Spark 3 的团队往往要在独立环境中管理运行时，并处理与 CM 下发配置的冲突。CDH 的优势在于组件齐、CM 统一管理省心，代价是版本迭代慢、与社区新特性有差距；做集群规划时把版本生命周期和退出成本也算进去，比只看安装是否方便更重要。CDH 6.3 的支持周期到 2022 年 3 月结束，这个日期对长期规划同样关键。
+
+## 参考文档
+
+- [Cloudera Manager Overview (CDH 6.3)](https://docs-archive.cloudera.com/documentation/enterprise/6/6.3/topics/cm_intro_primer.html)
+- [CDH 6.3 Component Guides](https://docs-archive.cloudera.com/documentation/enterprise/6/6.3/topics/cdh_components.html)
+- [Apache Hadoop 3.0.0 — HDFS Architecture](https://hadoop.apache.org/docs/r3.0.0/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html)
+- [Apache Hadoop 3.0.0 — Apache Hadoop YARN](https://hadoop.apache.org/docs/r3.0.0/hadoop-yarn/hadoop-yarn-site/YARN.html)
+- [Cloudera Blog — How Does Cloudera Manager Work?](https://www.cloudera.com/blog/technical/how-does-cloudera-manager-work.html)

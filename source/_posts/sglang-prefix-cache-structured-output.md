@@ -78,3 +78,11 @@ print(resp.choices[0].message.content)
 多副本部署时，路由要尽量让同一会话或同一前缀指纹落到同一副本，否则每个副本都要各自 prefill 一遍，缓存利用率被稀释；但同样需要负载兜底，避免热门副本排队过长。SGLang 的前端 DSL 还提供了 `gen`、`select`、`fork` 等原语，适合在 Python 里直接描述带分支的 Agent 流程，让运行时的调度和缓存与程序结构配合，而不是全靠手写循环拼 prompt。
 
 至于和 vLLM 的取舍，2025 年两者都已经在生产里广泛使用，也都支持前缀缓存和约束解码，具体收益高度依赖模型、硬件和流量结构。更靠谱的做法是用自己的真实会话样本在目标机器上做 A/B 回放，同时看质量指标和延迟分布。小模型配严格 Schema 时还要留意“循环输出”问题：文法约束下如果模型概率分布失真，可能在同一字段反复尝试，必要时调低约束强度或换用更大的模型。
+
+## 参考文档
+
+- [LMSYS Blog — Fast and Expressive LLM Inference with RadixAttention and SGLang](https://www.lmsys.org/blog/2024-01-17-sglang/)
+- [LMSYS Blog — SGLang v0.4: Cache-Aware Load Balancer and Faster Structured Outputs](https://www.lmsys.org/blog/2024-12-04-sglang-v0-4/)
+- [SGLang Docs — Structured Outputs](https://docs.sglang.io/docs/advanced_features/structured_outputs)
+- [SGLang Docs — Server Arguments](https://docs.sglang.io/docs/advanced_features/server_arguments)
+- [SGLang: Efficient Execution of Structured Language Model Programs](https://arxiv.org/abs/2312.07104)

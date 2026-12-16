@@ -104,3 +104,11 @@ spec:
 门户先行是最常见的失败：先买了或搭了 Backstage，底层流水线、权限、发布流程仍然是黑盒和人工审批，最后开发者还是要提工单，门户沦为摆设。第二种是大而全：把十几个系统都接进来，每个都只做浅集成，结果没有一个体验是完整的；不如把一个旅程做深。第三种是没有产品经理和用户反馈机制，平台团队按自己的理解堆功能，过一段时间看采用率很低。第四种是模板版本漂移：模板生成的代码没人升级，半年后新项目和平台最佳实践脱节，补救办法是模板版本化并提供升级 PR 或迁移工具。第五种是强制迁移：对已有服务搞一刀切，引发抵触，更好的方式是让新服务走黄金路径，给老服务一条渐进迁移路径，用体验差距吸引团队迁移。还有一种隐蔽的失败是把平台做成新的审批瓶颈，每个变更都要平台团队点一次确认，等于把等待时间从运维搬到了平台。
 
 一个判断标准：IDP 不是必须从独立平台团队开始。小组织完全可以先指定平台职责，把 CI 模板、服务目录和基础设施模块维护好，等重复工作多到撑不住再拆团队。工具可以买，组织契约和产品运营是省不掉的。
+
+## 参考文档
+
+- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/)
+- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/)
+- [CNCF Platforms White Paper](https://tag-app-delivery.cncf.io/whitepapers/platforms/)
+- [CNCF TAG App Delivery — Announcing the Platform Engineering Maturity Model](https://tag-app-delivery.cncf.io/blog/announcing-the-platform-engineering-maturity-model/)
+- [Red Hat — Designing Golden Paths](https://www.redhat.com/en/blog/designing-golden-paths)

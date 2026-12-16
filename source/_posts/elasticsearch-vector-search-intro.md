@@ -106,3 +106,10 @@ def reciprocal_rank_fusion(bm25_hits, knn_hits, k=60):
 因此选型判断可以落到三点：如果团队已经在用 ES 做全文检索，文档量在百万级以内，并且需要“关键词加语义”的混合搜索，直接复用 ES 的 `dense_vector` 很划算，少维护一个系统，过滤和权限字段也现成。如果核心诉求是上亿向量的高并发 ANN 查询、需要多种索引压缩策略或独立扩缩容，专用向量数据库在架构上更合适；而如果只是几千条数据做原型验证，甚至内存里用 numpy 暴力算就够了，没必要急着上集群。
 
 上线前还有两个必做的检查：Embedding 模型升级时建立新索引并切换别名，不要在原索引上混用不同模型生成的向量；定期用样本查询计算 recall@k 和端到端延迟，把 `num_candidates`、`m`、`ef_construction` 当成需要回归测试的配置，而不是设完就不管的常量。还有一点，维度变化只能通过重建索引解决，别名切换和 reindex 流程要提前演练。
+
+## 参考文档
+
+- [Elasticsearch 8.7 Reference — Dense Vector Field Type](https://www.elastic.co/guide/en/elasticsearch/reference/8.7/dense-vector.html)
+- [Elasticsearch 8.7 Reference — k-Nearest Neighbor (kNN) Search](https://www.elastic.co/guide/en/elasticsearch/reference/8.7/knn-search.html)
+- [Elastic Blog — Introducing Approximate Nearest Neighbor Search in Elasticsearch 8.0](https://www.elastic.co/blog/introducing-approximate-nearest-neighbor-search-in-elasticsearch-8-0)
+- [Cormack et al. (SIGIR 2009) — Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods](https://cormack.uwaterloo.ca/cormacksigir09-rrf.pdf)

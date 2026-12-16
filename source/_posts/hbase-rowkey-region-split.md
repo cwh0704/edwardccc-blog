@@ -99,3 +99,11 @@ ResultScanner scanner = table.getScanner(scan);
 - **批量写入用 BufferedMutator。** 高吞吐写入不要每行一个同步 `Put`，用 `BufferedMutator` 或批量 `put`，调整 `hbase.client.write.buffer`（默认 2MB 左右）和重试策略；Region 分裂、迁移时出现 `NotServingRegionException` 属于正常现象，客户端需要退避重试。
 
 写热点、Region 分裂和 compaction 其实是同一个问题的三个侧面：HBase 的写入上限取决于数据在 Region 间和机器间的均匀程度。RowKey 是唯一能在写入前就决定分布的地方，值得在建模阶段多花时间。
+
+## 参考文档
+
+- [Apache HBase 2.2 Reference Guide — RowKey Design](https://hbase.apache.org/2.2/book.html#rowkey.design)
+- [Apache HBase 2.2 Reference Guide — Region Splits](https://hbase.apache.org/2.2/book.html#arch.region.splits)
+- [Apache HBase 2.2 Reference Guide — Compaction](https://hbase.apache.org/2.2/book.html#compaction)
+- [Apache HBase — RegionServer Sizing Rules of Thumb](https://hbase.apache.org/docs/regionserver-sizing/)
+- [Apache HBase Region Splitting and Merging (Cloudera Blog)](https://www.cloudera.com/blog/technical/apache-hbase-region-splitting-and-merging.html)

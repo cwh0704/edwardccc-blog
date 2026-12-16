@@ -103,3 +103,11 @@ WHERE order_id >= 100000 AND order_id < 200000;
 分布式数据库不是把所有 MySQL 特性原样搬过去就万事大吉。跨分区事务、全局二级索引、大事务都会带来额外开销；时钟同步和时区设置会影响时间字段校验结果，集群节点必须做好 NTP 同步；应用连接串要经过 OBProxy 并确认连接池探活语句和驱动版本，Oracle 模式的驱动参数和 MySQL 驱动不能混用。租户的资源单元（CPU、内存）和日志盘、数据盘容量要在上线前按峰值估算，后台合并（major compaction）期间的 IO 和内存水位也要纳入观察，三副本部署仍然需要独立的备份策略和日志归档，副本只能防节点故障，防不了误删。
 
 迁移价值的判断同样重要：如果现有单机或简单分片 MySQL 已经够用，迁到分布式数据库的复杂度和成本可能不划算；当单表规模、跨分片事务或分析查询确实成了瓶颈，或者有明确的自主可控要求时，先挑读多写少、SQL 相对规范的模块做试点，把兼容性清单、改写规范和校验脚本沉淀下来，再推进核心交易库，比一次性整体切换稳妥得多。
+
+## 参考文档
+
+- [OceanBase Database V4.4 Documentation — Compatibility Modes](https://docs.oceanbase.com/oceanbase-database/V4.4.2-compatibility-mode)
+- [OceanBase Migration Service — Data Migration Overview](https://docs.oceanbase.com/oms/data-migration-overview)
+- [OMS Documentation — Migrate Data from MySQL to OceanBase MySQL Mode](https://docs.oceanbase.com/oms/migrate-data-from-mysql-to-obmysql)
+- [OMS Documentation — Migrate Data from Oracle to OceanBase Oracle Mode](https://docs.oceanbase.com/oms/migrate-data-from-oracle-to-oboracle)
+- [OceanBase 社区博客 — 分区实践](https://open.oceanbase.com/blog/9872285200)

@@ -121,3 +121,11 @@ public void buildPayload() {
 调参必须有对照。改完参数后用相同的压测流量或灰度实例对比一周日志：Young GC 间隔、最大停顿、Full GC 次数、回收后堆占用、分配速率和 CPU 一起看，单看某一项变好没有意义。常见误区是只把 `MaxGCPauseMillis` 从 200 调到 50，单次停顿确实短了，但 Young GC 次数翻了几倍，吞吐掉了两成，最后还得调回去。每次只改一两个参数，先改分配再改 Region，最后才调停顿目标。
 
 先用日志判断是停顿、吞吐还是疏散失败，再看分配速率和存活对象；能通过减少大对象、修掉无界缓存解决就不要急着改参数。参数只是给 G1 一个目标，真正的上限往往由存活对象和分配速率决定。
+
+## 参考文档
+
+- [Oracle JDK 17 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/17/gctuning/garbage-first-garbage-collector-tuning.html)
+- [Oracle JDK 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html)
+- [JEP 158: Unified JVM Logging](https://openjdk.org/jeps/158)
+- [JEP 248: Make G1 the Default Garbage Collector](https://openjdk.org/jeps/248)
+- [HubSpot Engineering — G1GC Fundamentals: Lessons from Taming Garbage Collection](https://hubspot.engineering/blog/g1gc-fundamentals-lessons-from-taming-garbage-collection/)

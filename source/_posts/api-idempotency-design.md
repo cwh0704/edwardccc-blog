@@ -109,3 +109,11 @@ WHERE order_no = 'ORD201911230001'
 几个实际中容易踩的坑：锁的粒度要绑到业务对象，按用户 ID 加锁会让同一用户的正常并发操作互相阻塞；锁超时要大于临界区最长耗时，事务尽量短，不要拿着锁做远程调用；重试要有退避和次数上限，下游故障时疯狂重试只会把压力放大；同样的幂等要求也适用于 MQ 消费者，消息重投是常态，消费端也要有唯一键或状态判断，而且最好在业务事务提交后再确认消费位点；对于请求丢失响应的场景，客户端重试时应携带同一个幂等键，服务端返回第一次的处理结果，而不是让客户端重新生成单号。
 
 幂等的本质是把“可能被执行多次”的请求收敛成“业务上只生效一次”。前端 Token 改善体验，唯一索引兜底，状态机管流转，分布式锁解决并发互斥，按场景组合使用，比指望某一种方案包打天下更现实。
+
+## 参考文档
+
+- [Stripe API Reference — Idempotent requests](https://docs.stripe.com/api/idempotent_requests)
+- [Redis Docs — SET](https://redis.io/docs/latest/commands/set/)
+- [RFC 7231 — HTTP/1.1 Semantics and Content, Section 4.2.2 Idempotent Methods](https://www.rfc-editor.org/rfc/rfc7231.html#section-4.2.2)
+- [Stripe Blog — Designing robust and predictable APIs with idempotency](https://stripe.com/blog/idempotency)
+- [Amazon Builders' Library — Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)

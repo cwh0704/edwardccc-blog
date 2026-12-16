@@ -95,3 +95,11 @@ public class OrderService {
 `@Lazy` 会注入一个懒代理，真正调用方法时才去容器里解析目标 Bean，从而把启动时的实例化顺序错开；它也能解决构造器注入的循环，因为注入的是代理而不是真实实例。类似的还有注入 `ObjectProvider<StockService>`，在需要时再调用 `getObject()`。代价是循环关系仍然存在，只是被藏到了运行期，排查调用链时反而更绕，代理调用失败也可能推迟到第一次使用时才暴露。
 
 新代码最好统一构造器注入加 `final` 字段，循环依赖在启动时尽早暴露；实在需要兼容遗留代码时，再评估拆模块、引入 `@Lazy` 或临时打开开关。理解三级缓存不是为了记住三个 Map 的名字，而是知道 Spring 为了“先有鸡还是先有蛋”做了哪些妥协：提前暴露的是引用而不是成品 Bean，代理创建被推迟到第一次被循环引用，而且这种妥协只覆盖单例的字段或 setter 注入。这些边界，比缓存名称本身更值得记住。
+
+## 参考文档
+
+- [Spring Framework 5.3 Reference — Dependency Injection](https://docs.spring.io/spring-framework/docs/5.3.x/reference/html/core.html#beans-dependencies)
+- [Spring Framework 5.3 API — DefaultSingletonBeanRegistry](https://docs.spring.io/spring-framework/docs/5.3.39/javadoc-api/org/springframework/beans/factory/support/DefaultSingletonBeanRegistry.html)
+- [Spring Framework 5.3 API — AbstractAutowireCapableBeanFactory](https://docs.spring.io/spring-framework/docs/5.3.39/javadoc-api/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.html#setAllowCircularReferences-boolean-)
+- [Spring Boot 2.6 Release Notes — Circular References Prohibited by Default](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-2.6-Release-Notes#circular-references-prohibited-by-default)
+- [Baeldung — Circular Dependencies in Spring](https://www.baeldung.com/circular-dependencies-in-spring#Workarounds)

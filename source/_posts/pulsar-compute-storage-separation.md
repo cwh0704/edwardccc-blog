@@ -93,3 +93,11 @@ Bookie 的容量规划不能只看“三副本”。AckQuorum=2 意味着写入�
 订阅与保留策略是另一个容易混淆的点。Pulsar 默认只保留订阅 backlog 里未确认的消息，已经被所有订阅确认的消息会被删除；retention 策略是让已确认的消息再额外保留一段时间或容量，默认是关闭的；消息过期 TTL 控制未确认消息最多存活多久，默认同样关闭。也就是说，只要订阅游标还在，未确认消息会一直占着 Bookie 空间；不用的订阅要及时清理，否则 backlog 会无限增长。如果要给长期离线的消费者兜底，应该根据场景配置 backlog quota 和 TTL，并明确选择生产端阻塞、抛异常还是丢弃最旧的积压消息，而不是把 retention 当成过期清理来用。
 
 至于要不要引入 Pulsar，我的判断是：如果现有 Kafka 集群用得顺、只需要“分区内有序 + 消费组”，迁移收益很小；如果确实需要存储与计算独立扩容、多租户隔离、分层存储或灵活的订阅语义，并且愿意承担 BookKeeper、ZooKeeper 这套组件的运维成本，Pulsar 值得认真评估。为了“存算分离”四个字就新上一套消息队列，往往低估了长期维护的账单。
+
+## 参考文档
+
+- [Apache Pulsar 2.6 Documentation: Architecture Overview](https://pulsar.apache.org/docs/2.6.0/concepts-architecture-overview/)
+- [Apache Pulsar 2.6 Documentation: Messaging Concepts](https://pulsar.apache.org/docs/2.6.0/concepts-messaging/)
+- [Apache Pulsar 2.6 Documentation: Tiered Storage](https://pulsar.apache.org/docs/2.6.0/concepts-tiered-storage/)
+- [Apache BookKeeper Documentation: BookKeeper Concepts and Architecture](https://bookkeeper.apache.org/docs/4.9.2/getting-started/concepts/)
+- [StreamNative Blog: A Guide to Apache Pulsar](https://streamnative.io/blog/guide-apache-pulsar-compare-features-architecture-to-apache-kafka)

@@ -86,3 +86,11 @@ ANALYZE TABLE dwd.user_events COMPUTE STATISTICS FOR COLUMNS user_id, event_type
 - **统计信息缺失的 Join**：没有表级和列级统计、又没开 CBO 时，优化器对 Join 顺序的估计可能离谱，表现为 stage 输入数据量不大但 shuffle 巨大。此时先补统计信息并确认 CBO 相关开关，再考虑加 hint。
 
 排查这类问题时，可以按固定顺序看：先看 `ReadSchema` 和 `PushedFilters` 确认读了多少、推了多少，再看 Spark UI 的输入字节数和 GC 时间，最后才调整 Join 和并行度。优化器很强，但它只基于你给它的信息做决策；把表和查询写成优化器能理解的样子，比事后加各种参数有效得多。
+
+## 参考文档
+
+- [Spark SQL Performance Tuning — Spark 3.4.1 Documentation](https://archive.apache.org/dist/spark/docs/3.4.1/sql-performance-tuning.html)
+- [EXPLAIN — Spark 3.4.1 Documentation](https://archive.apache.org/dist/spark/docs/3.4.1/sql-ref-syntax-qry-explain.html)
+- [Databricks Blog — Deep Dive into Spark SQL's Catalyst Optimizer](https://www.databricks.com/blog/2015/04/13/deep-dive-into-spark-sqls-catalyst-optimizer.html)
+- [Databricks Blog — Adaptive Query Execution: Speeding up Spark SQL at Runtime](https://www.databricks.com/blog/2020/05/29/adaptive-query-execution-speeding-up-spark-sql-at-runtime.html)
+- [Apache Parquet Documentation — Metadata](https://parquet.apache.org/docs/file-format/metadata/)

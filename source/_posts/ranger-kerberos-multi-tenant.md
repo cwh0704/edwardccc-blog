@@ -129,3 +129,11 @@ CDH 6.x 里 Ranger 的审计一般写入 Solr，审计量大时要配置保留�
 - Spark 直接读 HDFS 路径是常见绕过点，检查业务账号对原始目录的 HDFS 权限，并确认没有把 HDFS 权限当成 Hive 权限的替代品。
 
 Kerberos 管身份，Ranger 管权限，YARN 与 HDFS quota 管资源，三者叠加才算多租户隔离。只做其中任意一层，都存在绕过路径或互相挤占的口子。先确认每类访问实际走了哪一层鉴权，再谈策略细化，比堆规则更有效。
+
+## 参考文档
+
+- [MIT Kerberos Documentation — krb5.conf](https://web.mit.edu/kerberos/krb5-1.20/doc/admin/conf_files/krb5_conf.html)
+- [Apache Ranger — Policy Model](https://ranger.apache.org/blogs/policy_model.html)
+- [Apache Ranger Wiki — Row-level Filtering and Column-masking in Apache Hive](https://cwiki.apache.org/confluence/spaces/RANGER/pages/65868896/Row-level+filtering+and+column-masking+using+Apache+Ranger+policies+in+Apache+Hive)
+- [Apache Hadoop 3.3.4 — HDFS Quotas Guide](https://hadoop.apache.org/docs/r3.3.4/hadoop-project-dist/hadoop-hdfs/HdfsQuotaAdminGuide.html)
+- [Apache Spark 3.3.0 — Security](https://archive.apache.org/dist/spark/docs/3.3.0/security.html)

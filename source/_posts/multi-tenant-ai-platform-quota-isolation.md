@@ -101,3 +101,11 @@ SET LOCAL app.tenant_id = '42';
 内容审计采取分级策略：默认只存元数据和脱敏摘要，开启内容留存需要租户授权、加密存储并设置保留期，删除流程要同时覆盖日志、缓存、向量索引和备份策略。管理操作、配额调整、Key 吊销、权限变更、提示词模板修改必须记录操作人、租户、动作、前后值、来源 IP 和请求 ID。审计日志应当是追加写入、防篡改的，比如哈希链或对象存储的合规保留模式，应用自身的服务账号不能改写历史。配额窗口、账单周期和定时重置统一使用 UTC，否则月底对账时各系统对“一天”的定义不同，会很难解释。
 
 配额、隔离和审计最终都要落到可演练的制度上：用一个大流量测试租户周期性压测共享池，验证其他租户的 P95 延迟、限流响应和公平队列是否按预期工作；把租户级 token 配额而不是请求数作为主要闸门，把数据面过滤放在索引和查询内部，把审计做成应用改不了的历史。做到这些，多租户平台才不至于在某次批任务上线时被一个租户拖垮。
+
+## 参考文档
+
+- [PostgreSQL 18 Documentation — Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html)
+- [PostgreSQL 18 Documentation — CREATE POLICY](https://www.postgresql.org/docs/18/sql-createpolicy.html)
+- [Kubernetes Documentation — Multi-tenancy](https://kubernetes.io/docs/concepts/security/multi-tenancy/)
+- [Kubernetes Documentation — Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/)
+- [AWS Well-Architected SaaS Lens — Tenant Isolation](https://docs.aws.amazon.com/wellarchitected/latest/saas-lens/tenant-isolation.html)

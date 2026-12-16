@@ -112,3 +112,11 @@ Saga 适合流程长、参与方多的业务，例如旅行预订里的机票、
 能不做分布式事务就不要做。把必须原子的操作放回同一个库、合并不合理的服务边界，比引入任何事务框架都可靠。所有方案的前提都是幂等，重试在分布式系统里是常态，接口没有幂等设计，任何补偿都会被重复请求打乱。补偿只适用于可逆操作，扣款、发券要预留退款或回收路径，不可逆步骤尽量放到流程最后。
 
 上线前还要准备两样东西：状态可查和对账兜底。每个分布式事务都要能回答“这笔单卡在哪一步、重试了几次、下一步该自动补偿还是人工处理”，事务状态表、消息发送失败数、补偿次数都应该进监控；再配一个定时对账任务，扫描长时间停在中间态的数据，例如“支付成功但积分超过半小时未到账”，告警或自动补推。选协议看一致性窗口和并发，跑起来稳不稳看的是这些兜底。
+
+## 参考文档
+
+- [ShardingSphere 4.0.0 文档 — XA](https://shardingsphere.apache.org/document/4.0.0/en/features/transaction/concept/xa/)
+- [Azure Architecture Center — Compensating Transaction Pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction)
+- [Apache Seata Blog — Comprehensive Explanation of Distributed Transaction Seata and Its Three Modes](https://seata.apache.org/blog/seata-at-tcc-saga/)
+- [Debezium Blog — Reliable Microservices Data Exchange With the Outbox Pattern](https://debezium.io/blog/2019/02/19/reliable-microservices-data-exchange-with-the-outbox-pattern/)
+- [microservices.io — Pattern: Saga](https://microservices.io/patterns/data/saga.html)

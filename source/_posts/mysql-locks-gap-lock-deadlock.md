@@ -86,3 +86,11 @@ SHOW ENGINE INNODB STATUS\G
 - 隔离级别要有明确选择：必须防范幻读、沿用默认行为就用 RR；如果大部分业务是等值操作，可以在评估后切到 RC 减少间隙锁和死锁，但要接受幻读风险并确保 `binlog_format=ROW`（8.0 默认就是 ROW），同时留意唯一键冲突和外键仍会加间隙锁。
 
 InnoDB 的死锁检测默认开启（`innodb_deadlock_detect = ON`），检测到环路会选择代价较小的事务回滚；锁等待超时默认 50 秒（`innodb_lock_wait_timeout`）。应用层不要假设事务一定成功，捕获死锁异常（错误码 1213）并按业务幂等重试，通常比试图消灭所有死锁更现实。
+
+## 参考文档
+
+- [MySQL 8.0 Reference Manual — InnoDB Locking](https://dev.mysql.com/doc/refman/8.0/en/innodb-locking.html)
+- [MySQL 8.0 Reference Manual — Locks Set by Different SQL Statements in InnoDB](https://dev.mysql.com/doc/refman/8.0/en/innodb-locks-set.html)
+- [MySQL 8.0 Reference Manual — Deadlocks in InnoDB](https://dev.mysql.com/doc/refman/8.0/en/innodb-deadlocks.html)
+- [InnoDB locks and deadlocks with or without index](https://www.percona.com/blog/innodb-locks-deadlocks-without-index-different-isolation-level/)
+- [Minimize MySQL Deadlocks with 3 Steps](https://percona.community/blog/2018/09/24/minimize-mysql-deadlocks-3-steps/)

@@ -73,3 +73,11 @@ AQE 不是万能调优开关，下面这些地方要提前评估：
 - **诊断难度上升**：计划随运行期统计变化，复现问题需要查看 Spark UI 中每个 Query Stage 的最终计划、Shuffle 读写大小和任务耗时分布。调参时一次只改一个配置，并记录输入规模，否则很难判断收益来自 AQE 还是数据变化。
 
 判断一个作业是否值得依赖 AQE，可以看两点：统计信息能不能补齐、Shuffle 之后的数据量是否稳定可预测。如果表统计很准、数据分布固定，AQE 带来的收益有限，先把 `spark.sql.shuffle.partitions`、Join 顺序和倾斜 key 理顺更划算；统计缺失、数据量波动大、过滤后规模变化明显的离线作业，开启 AQE 往往能省掉一轮手工调参。
+
+## 参考文档
+
+- [Spark 3.2.0 Documentation — SQL Performance Tuning](https://archive.apache.org/dist/spark/docs/3.2.0/sql-performance-tuning.html)
+- [Spark 3.2.0 Documentation — Configuration](https://archive.apache.org/dist/spark/docs/3.2.0/configuration.html)
+- [Spark 3.2.0 Documentation — Web UI](https://archive.apache.org/dist/spark/docs/3.2.0/web-ui.html)
+- [Databricks Documentation — Adaptive Query Execution](https://docs.databricks.com/aws/en/optimizations/aqe)
+- [Databricks Blog — Adaptive Query Execution: Speeding Up Spark SQL at Runtime](https://www.databricks.com/blog/2020/05/29/adaptive-query-execution-speeding-up-spark-sql-at-runtime.html)

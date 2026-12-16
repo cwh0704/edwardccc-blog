@@ -120,3 +120,11 @@ changelog 的搭配也有陷阱。partial-update 表用于流式查询时必须�
 ## 落地判断
 
 Flink 加 Paimon 的价值在于把流式写入、行级更新、批读和流读放进同一份列式文件里，省掉了同步到多个系统的链路。但它不是免费的：bucket 数和并发要匹配，多流更新要设计好序列组，partial-update 对 NULL 和 DELETE 的处理要提前约定，compaction 和小文件必须当成一等运维对象，快照保留要与下游消费者联动。把这些边界想清楚再加入生产链路，比只跑通一个 demo 重要得多。
+
+## 参考文档
+
+- [Apache Paimon 0.8 — Primary Key Table Overview](https://paimon.apache.org/docs/0.8/primary-key-table/overview/)
+- [Apache Paimon 0.8 — Partial Update Merge Engine](https://paimon.apache.org/docs/0.8/primary-key-table/merge-engine/partial-update/)
+- [Apache Paimon 0.8 — Dedicated Compaction](https://paimon.apache.org/docs/0.8/maintenance/dedicated-compaction/)
+- [Apache Paimon 0.8 — Data Distribution](https://paimon.apache.org/docs/0.8/primary-key-table/data-distribution/)
+- [Ververica Blog — Apache Paimon: The Streaming Lakehouse](https://www.ververica.com/developers/apache-paimon-the-streaming-lakehouse)

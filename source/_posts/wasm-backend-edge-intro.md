@@ -117,3 +117,11 @@ func runPlugin(ctx context.Context, wasmPath string) error {
 安全边界也要说清。Wasm 隔离的是 guest 与宿主内存，同进程内的侧信道、资源耗尽和宿主接口设计缺陷不在沙箱的默认保护范围内。WASI 的能力模型只约束宿主给了什么，如果宿主函数把整块文件系统或任意 HTTP 代理暴露出去，沙箱的收益会大打折扣。
 
 比较合适的落点是插件系统、边缘轻函数、数据库或流引擎的 UDF；长连接网关、依赖大量原生库的重 IO 服务，继续用容器更省力。先用一个小插件验证工具链、宿主接口和内存上限，再决定要不要扩大范围。
+
+## 参考文档
+
+- [MDN — WebAssembly concepts](https://developer.mozilla.org/en-US/docs/WebAssembly/Guides/Concepts)
+- [WASI preview1 ABI documentation](https://github.com/WebAssembly/WASI/blob/wasi-0.1/preview1/docs.md)
+- [wazero Go package documentation](https://pkg.go.dev/github.com/tetratelabs/wazero)
+- [Eli Bendersky — FAAS in Go with WASM, WASI and Rust](https://eli.thegreenplace.net/2023/faas-in-go-with-wasm-wasi-and-rust)
+- [Wasmtime — Using the Wasmtime CLI](https://docs.wasmtime.dev/cli.html)

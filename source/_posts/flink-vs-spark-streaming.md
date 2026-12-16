@@ -110,3 +110,11 @@ result.writeStream
 - **不建议新项目再用 DStream。** 这套 API 已经不再演进，新需求直接用 Structured Streaming，能复用 Catalyst 优化器，也少维护一套编程模型。
 
 现实约束同样重要：Flink 虽然也能跑在 YARN 或 Kubernetes 上，但它有独立的 JobManager、TaskManager、checkpoint 存储和状态后端调优，运维门槛更高，版本升级时 savepoint 兼容性需要额外验证；Spark 则可以直接复用已有的 Spark 集群和调度体系。实时作业的 source 并行度受 Kafka 分区数限制，Flink 的 source 并行度超过分区数时会有 task 空闲。无论选哪个，把状态规模控制住、把 sink 的幂等性做扎实，比框架之争更能决定线上是否稳定。
+
+## 参考文档
+
+- [Apache Flink 1.13 Documentation — Stateful Stream Processing](https://nightlies.apache.org/flink/flink-docs-release-1.13/docs/concepts/stateful-stream-processing/)
+- [Apache Flink 1.13 Documentation — Checkpoints](https://nightlies.apache.org/flink/flink-docs-release-1.13/docs/ops/state/checkpoints/)
+- [An Overview of End-to-End Exactly-Once Processing in Apache Flink](https://flink.apache.org/2018/02/28/an-overview-of-end-to-end-exactly-once-processing-in-apache-flink-with-apache-kafka-too/)
+- [Structured Streaming Programming Guide — Spark 3.1.1 Documentation](https://archive.apache.org/dist/spark/docs/3.1.1/structured-streaming-programming-guide.html)
+- [Event time processing in Apache Spark and Apache Flink (codecentric Blog)](https://www.codecentric.de/en/knowledge-hub/blog/event-time-processing-apache-spark-apache-flink)

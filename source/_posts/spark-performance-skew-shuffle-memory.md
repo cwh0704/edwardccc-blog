@@ -95,3 +95,11 @@ Shuffle 是 Spark 最贵的操作，减少它的手段通常比调内存更有�
 - **倾斜也会 OOM**：慢 task 的 Shuffle Read 过大时，除了耗时，还可能把 Executor 打成 OOM；这种情况下加内存只是推迟失败，根因还是热点 key，应该回到过滤、拆分或加盐。
 
 调优的尽头不是把所有参数拉满，而是让每个 stage 的 task 耗时分布尽量平坦、Shuffle 量与数据量匹配、内存用在真正需要的地方。每改一组配置，都用 Spark UI 里的任务分布、spill、GC 和执行计划验证效果，比背参数模板可靠得多。
+
+## 参考文档
+
+- [Apache Spark 3.2.0 Documentation — Tuning](https://archive.apache.org/dist/spark/docs/3.2.0/tuning.html)
+- [Apache Spark 3.2.0 Documentation — Performance Tuning](https://archive.apache.org/dist/spark/docs/3.2.0/sql-performance-tuning.html)
+- [Apache Spark 3.2.0 Documentation — Web UI](https://archive.apache.org/dist/spark/docs/3.2.0/web-ui.html)
+- [Apache Spark 3.2.0 Documentation — Job Scheduling](https://archive.apache.org/dist/spark/docs/3.2.0/job-scheduling.html)
+- [Databricks Blog — How to Speed up SQL Queries with Adaptive Query Execution](https://www.databricks.com/blog/2020/05/29/adaptive-query-execution-speeding-up-spark-sql-at-runtime.html)

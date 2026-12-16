@@ -83,3 +83,11 @@ ORDER BY runs DESC;
 指标层面除了成功率，还值得盯工具错误率、重试率、平均与 P95 步数、单任务 Token 成本、人工接管率和循环检测次数；语义约定里的 `gen_ai.client.token.usage`、`gen_ai.client.operation.duration` 和 `gen_ai.execute_tool.duration` 这类指标仍处于开发阶段，落地时可以先用这些名字，同时保留业务维度字段。告警可以设成“失败率相对基线上升”“某工具定义哈希变化后错误率跳变”“单任务成本超过阈值”“同一步重复调用次数异常”。
 
 还有两点容易忽略。记录的是模型可见的输出、工具调用和结构化决策信息，不要把隐藏的内部推理当作可靠的审计依据；成本计算要考虑缓存命中折扣和推理 token 计费，否则单任务成本会算偏。隐私合规上要对用户标识做加盐哈希，明确租户隔离和日志访问权限。可观测性做到位之后，Agent 的问题才会从“感觉不太稳定”变成一个个能被定位、复现和修掉的具体缺陷。
+
+## 参考文档
+
+- [AI Agent Observability — Evolving Standards and Best Practices](https://opentelemetry.io/blog/2025/ai-agent-observability/)
+- [OpenTelemetry Docs — Sampling](https://opentelemetry.io/docs/concepts/sampling/)
+- [OpenTelemetry Docs — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/)
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+- [OpenTelemetry GenAI Semantic Conventions — Client Inference](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-inference.md)

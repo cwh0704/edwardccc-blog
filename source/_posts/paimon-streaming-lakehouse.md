@@ -120,3 +120,11 @@ flink run /opt/paimon/paimon-flink-action-0.7.0.jar compact \
 2024 年这个时间点，三者各有主场。Iceberg 的批处理和跨引擎生态最成熟，很多团队用 Flink 或 Spark 写、Trino 和 Spark 读；Hudi 在 HDFS 上的 upsert 和增量拉取积累较深，Spark 生态用户多；Paimon 的优势是原生围绕 Flink 流式更新设计，LSM 加主键表做高频 CDC 入湖更顺手，流读的语义也清晰。如果团队已经有整套 Flink 实时链路，主数据是持续更新的业务表，Paimon 值得优先评估；如果以 Spark 批处理为主、查询引擎多，Iceberg 往往更稳妥。Paimon 版本迭代很快，0.7 之后的 0.8 又带来了一批改动，升级时参数默认值和生态集成都需要按目标版本重新验证，不要默认它和成熟数仓组件一样省心。
 
 数据湖存储解决的是“一份数据流批共用”，并不能替你做业务建模。快照可见性受 checkpoint 影响、changelog 模式决定下游能读到什么、合并策略决定数据正确性、桶数决定扩展性，这几件事在上线前要在测试环境里按真实更新频率压一遍，不要只看 Demo 跑通。
+
+## 参考文档
+
+- [Apache Paimon 0.8 — Changelog Producer](https://paimon.apache.org/docs/0.8/primary-key-table/changelog-producer/)
+- [Apache Paimon 0.8 — Merge Engine](https://paimon.apache.org/docs/0.8/primary-key-table/merge-engine/)
+- [Apache Paimon 0.8 — Manage Snapshots](https://paimon.apache.org/docs/0.8/maintenance/manage-snapshots/)
+- [Apache Paimon 0.8 — Dedicated Compaction](https://paimon.apache.org/docs/0.8/maintenance/dedicated-compaction/)
+- [Ververica — Apache Paimon: the Streaming Lakehouse](https://www.ververica.com/developers/apache-paimon-the-streaming-lakehouse)

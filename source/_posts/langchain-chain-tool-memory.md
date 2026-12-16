@@ -103,3 +103,11 @@ print(chat.predict(input="刚才那个问题，如果是范围条件呢？"))
 我的判断把使用场景分成两类。做原型、内部工具、需要快速接多种向量库和工具的探索型项目，LangChain 很划算：检索器、工具、记忆这些组件能省掉大量胶水代码。对延迟、成本、可观测性要求高的核心链路，我会更谨慎：框架升级频繁，0.0.x 阶段常有导入路径和类名变化；多层封装会掩盖真实 prompt 和重试行为，排查问题时要先穿透抽象；版本锁定后安全问题或供应商接口变化又需要主动升级。
 
 一种折中做法是薄封装：模型调用和重试、超时、日志这一层自己写，链和工具编排先用 LangChain 探索，验证有价值后再把稳定流程固化为直接调用或简单封装，只保留框架里真正省事的检索集成。无论选哪条路，都要记录渲染后的 prompt、模型原始响应、token 用量和工具调用参数；框架可以替换，这些可观测数据才是排查和优化的依据。
+
+## 参考文档
+
+- [LangChain Reference — ConversationBufferWindowMemory](https://reference.langchain.com/python/langchain-classic/memory/buffer_window/ConversationBufferWindowMemory)
+- [LangChain Reference — Memory Modules](https://reference.langchain.com/python/langchain-classic/chains/conversation/memory)
+- [LangChain Docs — Tools](https://docs.langchain.com/oss/python/langchain/tools)
+- [LangChain Reference — Runnables (LCEL)](https://reference.langchain.com/python/langchain-core/runnables/)
+- [LangChain Blog — Autonomous Agents & Agent Simulations](https://www.langchain.com/blog/agents-round)

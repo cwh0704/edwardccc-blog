@@ -118,3 +118,11 @@ AI 也可以用在评审端：自动总结变更、标记潜在问题和测试�
 评审的边界也很重要。评审不是教学基本语法的场所，也不是审稿人证明自己更聪明的地方。单点专家成为瓶颈时，要培养第二评审人、轮换负责人；低风险变更可以通过合并后审查或自动化来提速；跨团队的大改动要先写设计文档，而不是在 PR 里争论方向。
 
 代码评审的本质是团队对自己变更风险的最后一道人工防线。好的工程规范让常见问题在提交前就被工具挡住，让评审人把有限的时间花在真正需要判断的地方；好的评审文化会让作者愿意尽早暴露问题，而不是等 PR 变成既成事实。
+
+## 参考文档
+
+- [Google Engineering Practices — The Standard of Code Review](https://google.github.io/eng-practices/review/reviewer/standard.html)
+- [Google Engineering Practices — What to look for in a code review](https://google.github.io/eng-practices/review/reviewer/looking-for.html)
+- [Google Engineering Practices — Writing good CL descriptions](https://google.github.io/eng-practices/review/developer/cl-descriptions.html)
+- [GitHub Docs — Reviewing proposed changes in a pull request](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/reviewing-proposed-changes-in-a-pull-request)
+- [Martin Fowler — Pull Request](https://martinfowler.com/bliki/PullRequest.html)

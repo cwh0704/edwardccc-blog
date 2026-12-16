@@ -149,3 +149,11 @@ def evaluate(predictions, golds):
 - 重试只对模型可修复的格式或校验错误开放，网络超时、429 和 5xx 要按 HTTP 语义单独处理，不要混在一个循环里重试。
 
 Prompt 工程说到底不是找一句万能咒语，而是把输入输出契约、版本、评测和失败兜底做完整。模型能力会变，版本会升级，但这些工程约束放到哪个模型上都成立。
+
+## 参考文档
+
+- [Anthropic Docs — Prompt Engineering Overview](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview)
+- [Anthropic Docs — Prompting Best Practices: XML Tags](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices#structure-prompts-with-xml-tags)
+- [OpenAI API — Prompt Engineering](https://developers.openai.com/api/docs/guides/prompt-engineering)
+- [OpenAI API — Function Calling](https://developers.openai.com/api/docs/guides/function-calling)
+- [Lilian Weng — Prompt Engineering](https://lilianweng.github.io/posts/2023-03-15-prompt-engineering/)

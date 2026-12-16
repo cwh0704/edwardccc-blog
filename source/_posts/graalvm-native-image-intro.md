@@ -75,3 +75,11 @@ time ./config-service --server.port=8080
 还有一个容易低估的点是构建环境。Native Image 构建阶段内存占用大、耗时长，jar 里多一个扫描 classpath 的依赖就可能把构建时间拉长很多；如果准备把它放进发布流水线，构建时间和构建机内存要按镜像维度单独评估，而不是拿普通 `mvn package` 的时间来估算。
 
 2022 年初，GraalVM Native Image 已经可以稳定用于不少小工具和轻量服务，但 Spring 生态的完整支持仍依赖 Spring Native 0.x 这类实验项目，离“加个插件就能无痛迁移”还有距离。比较务实的定位是把它当作特定场景的优化手段，而不是默认部署方式；做可行性验证时同时测冷启动、常驻内存和压测后的稳定吞吐，再把反射配置纳入版本管理和回归测试，否则省下来的启动时间迟早在某次发布后的运行期异常里还回去。
+
+## 参考文档
+
+- [GraalVM 21.3 Native Image — Reflection Use in Native Images](https://www.graalvm.org/21.3/reference-manual/native-image/Reflection/)
+- [GraalVM 21.3 Native Image — Assisted Configuration with Tracing Agent](https://www.graalvm.org/21.3/reference-manual/native-image/Agent/)
+- [GraalVM 21.3 Native Image — Compatibility and Optimization Guide](https://www.graalvm.org/21.3/reference-manual/native-image/Limitations/)
+- [Baeldung — Native Images with Spring Boot and GraalVM](https://www.baeldung.com/spring-native-intro#4-limitations)
+- [Spring Blog — Spring Tips: The GraalVM Native Image Builder Feature](https://spring.io/blog/2020/04/16/spring-tips-the-graalvm-native-image-builder-feature/)

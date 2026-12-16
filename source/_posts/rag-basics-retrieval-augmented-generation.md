@@ -104,3 +104,10 @@ def build_messages(question, chunks):
 没有评估集的 RAG 优化很容易变成玄学。先攒一个几十到几百条的小型问题集，每条标注标准答案所在的文档或片段，然后分开量两个指标：检索层的 recall@k（正确片段是否进了前 k），生成层的答案正确性和忠实度（是否只用了给定资料、引用是否对得上）。改切分大小、换 Embedding 模型、加关键词检索、调 k 值，每次只动一个变量对比结果。生成侧如果要用模型自动打分，也要先用一批人工标注校准，别把评审模型的偏好当成事实。
 
 RAG 的效果上限通常由检索质量决定，提示词只是把已检出的信息组织好。如果只能改一处，优先把文档清洗、切分、元数据和召回指标做对；检索召回不达标时，换更大的生成模型救不回来。
+
+## 参考文档
+
+- [Microsoft Learn — Retrieval Augmented Generation (RAG) in Azure AI Search](https://learn.microsoft.com/en-us/azure/search/retrieval-augmented-generation-overview)
+- [OpenAI Cookbook — Question answering using embeddings-based search](https://developers.openai.com/cookbook/examples/question_answering_using_embeddings)
+- [arXiv — Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks](https://arxiv.org/abs/2005.11401)
+- [LangChain Blog — Retrieval](https://www.langchain.com/blog/retrieval)

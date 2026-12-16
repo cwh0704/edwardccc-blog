@@ -97,3 +97,11 @@ java -Xms2g -Xmx2g -XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=256m \
 `-Xms` 和 `-Xmx` 设成一样，避免运行期扩缩容带来抖动；`-Xmn` 不要随手调大，新生代太大会挤压老年代，CMS 更容易触发并发模式失败；`-XX:+HeapDumpOnOutOfMemoryError` 建议常开，但 dump 目录要留够空间。线上如果条件允许，G1 在某些场景比 CMS 少一些碎片化问题，但 Java 8 默认不是 G1，它是否值得切换要看堆大小、延迟目标和实际压测结果，切换前后都拿同样的 GC 日志对比停顿分布，而不是听别人说 G1 好就换。
 
 排查到最后可以记成几步：用 `jstat` 和 GC 日志里回收后的老年代水位区分泄漏与峰值；用 MAT 支配树找 retained heap 最大的对象，顺着 GC Roots 引用链确认持有者；确认是业务代码问题后给缓存和批量查询加上容量边界；最后才调整堆和收集器参数。
+
+## 参考文档
+
+- [Java 8 Garbage Collection Tuning Guide — Concurrent Mark Sweep (CMS) Collector](https://docs.oracle.com/javase/8/docs/technotes/guides/vm/gctuning/cms.html)
+- [Java 8 Garbage Collection Tuning Guide — Garbage-First Garbage Collector](https://docs.oracle.com/javase/8/docs/technotes/guides/vm/gctuning/g1_gc.html)
+- [Java 8 Garbage Collection Tuning Guide — Sizing the Generations](https://docs.oracle.com/javase/8/docs/technotes/guides/vm/gctuning/sizing.html)
+- [Collecting and reading G1 garbage collector logs - part 2](https://www.redhat.com/en/blog/collecting-and-reading-g1-garbage-collector-logs-part-2)
+- [GC forensics by example: multi-second pauses and allocation pressure](https://varoa.net/gc/jvm/java/garbage-collection/latency/gc-pause/2018/04/28/gc-analysis-by-example.html)

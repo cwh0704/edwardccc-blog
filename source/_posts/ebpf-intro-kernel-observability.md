@@ -86,3 +86,11 @@ eBPF 不是监控平台的替代品。需要长期保留、跨节点聚合的指
 另外，verifier 报错信息有时不够直观，比如 `invalid bpf_context access` 往往意味着读错了 tracepoint 的字段名或者少了空指针检查；写复杂脚本前先看 `bpftool btf dump file /sys/kernel/btf/vmlinux format c` 或对应 tracepoint 的 format 文件，确认字段和类型。内核版本升级后，自研脚本要重新回归一遍，别把排查工具变成新的故障源。
 
 更稳妥的用法是把它当成一把精细的螺丝刀：先用指标发现异常，再用它下探到内核路径拿到证据，定位完成就撤掉临时脚本。保持这种克制，比堆一整套永远在线却没人看的探针更有价值。
+
+## 参考文档
+
+- [Linux Kernel Documentation — eBPF verifier](https://docs.kernel.org/bpf/verifier.html)
+- [Linux Kernel Documentation — BPF maps](https://docs.kernel.org/bpf/maps.html)
+- [Linux Kernel Documentation — BPF Type Format (BTF)](https://docs.kernel.org/bpf/btf.html)
+- [bpftrace Reference Guide](https://github.com/bpftrace/bpftrace/blob/master/docs/reference_guide.md)
+- [Brendan Gregg — A thorough introduction to bpftrace](https://www.brendangregg.com/blog/2019-08-19/bpftrace.html)

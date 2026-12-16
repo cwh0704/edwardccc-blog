@@ -124,3 +124,11 @@ istioctl proxy-config secret order-service-6b8d7f9c9-xxxxx -n default
 还有两个容易被低估的问题。一是重试叠加：网关、网格、应用自身各配一次重试，下游抖动时请求量可能被放大很多倍，应该明确只在一层做重试并设置预算或重试比例上限。二是运维复杂度：Istio 版本更新快，从 1.5 到 1.6 去掉独立控制面组件，1.6 开始提供 `istioctl install` 和粗粒度的金丝雀升级能力，升级前看变更说明和兼容矩阵、用 `istioctl analyze` 做静态检查，比直接原地跨版本升级安全得多。
 
 要不要上 Istio，可以按团队实际情况判断：服务语言栈多、需要统一的 mTLS、流量切分和可观测性，且有人力承担控制面运维，值得从 ingress gateway 加少量核心服务开始小范围试点；如果只是单一语言栈、已有成熟的 Spring Cloud 或 RPC 治理方案，全量替换成网格的成本很可能大于收益。先把 Sidecar 的流量路径和 `istioctl` 排障练熟，再谈全面接入。
+
+## 参考文档
+
+- [Istio 1.7 — Virtual Service](https://istio.io/v1.7/docs/reference/config/networking/virtual-service/)
+- [Istio 1.7 — Destination Rule](https://istio.io/v1.7/docs/reference/config/networking/destination-rule/)
+- [Istio 1.7 — PeerAuthentication](https://istio.io/v1.7/docs/reference/config/security/peer_authentication/)
+- [Istio 1.7 — Traffic Management](https://istio.io/v1.7/docs/concepts/traffic-management/)
+- [What's new in Istio 1.6, a quick walkthrough](https://banzaicloud.github.io/blog/istio-1.6/)

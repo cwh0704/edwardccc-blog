@@ -84,3 +84,11 @@ SHOW SLAVE STATUS\G
 几个容易忽略的边界：所有实例的 `server_id` 必须唯一，重复会导致 IO 线程报错或事件回环。`expire_logs_days` 设置过短时，从库停机超过保留期就会缺少 binlog，GTID 也补不回来，只能用备份重建；所以备份要么用 `mysqldump --single-transaction --master-data=2`（`--single-transaction` 在 InnoDB 下提供一致性快照，`--master-data` 会短暂加全局读锁记录位点），要么用物理备份记录一致位点。GTID 模式下 mysqldump 默认还会写入 `SET @@GLOBAL.GTID_PURGED`，导入前要确认目标实例的 `gtid_executed` 状态符合预期，否则应使用 `--set-gtid-purged=OFF` 并自行配置复制起点，避免快照里已有的事务被重复执行。
 
 从库异常断电可能损坏 relay log，开启 `relay_log_recovery=ON` 可以在启动时丢弃损坏的 relay log 并从主库重新拉取，减少手工修复。非事务表（MyISAM）在 ROW 模式下同样无法回滚，从库崩溃恢复后可能出现部分应用；复制架构上应统一使用 InnoDB。主从复制只能提供数据冗余和读扩展，并不等于高可用：故障检测、多数派仲裁、代理切换、应用重连和脑裂防护都要补齐，才算一套能扛住主库故障的方案。
+
+## 参考文档
+
+- [MySQL 8.0 Reference Manual: Setting Up Binary Log File Position Based Replication](https://dev.mysql.com/doc/refman/8.0/en/replication-howto.html)
+- [MySQL 8.0 Reference Manual: Semisynchronous Replication](https://dev.mysql.com/doc/refman/8.0/en/replication-semisync.html)
+- [MySQL 8.0 Reference Manual: Statement-Based and Row-Based Replication](https://dev.mysql.com/doc/refman/8.0/en/replication-sbr-rbr.html)
+- [MySQL 8.0 Reference Manual: Replication with Global Transaction Identifiers](https://dev.mysql.com/doc/refman/8.0/en/replication-gtids.html)
+- [Percona Blog: How Does MySQL Replication Really Work?](https://www.percona.com/blog/how-does-mysql-replication-really-work/)

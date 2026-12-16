@@ -96,3 +96,11 @@ A2A 的第一个约定是 Agent Card：每个 Agent 在固定路径 `/.well-know
 实践中的坑大致有几类。认证与授权方面，要使用带受众限制的短期令牌，不能把用户令牌原样透传给下游；0.3 的认证方案支持 Bearer、OAuth 2、OpenID Connect、API Key 和 mTLS，OAuth 2 方案还可以声明元数据地址。安全方面，伪造或篡改的 Agent Card 可能把调用方引到恶意端点，远端 Agent 的返回也应视为不可信输入，里面可能夹带指令，必须和本地指令隔离。循环与成本放大同样常见：A 调 B、B 又调回 A 的委托如果没有跳数上限和预算控制，一次请求可能扩散成多次模型调用。
 
 任务幂等、取消传播、流式连接断线重连同样要在联调阶段专门覆盖，`tasks/resubscribe` 这类接口就是为此准备的。跨 Agent 的链路追踪需要把 trace 上下文一路传下去，否则排查一次失败任务会非常痛苦。总体看，A2A 的方向值得投入，但现阶段更适合先在可控的两三个 Agent 之间做小范围验证，摸清版本兼容和错误处理，再考虑扩到整个组织。
+
+## 参考文档
+
+- [A2A Protocol — Specification Overview](https://a2a-protocol.org/latest/specification/)
+- [A2A Protocol — Agent Discovery](https://a2a-protocol.org/latest/topics/agent-discovery/)
+- [A2A Protocol — A2A and MCP](https://a2a-protocol.org/latest/topics/a2a-and-mcp/)
+- [Announcing the Agent2Agent Protocol (A2A)](https://developers.googleblog.com/en/a2a-a-new-era-of-agent-interoperability/)
+- [Linux Foundation Launches the Agent2Agent Protocol Project](https://www.linuxfoundation.org/press/linux-foundation-launches-the-agent2agent-protocol-project-to-enable-secure-intelligent-communication-between-ai-agents)

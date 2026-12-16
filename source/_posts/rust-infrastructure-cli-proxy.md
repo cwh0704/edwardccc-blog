@@ -118,3 +118,12 @@ strip = true
 技术选型不能只看基准测试。Rust 的学习曲线主要卡在所有权、生命周期和异步 future 的抽象上，团队里没人踩过的话，第一个项目的时间会明显超出预期；错误处理的惯例、`unsafe` 的使用边界、依赖许可与漏洞检查都需要提前定好规范。观测性也要从第一天配好：用 `tracing` 打结构化日志和 span，暴露 Prometheus 指标，异步任务排查可以借助 tokio-console 这类工具，否则线上卡在哪个 `.await` 上很难看清。
 
 我的建议是按组件引入：优先选择边界清晰、能独立部署、无复杂业务逻辑的 CLI、代理、采集器或网关插件；先把接口、监控、超时和发布流程跑顺，再考虑扩大范围。如果团队已经在用 Go，内存和并发模型也满足需求，不必为了“性能好”就切换；如果是 C/C++ 组件需要内存安全改造，或者对尾延迟、内存占用有硬约束，Rust 的收益会明显得多。引入前最好做一个不超过几千行的小工具作为试点，把编译时间、调试体验、发布体积和团队接受度都量化出来，再决定下一步。
+
+## 参考文档
+
+- [What Is Ownership? — The Rust Programming Language](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html)
+- [Error Handling — The Rust Programming Language](https://doc.rust-lang.org/book/ch09-00-error-handling.html)
+- [Graceful Shutdown — Tokio Tutorial](https://tokio.rs/tokio/topics/shutdown)
+- [tracing — Rust Crate Documentation](https://docs.rs/tracing/latest/tracing/)
+- [Why Discord is switching from Go to Rust — Discord Blog](https://discord.com/blog/why-discord-is-switching-from-go-to-rust)
+- [Rewriting the CLI in Rust: Was It Worth It? — Railway Blog](https://blog.railway.com/p/rust-cli-rewrite)

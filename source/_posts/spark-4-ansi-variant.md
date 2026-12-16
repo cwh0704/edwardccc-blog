@@ -59,3 +59,11 @@ WHERE variant_get(payload, '$.user.id', 'INT') = 42;
 除了 ANSI 和 VARIANT，4.0 对运行环境也有要求：需要 Java 17 或 21，不再支持 Java 8/11；Scala 固定为 2.13，2.12 已移除；Python 最低版本提高到 3.9。还在用旧 JDK 的集群要先规划运行环境升级，UDF 和第三方连接器也要换成针对 4.0 编译的版本，二进制兼容不再保证。Spark Connect 在 4.0 里继续完善，如果客户端和服务端版本不一致，尽量统一到同一大版本；SQL 行为方面，依赖旧默认值的 `spark.sql.legacy.*` 配置要逐个核对是否还有效。
 
 实践上可以分三步走：在影子环境用真实作业跑 4.0，收集所有 ANSI 报错并分类；对确认需要保留宽松行为的地方加 `try_` 函数或作业级配置，同时用 `EXPLAIN` 和输入输出统计检查 VARIANT 列的使用方式；最后小流量切过去，对比输出行数、金额校验和与关键指标。ANSI 报错本身不可怕，真正危险的是为了少改代码把所有开关都关回去，那样升级就只剩版本号的意义了。VARIANT 也不用急着替换所有 JSON 字符串列，先挑一两张字段变化频繁、查询路径固定的表试点，把读写、跨引擎兼容和存储体积都测出来，再决定推广范围。
+
+## 参考文档
+
+- [ANSI Compliance — Spark 4.0.0 Documentation](https://spark.apache.org/docs/4.0.0/sql-ref-ansi-compliance.html)
+- [Built-in Functions (Variant Functions) — Spark 4.0.0 Documentation](https://spark.apache.org/docs/4.0.0/sql-ref-functions-builtin.html)
+- [Migration Guide: SQL, Datasets and DataFrame — Spark 4.0.0 Documentation](https://spark.apache.org/docs/4.0.0/sql-migration-guide.html)
+- [Spark Release 4.0.0 — Apache Spark](https://spark.apache.org/releases/spark-release-4-0-0.html)
+- [Introducing Apache Spark 4.0 — Databricks Blog](https://www.databricks.com/blog/introducing-apache-spark-40)

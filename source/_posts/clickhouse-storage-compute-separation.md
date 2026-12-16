@@ -121,3 +121,11 @@ Keeper 要按奇数节点部署，至少 3 个（规模更大时用 5 个），�
 存算分离的优势是把“为峰值容量买盘”变成“按实际数据量付费”，计算节点可以在夜间缩容，冷数据放在对象存储的成本也明显低于本地多副本。但它不是无条件的：如果业务是稳定的高并发低延迟查询、热数据完全放得下本地 NVMe，本地盘方案依然更简单、更便宜，也少了一层缓存调优和对象存储依赖。数据量增长快、查询有明显波峰波谷、需要多个计算集群共享同一份历史数据时，存算分离的价值才真正体现。
 
 落地前算清几笔账：热工作集能否放进缓存；对象存储的 GET/PUT 请求费和跨可用区流量是否被忽略；副本数是否导致数据重复存储；后台合并产生的写放大能否接受；备份和恢复是否独立于对象存储本身，因为对象存储不是备份，误删表或错误写入仍需要独立的备份策略。把这些边界讲清楚，再决定把哪些表迁过去，比一次性全部迁移稳得多。
+
+## 参考文档
+
+- [ClickHouse Docs — Separation of Storage and Compute](https://clickhouse.com/docs/guides/oss/deployment-and-scaling/separation-storage-compute)
+- [ClickHouse Docs — External Disks for Storing Data](https://clickhouse.com/docs/concepts/features/configuration/server-config/storing-data)
+- [ClickHouse Docs — Cache Types](https://clickhouse.com/docs/concepts/features/performance/caches/caches)
+- [ClickHouse Docs — SharedMergeTree Table Engine](https://clickhouse.com/docs/products/cloud/features/infrastructure/shared-merge-tree)
+- [Altinity Blog — ClickHouse MergeTree on S3: Intro and Architecture](https://altinity.com/blog/clickhouse-mergetree-on-s3-intro-and-architecture)

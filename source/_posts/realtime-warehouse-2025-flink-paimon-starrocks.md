@@ -117,3 +117,11 @@ Paimon catalog 在 StarRocks 里主要定位于查询，能否写入取决于版
 Schema 演进方面，源库加列、改类型会经过 CDC 传到 Paimon，但 StarRocks 外部 catalog 的元数据有缓存，需要刷新或重新加载才能看到新列；重命名和删列属于高风险操作，要按变更窗口处理。时区一致性也常被忽略：MySQL 的 server time zone、Flink 作业时区、StarRocks 会话时区和分区 `dt` 的计算规则必须统一，否则跨天数据的归属会差一小时。
 
 查询侧优化的基本盘是外部表查询务必带上分区条件，避免 `select *`，大表 join 尽量先过滤再关联，小维表放广播侧，同时监控分桶倾斜和 tablet 数量；给 StarRocks 的本地表建好合适的前缀索引和分区裁剪。把这些检查项纳入日常巡检，这套 Flink CDC + Paimon + StarRocks 的链路才能稳定支撑实时分析。
+
+## 参考文档
+
+- [MySQL CDC — Apache Paimon Documentation](https://paimon.apache.org/docs/1.0/cdc-ingestion/mysql-cdc/)
+- [Paimon catalog — StarRocks Documentation](https://docs.starrocks.io/docs/data_source/catalog/paimon_catalog/)
+- [MySQL CDC Connector — Apache Flink CDC Documentation](https://nightlies.apache.org/flink/flink-cdc-docs-stable/docs/connectors/flink-sources/mysql-cdc/)
+- [Using Apache Paimon + StarRocks High-speed Batch and Streaming Lakehouse Analysis — Alibaba Cloud Blog](https://www.alibabacloud.com/blog/using-apache-paimon-%2B-starrocks-high-speed-batch-and-streaming-lakehouse-analysis_601103)
+- [Flink CDC 3.0: A Next-generation Real-time Data Integration Framework — Alibaba Cloud Blog](https://www.alibabacloud.com/blog/flink-cdc-3-0%EF%BD%9C-a-next-generation-real-time-data-integration-framework_601223)

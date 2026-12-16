@@ -84,3 +84,11 @@ while (true) {
 - 保留策略也要算进去：Topic 默认按时间保留 7 天（`retention.ms`），也支持按大小删除。消费停摆超过保留期后，已提交 offset 小于日志起始 offset（越界），`auto.offset.reset` 会重新介入，造成数据缺失或重复，所以积压本身也是一种需要告警的故障。
 
 分区决定并行度，副本和 ISR 决定写入可靠性，重平衡和提交时机决定消费语义。把这三件事串起来看，大半 Kafka 线上现象都能找到解释。
+
+## 参考文档
+
+- [Apache Kafka 2.2 Documentation — Replication](https://kafka.apache.org/22/design/design/#replication)
+- [Apache Kafka 2.2 Documentation — The Consumer](https://kafka.apache.org/22/design/design/#the-consumer)
+- [Apache Kafka 2.2 Documentation — Consumer Configs](https://kafka.apache.org/22/configuration/consumer-configs/)
+- [Introducing the Kafka Consumer: Getting Started with the New Apache Kafka 0.9 Consumer Client](https://www.confluent.io/blog/tutorial-getting-started-with-the-new-apache-kafka-0-9-consumer-client/)
+- [Hands-Free Kafka Replication: A Lesson in Operational Simplicity](https://www.confluent.io/blog/hands-free-kafka-replication-a-lesson-in-operational-simplicity/)

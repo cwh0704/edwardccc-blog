@@ -143,3 +143,11 @@ strip = true
 ```
 
 功能层面要有预期：Axum 生态里 tower 中间件体系很完整，限流、超时、压缩、跨域都有现成 crate，但事务管理、ORM 映射、依赖注入比 Spring 原始，很多胶水要自己写。适合高并发、低延迟、资源敏感的网关、代理、边车和工具类服务；普通业务 CRUD 用它可以写得很快，但团队要接受更长的上手曲线和更少的人力供给。比较稳妥的路径是先用一个小服务把依赖注入、错误处理、日志追踪三件事定成模板，再决定是否推广。
+
+## 参考文档
+
+- [axum 0.6.20 — Router](https://docs.rs/axum/0.6.20/axum/routing/struct.Router.html)
+- [tokio 1.34 — spawn_blocking](https://docs.rs/tokio/1.34.0/tokio/task/fn.spawn_blocking.html)
+- [sqlx 0.7.3 — PgPoolOptions](https://docs.rs/sqlx/0.7.3/sqlx/postgres/type.PgPoolOptions.html)
+- [Tokio Tutorial](https://tokio.rs/tokio/tutorial)
+- [SQLx integration in Axum](https://mo8it.com/blog/sqlx-integration-in-axum/)

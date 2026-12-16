@@ -97,3 +97,11 @@ zkCli.sh -server 127.0.0.1:2181
 `sessionTimeout` 也不能随便调。服务端会把客户端请求的超时限制在 `2 × tickTime` 到 `20 × tickTime` 之间，tickTime 默认 2 秒，也就是 4 到 40 秒之间协商。设得太短，一次 Full GC 或网络抖动就丢掉会话、频繁重选；设得太长，故障感知变慢。一般设几秒到十几秒，并给 GC 停顿留余量。
 
 ZooKeeper 集群本身也要跨机架部署，监控连接数、延迟、磁盘同步耗时和快照大小；znode 数据过大或 watcher 过多都会拖慢它。把它当成“小而精的协调层”，只放少量关键元数据，就不会拿它去干数据库或注册中心大批量读写的活。
+
+## 参考文档
+
+- [ZooKeeper 3.4.13 Programmer's Guide — Data Model and the Hierarchical Namespace](https://zookeeper.apache.org/doc/r3.4.13/zookeeperProgrammers.html#sc_zkDataModel_znodes)
+- [ZooKeeper 3.4.13 Programmer's Guide — Watches](https://zookeeper.apache.org/doc/r3.4.13/zookeeperProgrammers.html#sc_zkDataMode_watches)
+- [ZooKeeper 3.4.13 Recipes and Solutions — Leader Election](https://zookeeper.apache.org/doc/r3.4.13/recipes.html#sc_leaderElection)
+- [ZooKeeper 3.4.13 Internals — Atomic Broadcast](https://zookeeper.apache.org/doc/r3.4.13/zookeeperInternals.html#sc_atomicBroadcast)
+- [ZooKeeper in 15 Minutes](https://dzone.com/articles/zookeeper-in-15-minutes)

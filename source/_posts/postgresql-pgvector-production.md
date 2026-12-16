@@ -87,3 +87,11 @@ FROM pg_stat_progress_create_index;
 逻辑备份 `pg_dump` 会导出表、数据和索引定义，恢复时会重新构建 HNSW，数据量大时既慢又阻塞写入。更现实的是物理备份加 WAL 归档做到时间点恢复，副本用于读扩展和故障切换；如果不得不用逻辑导出，可以只导数据再单独并行建索引。扩展升级用 `ALTER EXTENSION vector UPDATE`，不同大版本的索引格式可能变化，升级前先在副本上验证是否需要重建索引，并确认查询结果没有回退。
 
 什么时候该拆到独立向量库？比较清楚的边界是：向量规模到数亿、更新删除非常频繁导致图难以维护、需要多租户强隔离的分片、单机内存放不下索引，或者需要大规模跨节点并行检索和专用过滤能力。数据量和过滤模式仍在单机可控范围时，继续留在 PostgreSQL 的收益很实在：事务、权限、join、备份本来就是一套系统，少一个组件就少一份一致性和同步负担。判断标准可以落到两点：单机索引与 `work_mem` 能否在可接受延迟内稳定支撑召回目标，以及写入更新模式是否会让图长期处于高膨胀状态。
+
+## 参考文档
+
+- [pgvector README — HNSW 与 IVFFlat 索引参数](https://github.com/pgvector/pgvector/blob/master/README.md)
+- [PostgreSQL Documentation — Index Types](https://www.postgresql.org/docs/current/indexes-types.html)
+- [PostgreSQL Documentation — Resource Consumption](https://www.postgresql.org/docs/current/runtime-config-resource.html)
+- [Crunchy Data Blog — HNSW Indexes with Postgres and pgvector](https://www.crunchydata.com/blog/hnsw-indexes-with-postgres-and-pgvector)
+- [AWS Database Blog — Optimize generative AI applications with pgvector indexing](https://aws.amazon.com/blogs/database/optimize-generative-ai-applications-with-pgvector-indexing-a-deep-dive-into-ivfflat-and-hnsw-techniques/)

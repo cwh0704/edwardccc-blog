@@ -123,3 +123,11 @@ Milvus 的做法是给低基数字段建 BITMAP 标量索引、给高基数字�
 - 区分单线程延迟和并发吞吐：单查询几十毫秒不代表 32 并发还能维持，HNSW 查询和索引构建抢 CPU 会让尾延迟抖动，建索引时不要和业务压测混跑。
 - 索引构建完成、段合并结束、缓存预热后的稳态数据才有意义；冷启动和刚写入一批数据时的延迟通常差很多。
 - 备份恢复也要演练一遍，向量库的备份往往比想象中更占磁盘，恢复后索引可能需要重建，恢复时间要算进 RTO。
+
+## 参考文档
+
+- [Qdrant Documentation — Filtering](https://qdrant.tech/documentation/search/filtering/)
+- [Milvus Documentation — HNSW](https://milvus.io/docs/hnsw.md)
+- [Supabase Docs — pgvector: Embeddings and Vector Similarity](https://supabase.com/docs/guides/database/extensions/pgvector)
+- [Supabase Blog — pgvector 0.6.0: 30x Faster with Parallel Index Builds](https://supabase.com/blog/pgvector-fast-builds)
+- [Qdrant Blog — Filterable HNSW Without Recall Loss](https://qdrant.tech/articles/filterable-hnsw/)

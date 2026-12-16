@@ -90,3 +90,11 @@ Pulsar 的订阅类型分工更细：`Exclusive` 只允许一个消费者；`Fai
 - **不要同时引入两套**，除非有清晰的边界（例如不同业务域或收购整合），双消息中间件的监控、值班和故障定位成本会明显上升。
 
 选型时让对方把故障场景讲清楚：broker 挂一台、bookie 挂一块盘、机房断网、消费者长时间离线各自会发生什么，恢复时间、数据丢失范围和运维动作分别是什么，比单看峰值吞吐更有判断依据。把这些故障路径对齐到自己的业务 SLA，再去对比功能表，结论通常会更清楚。
+
+## 参考文档
+
+- [Apache Kafka 3.1 Documentation — Design: Replication](https://kafka.apache.org/31/design/design/#replication)
+- [Apache Pulsar 2.10 — Architecture Overview](https://pulsar.apache.org/docs/2.10.x/concepts-architecture-overview/)
+- [Apache Pulsar 2.10 — Messaging](https://pulsar.apache.org/docs/2.10.x/concepts-messaging/)
+- [StreamNative Blog — A Guide to Apache Pulsar: Compare Features and Architecture to Apache Kafka](https://streamnative.io/blog/guide-apache-pulsar-compare-features-architecture-to-apache-kafka)
+- [Digitalis Blog — Apache Kafka vs Apache Pulsar](https://digitalis.io/post/apache-kafka-vs-apache-pulsar)

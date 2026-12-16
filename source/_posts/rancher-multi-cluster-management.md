@@ -76,3 +76,11 @@ rke etcd snapshot-save --name daily-$(date +%Y%m%d) --config cluster.yml
 ## 多集群运维的边界
 
 Rancher 解决的是"看得见、管得住"，它不解决跨集群网络互通、流量治理和配置一致性，这些仍然需要独立的方案，比如集群网格、服务发现或独立的 GitOps 流水线。另一个常见误区是只在 UI 上操作却不留痕迹。更稳妥的做法是：集群创建和关键配置尽量声明式或至少脚本化，日常变更走 kubectl 与 CI，Rancher 主要作为观测、审计和应急入口；同时给值班人员一个只读账号，降低手滑删错环境的概率。Rancher 的审计日志和事件记录也要纳入日常巡检，出了误操作才查得到是谁在什么时候改了什么。
+
+## 参考文档
+
+- [Rancher 2.6 Documentation — Registering Existing Clusters](https://docs.rancher.com/rancher/v2.6/en/cluster-provisioning/registered-clusters/)
+- [Rancher 2.6 Documentation — Projects and Kubernetes Namespaces](https://docs.rancher.com/rancher/v2.6/en/cluster-admin/projects-and-namespaces/)
+- [Rancher 2.6 Documentation — Cluster and Project Roles](https://docs.rancher.com/rancher/v2.6/en/admin-settings/rbac/cluster-project-roles/)
+- [Rancher 2.6 Documentation — Backups and Disaster Recovery](https://docs.rancher.com/rancher/v2.6/en/backups/)
+- [SUSE Blog — SUSE Rancher 2.6 Delivers Interoperability Across Multi-Cloud Environments](https://www.suse.com/blog/intro-rancher-2-6-features/)

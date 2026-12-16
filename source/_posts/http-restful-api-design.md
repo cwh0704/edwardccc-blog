@@ -69,3 +69,11 @@ Content-Type: application/json; charset=utf-8
 版本管理常见三种方式：路径里放 `/v1/`、通过 `Accept` 头协商媒体类型版本、或者使用查询参数。路径版本最直观，网关路由、日志落库和问题定位都方便，内部服务和大多数 Web API 选它足够；头协商更符合 REST 的风格，但调试和缓存时容易踩坑。无论选哪种，都应该尽量保持向后兼容：新增可选字段通常安全，删除字段、修改字段类型或已有语义则是破坏性变更。字段废弃要提前在文档和响应里标注，观察调用方使用情况后再下线。
 
 接口文档建议用 Swagger 2.0 或 OpenAPI 3.0 这类机器可读规范维护，和代码放在一起，确保请求示例、字段含义、错误码与实现同步。鉴权用 `Authorization` 头传令牌，不要把 token 放进 URL 查询参数，避免留在代理日志和访问日志里；对外接口走 HTTPS；文件上传和普通 JSON 接口分开设计，限制大小和类型。为每个请求分配一个贯穿网关、服务和数据库日志的 `traceId`，把它放在响应头或响应体里返回，排查线上问题时能省下大量沟通成本。设计接口时多问一句“半年后调用方还需要这个字段吗、这个语义还能不能扩展”，比事后靠版本号补救更有效。
+
+## 参考文档
+
+- [RFC 7231 — Hypertext Transfer Protocol (HTTP/1.1): Semantics and Content](https://www.rfc-editor.org/rfc/rfc7231.html)
+- [RFC 7232 — Hypertext Transfer Protocol (HTTP/1.1): Conditional Requests](https://www.rfc-editor.org/rfc/rfc7232.html)
+- [RFC 7807 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc7807.html)
+- [Richardson Maturity Model — Martin Fowler](https://martinfowler.com/articles/richardsonMaturityModel.html)
+- [Designing robust and predictable APIs with idempotency — Stripe](https://stripe.com/blog/idempotency)

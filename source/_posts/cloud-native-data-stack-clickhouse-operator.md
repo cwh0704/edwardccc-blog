@@ -166,3 +166,11 @@ SETTINGS base_backup = S3(
 - **Operator 与 ClickHouse 版本组合**：升级前先在测试集群验证 CRD 默认值、生成配置和探针变化，避免生成配置不兼容或滚动重启策略改变。
 
 Operator 能显著降低部署成本，但它不是数据库运维的替代品。备份演练、容量规划、故障切换和 schema 迁移仍然要按有状态系统的标准来做，只是载体从虚拟机变成了 Kubernetes；团队如果已经在 Kubernetes 上标准化运维、能承担 CRD 生命周期，它才划算，否则托管服务仍可能是更省心的选择。
+
+## 参考文档
+
+- [Altinity Documentation — Creating your first ClickHouse cluster](https://docs.altinity.com/altinitykubernetesoperator/kubernetesquickstartguide/quickcluster/)
+- [Altinity Documentation — ClickHouse Cluster Settings](https://docs.altinity.com/altinitykubernetesoperator/kubernetesoperatorguide/clustersettings/)
+- [Altinity Documentation — Enabling Replication](https://docs.altinity.com/altinitykubernetesoperator/kubernetesquickstartguide/quickzookeeper/)
+- [ClickHouse Documentation — ClickHouse Keeper](https://clickhouse.com/docs/guides/oss/deployment-and-scaling/keeper)
+- [Altinity Blog — What's New in Altinity Kubernetes Operator for ClickHouse?](https://altinity.com/blog/whats-new-in-altinity-clickhouse-operator)

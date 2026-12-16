@@ -87,3 +87,11 @@ df.write.format("hudi")
 - **元数据也会膨胀**。Iceberg 每次提交都生成新的 manifest，Delta 的日志文件也需要 checkpoint，Hudi 时间线过长会拖慢操作。快照过期（`expire_snapshots`）、日志清理和 Hudi 归档这些维护任务要纳入日常调度，而不是等查询变慢才想起来。
 
 别指望表格式解决所有数据质量问题。分区规范、主键约束、幂等写入和指标口径，仍要由调度与数据契约来保证；表格式只是让部分写入、并发读写和回溯重算这几个底层问题变得可控。
+
+## 参考文档
+
+- [Apache Hudi Documentation — Table Types](https://hudi.apache.org/docs/table_types/)
+- [Apache Hudi Documentation — Concurrency Control](https://hudi.apache.org/docs/concurrency_control/)
+- [Apache Iceberg Spec — Table Metadata](https://iceberg.apache.org/spec/#table-metadata)
+- [Delta Lake Protocol — Delta Transaction Log Protocol](https://raw.githubusercontent.com/delta-io/delta/master/PROTOCOL.md)
+- [AWS Big Data Blog — Choosing an open table format for your transactional data lake on AWS](https://aws.amazon.com/blogs/big-data/choosing-an-open-table-format-for-your-transactional-data-lake-on-aws/)

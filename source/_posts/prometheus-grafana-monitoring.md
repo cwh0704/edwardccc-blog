@@ -128,3 +128,11 @@ Grafana 面板按 RED 方法组织：Rate（QPS）、Errors（错误率）、Dur
 时钟问题也常被误解。Prometheus 抓取时通常用服务器自己的时间给样本打时间戳，大多数 exporter 的 `/metrics` 输出并不带时间戳，所以目标机器时钟偏几秒一般不影响指标时间轴；但如果 exporter 自己输出时间戳且 `honor_timestamps` 保持默认的 true，或者通过 Pushgateway、远端写入带入第三方时间戳，目标端的时间偏差就会直接写进 TSDB。更关键的是 Prometheus 服务器、Alertmanager 和 Grafana 所在机器的时钟：服务器时间回拨会让时间序列出现乱序、断点或 `rate` 异常尖峰，时间漂移会让告警静默和面板时间对不上。部署前所有相关机器确认 NTP，比事后排查“数据为什么缺一块”省事得多。
 
 监控体系是否够用，最终看故障时能不能在几分钟内回答：哪里坏了、影响多少用户、和最近哪次发布或配置变更有关。
+
+## 参考文档
+
+- [Prometheus Documentation: Metric Types](https://prometheus.io/docs/concepts/metric_types/)
+- [Prometheus Documentation: Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/)
+- [Prometheus Documentation: Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
+- [Grafana Documentation: Prometheus Data Source](https://grafana.com/docs/grafana/latest/datasources/prometheus/)
+- [Grafana Labs Blog: Introduction to PromQL](https://grafana.com/blog/introduction-to-promql-the-prometheus-query-language/)

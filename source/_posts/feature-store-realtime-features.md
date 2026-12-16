@@ -139,3 +139,11 @@ Feast 这类开源框架适合已经有 Redis、数仓和调度体系，希望�
 - 没有质量监控：上游数据缺失、任务延迟都会以“模型效果波动”的形式出现，必须让特征延迟、空值率、分布漂移进入告警。
 
 特征基础设施的价值不在于多一个组件，而在于让数据团队、算法团队和在线服务对同一个特征定义负责。当训练和服务之间的偏差可以被定义、被发现、被度量，模型效果才真正可复现。
+
+## 参考文档
+
+- [Feast 文档 — Point-in-time joins](https://docs.feast.dev/getting-started/concepts/point-in-time-joins)
+- [Feast 文档 — Feature retrieval](https://docs.feast.dev/getting-started/concepts/feature-retrieval)
+- [ClickHouse 文档 — JOIN (ASOF JOIN)](https://clickhouse.com/docs/reference/statements/select/join)
+- [Feast Blog — What is a Feature Store?](https://feast.dev/blog/what-is-a-feature-store/)
+- [AWS Machine Learning Blog — Build accurate ML training datasets using point-in-time queries with Amazon SageMaker Feature Store](https://aws.amazon.com/blogs/machine-learning/build-accurate-ml-training-datasets-using-point-in-time-queries-with-amazon-sagemaker-feature-store-and-apache-spark/)

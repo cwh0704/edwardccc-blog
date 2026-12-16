@@ -135,3 +135,11 @@ CRD 版本和 channel 也要留意。项目提供 standard 和 experimental 两�
 从 Ingress 迁移不要一步切死。很多控制器支持同时监听 Ingress 和 Gateway API 资源，可以先用独立测试域名或灰度子域验证路由、证书、超时行为，确认一致后再切 DNS，旧资源保留一个观察周期。迁移中还要注意 `status.addresses` 的地址是否已经分配、status conditions 里的 `observedGeneration` 是否追上最新配置，否则改了 YAML 以为生效，其实控制器还没处理。
 
 Gateway API 在 2024 年已经可以承接大部分南北向 HTTP 流量，v1.1 把 Service Mesh 支持（GAMMA）也放进了 Standard 通道，不过各控制器对网格场景的实现进度并不一致，不能只看规范就假定能力齐全。我的判断是：单团队小规模场景继续用 Ingress 没问题；需要多团队自助、渐进式发布和跨命名空间治理时，Gateway API 的职责拆分值得付出迁移成本。
+
+## 参考文档
+
+- [Gateway API — API Overview](https://gateway-api.sigs.k8s.io/docs/concepts/api-overview/)
+- [Gateway API — Traffic Matching](https://gateway-api.sigs.k8s.io/docs/concepts/traffic-matching/)
+- [Gateway API — Cross-Namespace Routing](https://gateway-api.sigs.k8s.io/guides/user-guides/multiple-ns/)
+- [Gateway API — HTTP Traffic Splitting](https://gateway-api.sigs.k8s.io/guides/user-guides/traffic-splitting/)
+- [Kubernetes Blog — Gateway API v1.1: Service Mesh, GRPCRoute, and More](https://kubernetes.io/blog/2024/05/09/gateway-api-v1-1/)

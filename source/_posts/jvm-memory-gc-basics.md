@@ -55,3 +55,11 @@ jstack 12345 > /tmp/thread.txt
 `jmap -histo:live` 会触发一次 Full GC，线上高峰期不要随意执行；导出堆快照也会让应用短暂停顿，堆很大时最好在低峰或者先把实例从负载均衡摘下来再做。分析堆快照可以用 MAT 之类的工具，重点看支配树、Retained Heap 和到 GC Roots 的引用链，比单纯看哪个类的对象数量多更容易找到持有者。
 
 读 GC 日志时先区分 Young GC 和 Full GC 的频率、耗时以及回收前后的占用。如果 Full GC 后老年代几乎不下降，大概率是存活对象持续增长或者存在泄漏；如果老年代降下去了但很快又涨回来，可能是对象晋升太快或分配速率过高。常见的内存溢出信息也对应不同区域：`Java heap space` 是堆内对象无法回收；`GC overhead limit exceeded` 表示 GC 占用了绝大部分时间却只回收了很少空间；`Metaspace` 往往与动态生成类或类加载器泄漏有关；`Unable to create new native thread` 要检查线程数量和系统限制；直接内存不足时异常信息会提到 `Direct buffer memory`。先确认问题出在哪个区域，再找持有大量对象的引用链，最后才考虑调参数，顺序反了容易白忙。
+
+## 参考文档
+
+- [Java Virtual Machine Specification, Java SE 8 — Chapter 2: The Structure of the Java Virtual Machine](https://docs.oracle.com/javase/specs/jvms/se8/html/jvms-2.html)
+- [Java SE 8 HotSpot GC Tuning Guide — Generations](https://docs.oracle.com/javase/8/docs/technotes/guides/vm/gctuning/generations.html)
+- [Java SE 8 HotSpot GC Tuning Guide — The Parallel Collector](https://docs.oracle.com/javase/8/docs/technotes/guides/vm/gctuning/parallel.html)
+- [Java SE 8 HotSpot GC Tuning Guide — Concurrent Mark Sweep (CMS) Collector](https://docs.oracle.com/javase/8/docs/technotes/guides/vm/gctuning/cms.html)
+- [Java Garbage Collection Distilled — InfoQ](https://www.infoq.com/articles/Java_Garbage_Collection_Distilled/)

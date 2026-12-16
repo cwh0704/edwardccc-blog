@@ -131,3 +131,11 @@ FROM orders WHERE created_at >= '2021-08-01';
 ```
 
 隐藏索引依然占磁盘空间和写入成本，不能当长期优化手段。上线流程里，新增二级索引尽量用 `ALGORITHM=INPLACE, LOCK=NONE` 在低峰执行，删除前先隐藏至少覆盖一个完整业务周期，并同时观察慢查询日志和执行计划变化；如果隐藏期间出现新的全表扫描或排序，立即设回 `VISIBLE`，这一步基本是元数据操作，成本远低于删掉再重建。判断一个索引能不能删，靠的是隐藏后的真实负载表现，而不是索引列长得像不像有用。
+
+## 参考文档
+
+- [MySQL 8.0 Reference Manual — WITH (Common Table Expressions)](https://dev.mysql.com/doc/refman/8.0/en/with.html)
+- [MySQL 8.0 Reference Manual — Window Function Concepts and Syntax](https://dev.mysql.com/doc/refman/8.0/en/window-functions-usage.html)
+- [MySQL 8.0 Reference Manual — Descending Indexes](https://dev.mysql.com/doc/refman/8.0/en/descending-indexes.html)
+- [MySQL 8.0 Reference Manual — Invisible Indexes](https://dev.mysql.com/doc/refman/8.0/en/invisible-indexes.html)
+- [Percona Blog — MySQL 8.0 Window Functions: A Quick Taste](https://www.percona.com/blog/mysql-8-0-window-functions-a-quick-taste/)

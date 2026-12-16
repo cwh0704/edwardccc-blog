@@ -94,3 +94,11 @@ channel.queueDeclare("order.notify.queue", true, false, false, args);
 `Connection` 和 `Channel` 都不是线程安全的，尤其是 `Channel`，多个线程共用一个 Channel 并发发布会出现帧交错和各种奇怪的 channel 错误，应该每个线程或每次操作单独获取 Channel，并复用连接。消息体也别太大，几十 KB 以上就要考虑改成传对象存储地址。
 
 还有两个容易忽略的系统级行为：磁盘或内存触发告警时，RabbitMQ 会阻塞所有发布连接，表现是生产者卡住而消费者正常；队列、交换机名打错或 binding key 不匹配时消息会被静默丢弃。每引入一个交换机和重试路径，都要把积压告警、死信告警和消息重放手段一起设计好，否则真出问题时只能手工从日志里捞消息。
+
+## 参考文档
+
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability)
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges)
+- [RabbitMQ Delayed Retry Approaches (That Work)](https://jack-vanlightly.com/blog/2017/3/24/rabbitmq-delayed-retry-approaches-that-work)

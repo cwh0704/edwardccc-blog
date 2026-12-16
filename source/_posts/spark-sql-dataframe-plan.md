@@ -72,3 +72,11 @@ Catalyst 基于树形结构做规则变换，大致分四步：
 **广播阈值要结合内存看。** `spark.sql.autoBroadcastJoinThreshold` 默认 10MB，小表广播能省掉一次 Shuffle，但广播表会常驻 driver 和 executor 内存，接近阈值的大表广播可能导致内存压力甚至 OOM。Spark 3.0 引入的自适应执行（AQE，`spark.sql.adaptive.enabled`，在 3.0 默认关闭）会根据运行时统计合并小分区、把 SortMergeJoin 转为 BroadcastHashJoin 并处理部分倾斜，但广播是在运行时判断的，内存预算同样要留够，值得在测试环境打开对比。
 
 实际排查时，先拿 `explain` 和 Spark UI 的 SQL 执行图对齐，确认是扫描数据太多、Shuffle 数据量太大、倾斜还是代码生成没生效，再动参数。改完一个配置重新看计划有没有变化，比背下来一堆配置项有用得多；SQL 本身没写对时，调参通常只能治标。
+
+## 参考文档
+
+- [Spark 3.0.1 Documentation — EXPLAIN](https://archive.apache.org/dist/spark/docs/3.0.1/sql-ref-syntax-qry-explain.html)
+- [Spark 3.0.1 Documentation — Performance Tuning](https://archive.apache.org/dist/spark/docs/3.0.1/sql-performance-tuning.html)
+- [Deep Dive into Spark SQL's Catalyst Optimizer](https://www.databricks.com/blog/2015/04/13/deep-dive-into-spark-sqls-catalyst-optimizer.html)
+- [Adaptive Query Execution: Speeding Up Spark SQL at Runtime](https://www.databricks.com/blog/2020/05/29/adaptive-query-execution-speeding-up-spark-sql-at-runtime.html)
+- [Cost Based Optimizer in Apache Spark 2.2](https://www.databricks.com/blog/2017/08/31/cost-based-optimizer-in-apache-spark-2-2.html)

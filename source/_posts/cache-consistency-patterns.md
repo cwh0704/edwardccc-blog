@@ -107,3 +107,10 @@ return 0
 还有几个实践中的坑：删缓存失败不能吞掉异常，数据库已经更新但缓存没删，TTL 就是最后防线，所以 TTL 既不能无限大，也别短到失去缓存意义；如果数据库读写分离，读请求打到有延迟的从库，即使缓存删了也可能从从库读到旧值再写回缓存，这时要么强制关键读走主库，要么结合 GTID 等待从库追上；本地缓存加 Redis 的两级缓存，失效要同时清理两层，通常用消息广播或较短的本地过期时间；延迟任务、消息队列的重试和死信监控要一起设计，别让“最终一致”变成“永远没删”。
 
 选方案时先看业务能容忍多长的旧值窗口：能接受秒级不一致，用删除缓存加 TTL 就够；不能接受读旧值回填，就在版本号或强一致路径上做取舍，同时准备回源保护和对账手段。
+
+## 参考文档
+
+- [Microsoft Learn: Cache-Aside Pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside)
+- [MySQL 8.0 Reference Manual: The Binary Log](https://dev.mysql.com/doc/refman/8.0/en/binary-log.html)
+- [Debezium Blog: Automating Cache Invalidation With Change Data Capture](https://debezium.io/blog/2018/12/05/automating-cache-invalidation-with-change-data-capture/)
+- [Yunpeng's Blog: Consistency between Redis Cache and SQL Database](https://yunpengn.github.io/blog/2019/05/04/consistent-redis-sql/)

@@ -85,3 +85,11 @@ docker exec -it demo-app sh
 ## 落地时值得固化的约定
 
 容器化不只是把 jar 放进镜像：镜像分层决定构建速度和体积，namespace 与 cgroup 决定隔离和资源边界，PID 1 和信号决定应用能不能优雅退出。团队里值得固化几件事：统一基础镜像和版本策略，统一使用多阶段构建和 `.dockerignore`，为运行阶段创建非 root 用户并设置 `USER`，所有服务都设内存与 CPU limit 并核对 JVM 参数，日志统一走标准输出并配置轮转。把这些写进模板和检查清单，比每个人各抄一份 Dockerfile 稳定得多。
+
+## 参考文档
+
+- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/)
+- [Docker Docs — Building best practices](https://docs.docker.com/build/building/best-practices/)
+- [Docker Docs — Storage drivers](https://docs.docker.com/engine/storage/drivers/)
+- [Docker Blog — Intro Guide to Dockerfile Best Practices](https://www.docker.com/blog/intro-guide-to-dockerfile-best-practices/)
+- [Linux manual page — namespaces(7)](https://man7.org/linux/man-pages/man7/namespaces.7.html)

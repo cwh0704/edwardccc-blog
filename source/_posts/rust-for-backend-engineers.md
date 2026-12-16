@@ -101,3 +101,11 @@ Rust 把并发安全也编码进了 trait：`Send` 表示类型可以安全地�
 - 生态与人才：Cargo 的工具链体验很好，单个二进制部署方便；到 2022 年，axum、actix-web、sqlx、tonic 等 Web、数据库和 gRPC 库已经可用，但业务组件丰富度和招聘池仍不如 Java、Go。
 
 选型上不必为了趋势把常规 CRUD 业务重写成 Rust。它更适合边界清晰、对性能或安全敏感的部分：网关与代理、数据管道、CLI 工具、日志采集、加解密组件，或者作为 sidecar、FFI 模块和现有服务配合。想入门的话，先写一个能跑的小服务，把 `cargo fmt`、`cargo clippy`、`cargo test` 和错误处理用熟，比一上来啃编译器源码现实得多。学 Rust 的收获也不一定在于以后用它写业务，它逼着你重新思考 Java 里的对象共享和 Go 里的并发通信，理解所有权和 Send/Sync 之后再看其他语言，很多设计取舍会清楚不少。
+
+## 参考文档
+
+- [The Rust Programming Language — What Is Ownership?](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html)
+- [The Rust Programming Language — Validating References with Lifetimes](https://doc.rust-lang.org/book/ch10-03-lifetime-syntax.html)
+- [The Rust Programming Language — Recoverable Errors with Result](https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html)
+- [The Rust Programming Language — Extensible Concurrency with Send and Sync](https://doc.rust-lang.org/book/ch16-04-extensible-concurrency-sync-and-send.html)
+- [Tokio Tutorial — Shared State](https://tokio.rs/tokio/tutorial/shared-state)

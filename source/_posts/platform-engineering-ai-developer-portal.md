@@ -129,3 +129,11 @@ CI 里的策略检查可以快速反馈，但真正兜底的是集群准入控�
 同时要守住两条边界。第一，门户不是新的审批中枢。如果每个能力最后都落成“提单等平台团队处理”，只是把分散的入口换了个地方。第二，Agent 接入带来新的安全面：目录内容、文档和仓库里的 README 都可能包含恶意提示，诱导助手执行越权工具调用；工具服务要按最小权限发放令牌，限制外发网络，写操作要求显式确认并保持幂等。编码助手生成的变更也必须有明确的责任人，不能因为“是 AI 写的”就降低评审标准。
 
 平台团队规模不需要很大，但需要同时具备产品意识、基础设施能力和对开发者日常工作的理解。AI 开发门户更像一层统一契约，把已有的软件目录、黄金路径、自助能力和合规规则整理起来，让自动化工具和编码助手都能以受控方式使用它们。
+
+## 参考文档
+
+- [Backstage 文档 — Software Catalog](https://backstage.io/docs/features/software-catalog/)
+- [Backstage 文档 — Software Templates](https://backstage.io/docs/features/software-templates/)
+- [CNCF Platforms White Paper](https://tag-app-delivery.cncf.io/whitepapers/platforms/)
+- [Model Context Protocol Specification — Server Tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)
+- [Platform Engineering — What are golden paths?](https://platformengineering.org/blog/what-are-golden-paths-a-guide-to-streamlining-developer-workflows)

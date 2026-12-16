@@ -65,3 +65,11 @@ LIMIT 50;
 实体消歧和时效性也要提前想清楚。同一名称可能对应不同组织，合同有生效和失效状态，图模型需要给关系或节点加时间字段，查询时带时间过滤，否则会答出过时结论。增量更新方面，官方实现提供基于差分文档的更新命令，能复用稳定实体 ID 做插入合并，但新增文档会影响社区划分和摘要，删除文档的处理也不如新增成熟；工程上通常接受一定的摘要延迟，按批次合并局部子图，对受影响的社区重算摘要，重大变更再全量重建。
 
 权限容易被忽略。图上的邻居扩展很容易跨过权限边界，多租户环境里必须在遍历前按节点和边的权限过滤，而不是先取回再在回答层裁剪。评测方面，别只看几个演示问题，应准备多跳问答集和全局问题集，在同一语料上与向量 RAG 基线对比答案正确性、引用支撑率、延迟和单次查询成本，再决定是否上线以及上线哪种检索模式。
+
+## 参考文档
+
+- [GraphRAG Documentation — Indexing Overview](https://microsoft.github.io/graphrag/index/overview/)
+- [GraphRAG Documentation — Query Overview](https://microsoft.github.io/graphrag/query/overview/)
+- [Microsoft Research Blog — GraphRAG: Unlocking LLM discovery on narrative private data](https://www.microsoft.com/en-us/research/blog/graphrag-unlocking-llm-discovery-on-narrative-private-data/)
+- [Microsoft Research Blog — LazyGraphRAG: Setting a new standard for quality and cost](https://www.microsoft.com/en-us/research/blog/lazygraphrag-setting-a-new-standard-for-quality-and-cost/)
+- [From Local to Global: A Graph RAG Approach to Query-Focused Summarization (arXiv)](https://arxiv.org/abs/2404.16130)

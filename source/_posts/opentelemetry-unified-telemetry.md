@@ -132,3 +132,11 @@ processors:
 第三个坑是日志与链路重复采集：既保留 Filebeat 又用 OTel 采集日志，存储成本翻倍，建议先做日志格式规范加 trace_id 关联，日志信号逐步迁移。第四个坑是版本与语义约定变更，HTTP、网络等属性的命名在迁移，升级 agent 前先看变更说明，标签改名会让现有看板静默失效。
 
 比较稳的落地顺序是分三步：先用 javaagent 或 SDK 把 trace 贯通，所有服务统一发 OTLP 到 Collector；再把核心服务的指标收口，统一标签规范；最后处理日志和尾部采样。不要一开始就追求所有信号全量接管，链路和语义约定统一之后，后面的迁移会顺很多。
+
+## 参考文档
+
+- [OpenTelemetry Documentation — Context propagation](https://opentelemetry.io/docs/concepts/context-propagation/)
+- [OpenTelemetry Documentation — Collector configuration](https://opentelemetry.io/docs/collector/configuration/)
+- [OpenTelemetry Collector Contrib — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/tailsamplingprocessor/README.md)
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+- [Elastic Observability Labs — Best practices for instrumenting OpenTelemetry](https://www.elastic.co/observability-labs/blog/best-practices-instrumenting-opentelemetry)

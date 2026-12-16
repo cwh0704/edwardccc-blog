@@ -119,3 +119,11 @@ SELECT LAST_INSERT_ID() AS max_id;
 UUID 则站在另一端：128 位、本地生成、不需要协调，做请求 ID、幂等 token 很合适；但随机 UUID 完全没有顺序，作为 MySQL 主键会造成大量随机页分裂，字符串形式也更占空间。真要用在索引上，至少存成 `BINARY(16)`，并评估写入模式。MySQL 8 提供了 `UUID_TO_BIN(uuid, 1)`，对 UUIDv1 这类带时间信息的值重新排列字节顺序，能让索引写入局部有序一些，但它仍然比 8 字节整型宽，也解决不了 UUIDv1 里 MAC 地址和时钟精度的问题。
 
 选择时可以先看业务约束：交易、订单这类需要 8 字节数字、时间有序且写入量大的主键，用 Snowflake，但要先把 workerId 租约、回拨策略和前后端序列化方案想清楚；不想维护时钟逻辑、数据库可靠且能接受空洞，用号段模式；对外标识或不参与聚簇索引的字段，用 UUID 即可。关键是别把算法里没承诺的性质当成默认保障，比如跨节点单调、绝对不重复、每毫秒固定吞吐。
+
+## 参考文档
+
+- [ZooKeeper Programmer's Guide — Sequence Nodes: Unique Naming](https://zookeeper.apache.org/doc/r3.6.2/zookeeperProgrammers.html#Sequence+Nodes+--+Unique+Naming)
+- [RFC 4122 — A Universally Unique IDentifier (UUID) URN Namespace](https://www.rfc-editor.org/rfc/rfc4122.html)
+- [Leaf——美团点评分布式ID生成系统](https://tech.meituan.com/2017/04/21/mt-leaf.html)
+- [伴鱼全局 ID 生成服务实践](https://tech.ipalfish.com/blog/2020/08/09/id_gen/)
+- [Ticket Servers: Distributed Unique Primary Keys on the Cheap](https://code.flickr.net/2010/02/08/ticket-servers-distributed-unique-primary-keys-on-the-cheap/)

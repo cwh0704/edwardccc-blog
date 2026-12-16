@@ -110,3 +110,11 @@ spec:
 扩缩容节奏也值得关注：扩容比较快，但指标采集间隔（metrics-server 默认约 60 秒）、HPA 同步周期、调度、拉镜像、JVM 启动和 readiness 预热加起来可能超过一分钟，突发流量下 HPA 往往来不及。缩容默认有 300 秒稳定窗口，取窗口内最高的推荐副本数，避免指标短时下降就立刻缩容导致反复振荡，`behavior` 里可以更细地控制缩容步长。CPU 利用率也不是万能的扩展信号：IO 密集或线程池打满但 CPU 不高的服务，CPU 升不上去就不会扩容，用请求数、队列长度这类业务指标更贴近真实瓶颈。
 
 HPA 只扩 Pod 不扩节点。当集群没有足够可调度资源时，新 Pod 会停留在 Pending，需要 Cluster Autoscaler 或提前预留节点容量；节点缩容时也要靠 PDB 等机制保证不会一次驱逐过多副本。配合合理的 `minReplicas`、readiness 预热、startupProbe 和节点自动扩缩容，HPA 才能真正扛住流量峰值。
+
+## 参考文档
+
+- [Kubernetes Documentation — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
+- [Kubernetes Documentation — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
+- [Kubernetes Documentation — Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/)
+- [Kubernetes Documentation — Pod Quality of Service Classes](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/)
+- [Kubernetes requests vs limits: Why adding them to your Pods and Namespaces matters (Google Cloud Blog)](https://cloud.google.com/blog/products/containers-kubernetes/kubernetes-best-practices-resource-requests-and-limits)

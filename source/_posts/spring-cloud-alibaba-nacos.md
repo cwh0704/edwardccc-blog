@@ -98,3 +98,11 @@ Nacos 控制台支持配置的历史版本、回滚和 beta 灰度发布。灰�
 兼容性也值得留意：Spring Cloud Alibaba 2.1.x 对应 Spring Cloud Greenwich，绑定 Spring Boot 2.1.x，不能随便把 Spring Cloud 升到其他版本线，否则自动配置和服务注册可能直接不生效。启动时配置没生效，按顺序排查：`bootstrap.yml` 是否被加载、namespace ID 和 group 是否与服务端一致、DataID 拼写是否和 `spring.application.name` 及 `file-extension` 完全匹配、当前生效的 profile 是什么。
 
 接入 Nacos 之后，注册和配置集中到一个控制台，刷新链路也短了；真正容易出问题的地方往往在命名空间约定、集群高可用和动态刷新的边界，不在 starter 配置本身。上线前把这三件事在测试环境验证一遍，比在控制台点出几条配置更重要。
+
+## 参考文档
+
+- [Nacos 文档 — Nacos 概念](https://nacos.io/zh-cn/docs/concepts.html)
+- [Nacos 文档 — 集群部署说明](https://nacos.io/zh-cn/docs/cluster-mode-quick-start.html)
+- [Spring Cloud Alibaba Reference Documentation — Greenwich](https://spring-cloud-alibaba-group.github.io/github-pages/greenwich/spring-cloud-alibaba.html)
+- [Nacos 1.1.0 发布：支持灰度配置和地址服务器模块](https://sca.aliyun.com/blog/release-nacos110/)
+- [Spring Cloud Alibaba Wiki — Nacos config](https://github.com/alibaba/spring-cloud-alibaba/wiki/Nacos-config)

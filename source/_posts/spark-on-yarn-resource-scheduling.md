@@ -82,3 +82,11 @@ yarn logs -applicationId application_1620000000000_0001 | grep -iE 'Container ki
 Executor 被杀之后要到 NodeManager 日志里看 `killed by container` 的记录和实际内存使用，才能判断是堆外开销不足还是节点本身内存超卖；如果作业长时间卡在某个 Stage，看 Spark UI 里该 Stage 的任务耗时分布，绝大多数任务几秒完成、少数任务跑几十分钟，基本就是数据倾斜。倾斜的常见来源是 Join 或 GroupBy 的 Key 分布极不均，比如用空值或默认值做 Key。处理方式包括提前过滤无效 Key、对小表使用广播 Join 避免 Shuffle、对热点 Key 加盐做两阶段聚合；Spark 3.x 的 AQE 能自动合并小分区并处理部分倾斜 Join，但 3.2 之前 `spark.sql.adaptive.enabled` 默认关闭，而 `spark.sql.adaptive.skewJoin.enabled` 本身默认开启，只有总开关打开后才生效；AQE 的倾斜处理针对 sort-merge join，聚合阶段的倾斜仍需要加盐或两阶段聚合。
 
 另外两个容易忽略的坑。输出小文件：Shuffle 后默认 200 个分区直接写表，长时间累积会让下游 Hive 查询被小文件拖慢，写入前用 `coalesce` 或 `repartition` 控制文件数，但要避免用 `coalesce(1)` 把大作业压成单任务，Spark 3 的 AQE 也会自动合并过小的 shuffle 分区。推测执行：需要开启 `spark.speculation` 后 Spark 才会为拖后腿的任务启动副本，但如果输出端不是幂等写入，比如直接 JDBC Append 或普通 Kafka 生产，两个副本都成功就可能重复写入，这类作业要保持推测执行关闭并保证下游有唯一键去重。调参之前先确认瓶颈在资源、内存模型还是数据分布，否则把 Executor 数量和内存一路加大，往往只是把失败时间往后拖。
+
+## 参考文档
+
+- [Running Spark on YARN (Spark 3.1.2)](https://archive.apache.org/dist/spark/docs/3.1.2/running-on-yarn.html)
+- [Spark 3.1.2 Configuration — Dynamic Allocation](https://archive.apache.org/dist/spark/docs/3.1.2/configuration.html#dynamic-allocation)
+- [Spark 3.1.2 Documentation — Job Scheduling](https://archive.apache.org/dist/spark/docs/3.1.2/job-scheduling.html)
+- [Apache Hadoop 3.0.0 — Capacity Scheduler](https://hadoop.apache.org/docs/r3.0.0/hadoop-yarn/hadoop-yarn-site/CapacityScheduler.html)
+- [Cloudera Blog — How-to: Tune Your Apache Spark Jobs (Part 2)](https://www.cloudera.com/blog/technical/how-to-tune-your-apache-spark-jobs-part-2.html)

@@ -82,3 +82,11 @@ LIMIT 20;
 把三者放在一起比较，定位差别很清楚。HBase 是宽列 KV，强在按 RowKey 点查和高并发随机写，但扫描是行式的，没有 SQL 层，做聚合要自己写协处理器或者在外部计算。Kudu 补上了列式扫描和 SQL 支持，同时保留按主键更新，适合“需要频繁变更、又需要 SQL 分析和范围查询”的明细数据。
 
 ClickHouse 则是典型的列式分析引擎，MergeTree 按列压缩、按块合并，百万行聚合非常快，批量导入吞吐也高；但它的更新是异步 mutation，会重写数据部件，`ReplacingMergeTree` 的去重也是后台最终一致，不适合高并发按主键逐条 upsert，join 和大并发点查也不是它的强项。在 2021 年，Impala 的查询延迟和 Kudu 的写入延迟仍然是这套组合的主要卖点，代价是组件多、元数据需要人工刷新、集群运维要同时盯 HDFS、Kudu 和 Impala 三套状态。如果业务只是“日志只追加、查询做聚合”，直接上 ClickHouse 更省心；如果是“明细经常更新、要实时按主键查”，Kudu + Impala 比 HBase 加自研计算层划算得多。选型时先问数据的更新频率，再问查询是点查还是聚合，这两个答案基本就能把三者分开。
+
+## 参考文档
+
+- [Apache Kudu — Schema Design](https://kudu.apache.org/docs/schema_design.html)
+- [Apache Kudu — Using Apache Kudu with Apache Impala](https://kudu.apache.org/docs/kudu_impala_integration.html)
+- [Apache Impala — Using Impala to Query Kudu Tables](https://impala.apache.org/docs/build/html/topics/impala_kudu.html)
+- [Cloudera Blog — Apache Kudu Read & Write Paths](https://www.cloudera.com/blog/technical/apache-kudu-read-write-paths.html)
+- [Apache Kudu Blog — Transparent Hierarchical Storage Management with Apache Kudu and Impala](https://kudu.apache.org/2019/03/05/transparent-hierarchical-storage-management-with-apache-kudu-and-impala.html)

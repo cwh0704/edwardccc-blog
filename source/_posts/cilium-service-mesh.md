@@ -106,3 +106,11 @@ cilium connectivity test
 | 排障方式 | 代理日志与配置分 Pod 查看 | Hubble 统一流视图，但内核态调试门槛高 |
 
 如果集群已经用 Cilium 作为 CNI，又主要需要东西向 L7 策略、流量可见性和 Gateway API 入口，Cilium 是低改造成本的选择，也少维护一套控制面。但要注意耦合风险：网络数据面和七层网格绑在一起，Cilium agent 升级出问题会同时影响连通性和业务路由；L7 流量集中到每节点共享的 Envoy，极端场景下会受单节点代理扩展性限制；hostNetwork Pod 和部分外部流量也可能不完全经过 L7 代理。对 Wasm 扩展、JWT 认证、复杂多集群治理有强需求的场景，Istio 的 sidecar 生态仍更成熟，其 ambient 无 sidecar 模式也提供了另一种选择，但需要评估当时的成熟度。落地前一定先在预发跑通升级与回滚流程，并确认宿主内核、eBPF 限制以及 hostNetwork 等边界场景的行为。
+
+## 参考文档
+
+- [Cilium 1.16 — Network Policy Language](https://docs.cilium.io/en/v1.16/security/policy/language/)
+- [Cilium 1.16 — Network Observability with Hubble](https://docs.cilium.io/en/v1.16/observability/hubble/)
+- [Cilium 1.16 — Kubernetes Without kube-proxy](https://docs.cilium.io/en/v1.16/network/kubernetes/kubeproxy-free/)
+- [Cilium 1.16 — Gateway API Support](https://docs.cilium.io/en/v1.16/network/servicemesh/gateway-api/gateway-api/)
+- [Isovalent — Cilium 1.16: High-Performance Networking With Netkit, Gateway API Gamma Support, BGPV2 and More](https://isovalent.com/blog/post/cilium-1-16/)

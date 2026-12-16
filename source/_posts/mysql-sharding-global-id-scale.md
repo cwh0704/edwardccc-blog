@@ -134,3 +134,11 @@ rules:
 分库分表解决的是单点容量，换来的是全局约束的缺失：没有跨库自增、没有跨库唯一索引、没有跨库外键，跨分片事务和聚合都要业务自己承担。运维上，应用实例数乘以库数就是连接池可能占用的连接总数，连接数翻倍很容易打满数据库的 `max_connections`；每次 DDL 要逐库逐表执行，还可能出现部分成功部分失败的中间状态；慢 SQL 排查要汇总所有分片的日志；备份恢复也要按库编排。
 
 分库分表是单向门，分片键一旦上线再想换，基本等于一次全量数据迁移。所以在真正拆分之前，先确认索引、分区表、读写分离、归档和缓存是不是都做透了；确定要走这条路，就把全局 ID、跨分片查询清单、扩容方案和分片键一起设计好，而不是拆完再补。
+
+## 参考文档
+
+- [MySQL 8.0 Reference Manual — Partitioning](https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/partitioning.html)
+- [ShardingSphere 5.0.0 — Sharding](https://shardingsphere.apache.org/document/5.0.0/en/features/sharding/concept/sharding/)
+- [ShardingSphere 5.0.0 — Distributed Primary Key](https://shardingsphere.apache.org/document/5.0.0/en/features/sharding/concept/key-generator/)
+- [Percona Blog — Horizontal Scaling in MySQL: Sharding Followup](https://www.percona.com/blog/horizontal-scaling-in-mysql-sharding-followup/)
+- [Square Developer Blog — Cross-Shard Queries & Lookup Tables](https://developer.squareup.com/blog/cross-shard-queries-lookup-tables/)

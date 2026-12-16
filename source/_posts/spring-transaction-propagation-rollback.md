@@ -103,3 +103,11 @@ transactionTemplate.executeWithoutResult(status -> {
 事务绑定在 `ThreadLocal` 上，异步线程、线程池里的新任务不会继承当前事务，`@Async` 方法里的数据库操作是另一个事务；在事务方法里启动线程写库，主事务回滚时子线程的写入不会跟着回滚。事务里不要包远程 RPC 或长耗时计算，锁和连接都会被拖长；把通知、发消息这类动作移到 `TransactionSynchronization#afterCommit` 或事务外，能避开“事务回滚了消息却已发出”的不一致。注意 `afterCommit` 回调里抛异常不会回滚已经提交的事务，只适合做尽力而为的通知，关键副作用还是要配合本地消息表或事务外补偿。
 
 事务注解只是声明边界，真正决定数据是否正确的是边界内有没有抛异常、边界外有没有副作用。比起背熟七种传播行为，更值得在代码评审里确认：调用是否经过代理、异常有没有被吞、内层失败是否应该影响外层、事务里有没有混入远程调用和异步任务。
+
+## 参考文档
+
+- [Spring Framework 5.3 Reference — Transaction Propagation](https://docs.spring.io/spring-framework/docs/5.3.x/reference/html/data-access.html#tx-propagation)
+- [Spring Framework 5.3 Reference — Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/docs/5.3.x/reference/html/data-access.html#transaction-declarative-rolling-back)
+- [Spring Framework 5.3 API — @Transactional](https://docs.spring.io/spring-framework/docs/5.3.39/javadoc-api/org/springframework/transaction/annotation/Transactional.html)
+- [Spring Framework 5.3 API — Propagation](https://docs.spring.io/spring-framework/docs/5.3.39/javadoc-api/org/springframework/transaction/annotation/Propagation.html)
+- [Baeldung — Transaction Propagation and Isolation in Spring @Transactional](https://www.baeldung.com/spring-transactional-propagation-isolation#transaction-propagations)

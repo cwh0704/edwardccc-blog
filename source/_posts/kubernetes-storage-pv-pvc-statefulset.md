@@ -114,3 +114,12 @@ spec:
 ## 排障顺序与小清单
 
 PVC 一直 Pending，先看 Events：StorageClass 不存在、provisioner 没有权限、容量或可用区不满足、WaitForFirstConsumer 下还没有 Pod 引用，都是常见原因。Pod 挂着卷却起不来，优先查 Multi-Attach 与节点亲和性。扩容失败时检查 StorageClass 是否允许扩容、文件系统是否需要在线 resize。还有几个高频问题：删除 StatefulSet 默认不会级联删除 PVC（1.23 引入了 alpha 的 `persistentVolumeClaimRetentionPolicy`，默认策略仍是 Retain），清理环境时要单独删，否则留下孤儿卷；PVC 卡在 Terminating，多半是仍有 Pod 在使用，或 `kubernetes.io/pvc-protection` finalizer 在等待 Pod 先删除。把这些检查项写进上线清单，比出事后再翻文档靠谱。
+
+## 参考文档
+
+- [Kubernetes Documentation — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)
+- [Kubernetes Documentation — Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/)
+- [Kubernetes Documentation — StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/)
+- [Kubernetes Documentation — Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/)
+- [Kubernetes Blog — Kubernetes 1.23: StatefulSet PVC Auto-Deletion (alpha)](https://kubernetes.io/blog/2021/12/16/kubernetes-1-23-statefulset-pvc-auto-deletion/)
+- [Portworx Blog — Learning To Love Stateful Apps In Kubernetes](https://portworx.com/blog/learning-to-love-stateful-apps-in-kubernetes/)

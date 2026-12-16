@@ -103,3 +103,11 @@ redis-cli INFO stats | grep -E 'keyspace_hits|keyspace_misses|evicted_keys'
 ```
 
 如果 `evicted_keys` 持续增长、命中率下滑，说明容量不足或淘汰策略不合适，此时加本地缓存只能缓解部分热 Key，根本还是要扩容或缩短数据保留周期。`mem_fragmentation_ratio` 长期偏高则要看内存分配器碎片和批量删除带来的空洞。回源保护方面，应用连接 Redis 的超时和重试要短，缓存不可用时快速降级到本地缓存或数据库限流，写路径在数据库提交后把删除缓存的消息投递到可靠队列重试，而不是同步删除失败就丢。多级缓存并不追求每一层都 100% 命中；关键是让每一层清楚自己挡什么流量、失效窗口有多长、失效时谁兜底，这几件事定义清楚，价格更新十分钟不生效这类问题才有办法定位和收敛。
+
+## 参考文档
+
+- [Caffeine Wiki — Design](https://github.com/ben-manes/caffeine/wiki/Design)
+- [Redis Documentation — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/)
+- [Redis Documentation — Redis cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Cloudflare Docs — Default Cache Behavior](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/)
+- [USENIX NSDI 2013 — Scaling Memcache at Facebook](https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf)

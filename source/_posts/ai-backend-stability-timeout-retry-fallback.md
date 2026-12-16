@@ -95,3 +95,11 @@ RETURNING idempotency_key;
 至少监控这几类指标：按错误类型和供应商拆分的成功率、TTFT 与总延迟的 P95/P99、超时次数、重试率与重试预算消耗、降级率、熔断状态、缓存命中率、单请求成本（输入、输出、推理 token 分开）、流式中断率、连接池与线程池饱和度。请求 ID 贯穿日志和 trace，才方便从告警追到具体一次调用。
 
 上线前做几种演练：上游黑洞（连接成功但不返回）、慢流式（隔几秒吐一个 chunk）、持续 429、流到一半断开、恢复后半开探测。演练能很快暴露那些只在超时后才出现的线程池、连接池和有界队列问题。LLM 作为外部依赖不会变得可靠，工程能做的是让它的抖动有边界、可降级、可恢复，并且每一次重试都有预算和负责人。
+
+## 参考文档
+
+- [Azure Architecture Center — Retry pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/retry)
+- [Azure Architecture Center — Circuit Breaker pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker)
+- [AWS Architecture Blog — Exponential Backoff and Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/)
+- [IETF HTTPAPI — The Idempotency-Key HTTP Header Field](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)
+- [Google SRE Book — Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/)

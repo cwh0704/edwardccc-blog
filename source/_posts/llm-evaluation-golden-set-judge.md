@@ -98,3 +98,11 @@ gate:
 过拟合评测集是最常见的问题。如果反复对着同一批题改 Prompt，很快就能把分数刷上去，但真实能力没有提升；留出集和定期换题能缓解，更重要的是不要把评测分数当成唯一目标。只看平均分不看分布同样危险，一个高流量意图挂掉 20% 可能被整体 1% 的提升掩盖，所以切片和置信区间比总分有用。忽略成本与延迟也很常见，新版本回答更准但输出翻倍、P95 延迟翻倍，评测报告里也应该带上 token、时延和成本列。另外即使 temperature 为 0，批量推理和浮点差异也可能带来波动，重要结论至少重复几次或做配对检验。
 
 人工评审的预算要单独留出来。自动评测负责大面积回归，人工负责定义什么算好、处理争议样本和校准 Judge。评测集、量规和门禁配置本身就是产品资产，应该像代码一样评审和维护，而不是散落在某个人的临时脚本里。
+
+## 参考文档
+
+- [Promptfoo Docs — Assertions and Metrics](https://www.promptfoo.dev/docs/configuration/expected-outputs/)
+- [Promptfoo Docs — LLM Rubric](https://www.promptfoo.dev/docs/configuration/expected-outputs/model-graded/llm-rubric/)
+- [Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena](https://arxiv.org/abs/2306.05685)
+- [Eugene Yan — Evaluating the Effectiveness of LLM-Evaluators](https://eugeneyan.com/writing/llm-evaluators/)
+- [Hamel Husain — Your AI Product Needs Evals](https://hamel.dev/blog/posts/evals/)

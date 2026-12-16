@@ -111,3 +111,11 @@ public class DirClassLoader extends ClassLoader {
 Java 7 及之前类元数据放在永久代，Java 8 挪到了 Metaspace，但类仍然可能泄漏。类的卸载前提是加载它的类加载器本身可以被回收；只要自定义类加载器还被某个静态变量、线程或者 `ThreadLocal` 引用，它加载的类和元数据就无法卸载，反复热部署后 Metaspace 会持续增长。Web 容器里最典型的是 JDBC 驱动、线程池线程里的 `ThreadLocal` 以及未注销的监听器，它们会把 Web 应用的类加载器钉住。确认类是否在被卸载，Java 8 可用 `-XX:+TraceClassUnloading`，Java 9 以后用 `-Xlog:class+unload=info`，再结合堆转储里类加载器的 GC 根引用，往往能直接找到泄漏源。
 
 排查类问题时，先确认类的来源加载器，再看加载器为什么没有释放，比盲目调大 Metaspace 有效得多。类加载器的边界决定了同名类是否相同，也决定了应用能否被完整卸载，这两点是排查大多数运行期类冲突和元空间泄漏的起点。
+
+## 参考文档
+
+- [JVM Specification SE 8 — Chapter 5: Loading, Linking, and Initializing](https://docs.oracle.com/javase/specs/jvms/se8/html/jvms-5.html)
+- [JVM Specification SE 8 — Chapter 4: The class File Format](https://docs.oracle.com/javase/specs/jvms/se8/html/jvms-4.html)
+- [Oracle Java SE 8 Tools — javap](https://docs.oracle.com/javase/8/docs/technotes/tools/unix/javap.html)
+- [Java SE 8 API — ClassLoader](https://docs.oracle.com/javase/8/docs/api/java/lang/ClassLoader.html)
+- [Baeldung — Class Loaders in Java](https://www.baeldung.com/java-classloaders#delegation)

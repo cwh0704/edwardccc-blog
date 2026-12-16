@@ -96,3 +96,11 @@ routes:
 ## 落地顺序：先测分布，再定路由
 
 比较稳妥的顺序是先按任务采集 reasoning token 和延迟分布，算出每个任务在不同强度档位下的质量与成本；再据此定路由表、单请求上限和周期预算；最后把 reasoning 占比、截断率、每成功任务成本纳入看板。对高强度路线保留抽样复核，模型或提示词变更后重跑一遍评测。把推理模型当成一类延迟靠前、按思考量计费的接口来设计调用链，比单纯换一个更强模型更能控制成本。
+
+## 参考文档
+
+- [OpenAI API Docs — Reasoning models](https://developers.openai.com/api/docs/guides/reasoning)
+- [Claude Platform Docs — Extended thinking](https://platform.claude.com/docs/en/build-with-claude/extended-thinking)
+- [Gemini API Docs — Gemini thinking](https://aistudio.google.com/docs/thinking)
+- [DeepSeek API Docs — Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/)
+- [OpenAI — Learning to reason with LLMs](https://openai.com/index/learning-to-reason-with-llms/)

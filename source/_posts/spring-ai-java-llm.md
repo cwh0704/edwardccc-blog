@@ -145,3 +145,11 @@ ChatResponse response = chatClient.call(template.create(
 落地前有几条边界必须先划清楚。版本和 API 不稳定是最大的工程风险，0.8.0-SNAPSHOT 期间包名、类名和配置项都可能调整，务必在项目里封装一层自己的 `LlmGateway` 接口，Controller 和 Service 只依赖它，升级时改一处。模型调用是慢且贵的远程 IO：连接和读取超时要分开设，只重试超时、429 和 5xx，不要对 400 这类请求错误乱重试，按租户限流、记录 token 计量并准备降级方案；失败时返回缓存答案或规则回复，比直接抛异常体验好。结构化输出要当作弱约束处理，schema 复杂时模型容易少字段或类型不对，解析失败要降级到文本或触发一次修复重试。另外，多轮对话要自己裁剪或摘要历史，RAG 召回不是越多越好；日志里默认不要打印完整提示词和用户数据。
 
 Java 侧当时还有 LangChain4j 可选，它提供注解式的 AI Service，和 Spring 的绑定较轻。比较实际的判断是：内部工具和低风险问答用 Spring AI 0.8.0-SNAPSHOT 已经够用，优势是 Boot 自动配置省事；要上核心业务，先把网关封装、评测集、超时降级和输出校验做好，等版本稳定后再扩大范围。
+
+## 参考文档
+
+- [Spring AI 0.8.0 API — ChatClient](https://docs.spring.io/spring-ai/docs/0.8.0/api/org/springframework/ai/chat/ChatClient.html)
+- [Spring AI 0.8.0 API — BeanOutputParser](https://docs.spring.io/spring-ai/docs/0.8.0/api/org/springframework/ai/parser/BeanOutputParser.html)
+- [Spring AI 0.8.0 API — VectorStore](https://docs.spring.io/spring-ai/docs/0.8.0/api/org/springframework/ai/vectorstore/VectorStore.html)
+- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
+- [Baeldung — Introduction to Spring AI](https://www.baeldung.com/spring-ai#1-using-chatclient-to-communicate-with-llm)

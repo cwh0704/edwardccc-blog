@@ -82,3 +82,11 @@ redis-cli -p 7000 SCAN 0 MATCH 'order:*' COUNT 200
 运维上最大的问题是重新分片和故障转移的抖动。迁移大 Key 时 `MIGRATE` 会阻塞源和目标的事件循环，扩容前先用 `--bigkeys` 或抽样扫描把大 Key 拆小，避开业务高峰，并且分批迁移；`redis-cli --cluster reshard` 的 `--cluster-pipeline` 和 `--cluster-yes` 适合脚本化，但要先在测试环境验证。节点数也不是越多越好，Gossip 消息量随节点数增长，节点越多心跳和状态同步开销越大，实际部署一般控制在几百到一千个节点以内。故障转移由从节点在 `cluster-node-timeout`（默认 15000 毫秒）内联系不上主节点后发起，需要多数主节点投票同意；这个值设得太短会在网络抖动时误切换，太长则故障恢复变慢，需要结合机房网络质量压测后确定。`CLUSTER FAILOVER` 可以在维护窗口手动触发切换。配置方面，`cluster-require-full-coverage`、各节点的 `maxmemory-policy` 和持久化策略要统一检查，否则某个节点先内存满了被淘汰或挂掉，影响会沿着槽位传播到整个集群。
 
 扩容前先在预发环境对目标槽位做一遍迁移演练，观察 p99 延迟和重定向比例，确认客户端的拓扑刷新和重试参数；把大 Key 拆掉、避开高峰期分批搬，比一次 reshard 几千个槽更可控。
+
+## 参考文档
+
+- [Redis Docs: Scale with Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/)
+- [Redis Docs: Redis cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis Docs: CLUSTER SETSLOT](https://redis.io/docs/latest/commands/cluster-setslot/)
+- [Redis Docs: ASKING](https://redis.io/docs/latest/commands/asking/)
+- [brandur.org: Scaling a High-traffic Rate Limiting Stack with Redis Cluster](https://www.brandur.org/redis-cluster#sharding)

@@ -67,3 +67,11 @@ px.display(out.head(20))
 敏感数据是第二个边界。Pixie 能解析明文请求甚至 SQL 文本，里面可能带 Token、手机号、用户数据。生产上要明确谁能访问哪些命名空间和集群、保留多久，并关闭不需要的 payload 字段；合规要求严格的业务，宁可只保留状态码和耗时，也不要把请求体长期留在内存里。数据虽然主要在集群内处理，但通过 Cloud 的 UI 访问时流量也会经过加密反向代理，自托管部署和网络隔离方案要提前确认。
 
 覆盖盲区也要心里有数。自定义加密协议、静态链接的特殊 TLS 实现、集群外无法解析到 Pod 的调用、非 Kubernetes 工作负载都可能采不到；应用层的问题如线程池打满、GC 停顿、锁竞争，eBPF 的网络视角也看不出来。把它接入已有的 Prometheus 告警和长期存储时，最好只把聚合后的指标或少量关键事件导出，不要指望它替代完整的 APM 和日志体系。选型时先列出自己要回答的问题：如果主要是“哪个服务、哪个接口、哪条 SQL 变慢或报错”，Pixie 的投入产出比很高；如果要求业务级归因、长期留存和严格审计，还是得从埋点和日志链路补齐。
+
+## 参考文档
+
+- [Architecture — Pixie Documentation](https://docs.px.dev/reference/architecture/)
+- [How Pixie uses eBPF — Pixie Documentation](https://docs.px.dev/about-pixie/pixie-ebpf/)
+- [PxL — Pixie Documentation](https://docs.px.dev/reference/pxl/)
+- [Easy Observability with Open Standards: Introducing the Pixie Plugin System — CNCF Blog](https://www.cncf.io/blog/2022/07/06/easy-observability-with-open-standards-introducing-the-pixie-plugin-system/)
+- [Gathering insights on Kubernetes applications, services, and network traffic with Pixie — AWS Open Source Blog](https://aws.amazon.com/blogs/opensource/gathering-insights-on-kubernetes-applications-services-and-network-traffic-with-pixie/)

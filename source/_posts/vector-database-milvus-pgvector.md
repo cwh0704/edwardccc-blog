@@ -114,3 +114,11 @@ pgvector 的优势很明确：不用新增组件，备份就是普通的 `pg_dum
 更实际的建议是先用 pgvector 起步：数据量在百万级以内、过滤维度多、团队不想多维护一套分布式系统时，它足够撑起第一版产品。把向量访问收敛到一个接口后面，例如 `VectorStore` 的 `upsert/search/delete`，等到出现这些信号再迁 Milvus：单表或索引膨胀导致内存吃紧、写入吞吐拖慢主库、需要按向量规模独立扩容，或者业务上必须用磁盘索引和多副本分片。
 
 无论选哪个，两个基础工作都别省：一是维护向量和源数据的一致，文档更新、删除时按主键覆盖或删除对应向量，并记录 Embedding 模型版本；二是留一套离线评估集，定期计算 recall@k 和延迟分布，索引参数以及 `probes`、`ef` 这类查询参数都应该通过评估集确定，而不是上线后临时拍一个值。
+
+## 参考文档
+
+- [Milvus Documentation — IVF_FLAT Index](https://milvus.io/docs/ivf-flat.md)
+- [Milvus Documentation — Consistency](https://milvus.io/docs/consistency.md)
+- [Milvus Documentation — Data Processing](https://milvus.io/docs/data_processing.md)
+- [pgvector v0.4.0 README — IVFFlat and Vector Operators](https://github.com/pgvector/pgvector/blob/v0.4.0/README.md)
+- [Zilliz Blog — Milvus Support for Multiple Index Types](https://zilliz.com/blog/Milvus-Index-Types-Supported)

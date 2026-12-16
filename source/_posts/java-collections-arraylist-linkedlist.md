@@ -70,3 +70,11 @@ all.add(6);                                 // 原列表结构修改后，view �
 | 并发读多写少 | CopyOnWriteArrayList | 写时复制，读操作不加锁，写开销大 |
 
 绝大多数业务场景里，列表的用途就是装一批查询结果再遍历或按下标取，ArrayList 是默认选择。如果代码里真的需要频繁在中间插入删除，往往说明数据结构选得不对：按 key 查找可以用 `HashMap`，既保持插入顺序又要快速查找可以用 `LinkedHashMap`，需要排序或范围查询看 `TreeSet`。还有几个小坑：`List<Integer>` 上 `remove(1)` 按索引删除，想删除值为 1 的元素要写 `remove(Integer.valueOf(1))`；`clone()` 是浅拷贝，元素对象不会复制；`trimToSize()` 可以释放多余容量，但频繁调用反而会带来复制开销。
+
+## 参考文档
+
+- [ArrayList (Java Platform SE 8)](https://docs.oracle.com/javase/8/docs/api/java/util/ArrayList.html)
+- [LinkedList (Java Platform SE 8)](https://docs.oracle.com/javase/8/docs/api/java/util/LinkedList.html)
+- [ArrayDeque (Java Platform SE 8)](https://docs.oracle.com/javase/8/docs/api/java/util/ArrayDeque.html)
+- [List Implementations (The Java Tutorials)](https://docs.oracle.com/javase/tutorial/collections/implementations/list.html)
+- [Some Java List Benchmarks — Stuart Marks](https://stuartmarks.wordpress.com/2015/12/18/some-java-list-benchmarks/)

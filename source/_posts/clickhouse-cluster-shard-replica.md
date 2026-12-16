@@ -97,3 +97,11 @@ WHERE user_id GLOBAL IN (SELECT user_id FROM dim_users WHERE level > 3);
 - **查询扇出与可用性**：分片越多，一次查询的连接数和归并压力越大；`skip_unavailable_shards=1` 能在某个分片不可用时返回部分结果，适合看板类查询，但用于计费或对账时会导致静默缺数。大结果集在发起节点合并也很吃内存，聚合尽量先在分片完成，最终归并结果控制好规模。
 
 ClickHouse 集群的复杂度主要不在 SQL，而在拓扑和一致性语义：分片键、副本配置、写入同步方式、分区去重边界和扩容方案想清楚，比盲目加节点更能决定这套集群是否好用。
+
+## 参考文档
+
+- [ClickHouse Documentation — Replicated* Table Engines](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/replication)
+- [ClickHouse Documentation — Distributed Table Engine](https://clickhouse.com/docs/reference/engines/table-engines/special/distributed)
+- [ClickHouse Documentation — Table Shards and Replicas](https://clickhouse.com/docs/guides/oss/deployment-and-scaling/shards)
+- [ClickHouse Documentation — ReplacingMergeTree Table Engine](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/replacingmergetree)
+- [Altinity Blog — ClickHouse Data Distribution](https://altinity.com/blog/2017-6-5-clickhouse-data-distribution)

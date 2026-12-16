@@ -114,3 +114,11 @@ public class GrayTaskDecorator implements TaskDecorator {
 灰度不是把流量切过去就结束，验证要先定好指标：灰度组与基线组同一时间窗口对比错误率、P99、业务成功率，样本量不够时不要急着放量。放量可以按 1%、5%、20% 逐步推进，每一步观察一段时间，触发阈值自动回滚。回滚动作要能在分钟级完成：把权重调回 0、销毁灰度实例，同时确认灰度期间写入的数据对老版本可读，这正是前面强调数据兼容的原因。Spinnaker 的 Kayenta、Argo Rollouts 或自建的配置中心脚本都能做自动分析，但指标口径要先和业务对齐，否则自动回滚会因为无关波动频繁误杀。
 
 常见的坑集中在几个地方。Header 伪造，入口必须覆盖而不是追加外部传来的染色头，内网服务也不能假设请求一定来自网关，最好对内部标记加签名或按来源校验；`ThreadLocal` 清理，漏写 `finally` 时线程池复用会让普通用户请求莫名命中灰度，排查起来像幽灵；异步和 MQ 上下文丢失，表现是下游调用日志里灰度标记突然消失；比例规则不稳定，按请求随机导致同一用户来回切换版本；灰度实例只有一台，压测和真实流量都挤在一台机器上，性能数据没法代表全量；入口过滤器没有覆盖 Servlet 异步派发，异步请求再拿上下文时拿到的是空值。把这些断点列进发布检查表，逐条确认，比事后对着日志猜要省事得多。
+
+## 参考文档
+
+- [Martin Fowler — CanaryRelease](https://martinfowler.com/bliki/CanaryRelease.html)
+- [Istio — Request Routing](https://istio.io/latest/docs/tasks/traffic-management/request-routing/)
+- [Istio — Traffic Shifting](https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/)
+- [Apache Dubbo 2.7 — Service Governance and Configuration Management](https://dubbo.apache.org/en/docs/v2.7/admin/ops/governance/)
+- [Argo Rollouts — Canary](https://argoproj.github.io/argo-rollouts/features/canary/)

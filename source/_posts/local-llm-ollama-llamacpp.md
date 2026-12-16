@@ -98,3 +98,11 @@ cmake --build build -j
 本地部署最大的意义是数据不出内网、调用不受外部限流，但它不是免费午餐。模型权重占几 GB 显存和磁盘，留着多个模型别名时磁盘和显存占用会成倍增加；升级 Ollama 或 llama.cpp 后模型模板、量化兼容性和接口参数都可能变化，升级前要在测试环境回归并固定版本；请求日志如果记录完整 prompt，同样可能把敏感文档落盘，需要脱敏和保留期限。模型许可证也要看，不同开源模型的商用条款不一样，有的还对月活规模有限制。
 
 选择上可以这样分：个人开发与快速原型用 Ollama，把 `num_ctx`、`keep_alive` 和监听地址设好，并注意并行槽位的显存放大；需要精细控制量化、线程、层卸载、对话模板，或者做离线批处理、自动化评测时用 llama.cpp，配合 `llama-bench` 做基线；如果目标是给多个业务方提供稳定吞吐和并发，就别在这两者上硬撑，应该上 vLLM 这类面向并发推理的服务。把边界想明白，本地模型才能省事而不是变成新的运维负担。
+
+## 参考文档
+
+- [Ollama Docs — Modelfile Reference](https://docs.ollama.com/modelfile#parameter)
+- [Hugging Face Hub Docs — GGUF](https://huggingface.co/docs/hub/gguf)
+- [llama.cpp — llama-server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+- [Ollama Blog — OpenAI Compatibility](https://ollama.com/blog/openai-compatibility)
+- [Simon Willison — Run Llama 2 on Your Own Mac Using LLM and Homebrew](https://simonwillison.net/2023/Aug/1/llama-2-mac/)

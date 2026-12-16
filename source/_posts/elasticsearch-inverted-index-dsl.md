@@ -92,3 +92,12 @@ Elasticsearch 5.x 之后默认用 BM25 替换 TF-IDF。可以简单理解为：�
 批量写入用 `_bulk`，请求体是 NDJSON，最后一行也要换行；每批大小按文档大小控制在几 MB 到十几 MB，别一条条单发。文档 ID 的选择也影响写入分布：自定义 ID 能覆盖写入天然去重，但默认路由按 `_id` 哈希，顺序递增的 ID 容易集中到少数分片；日志类只追加的数据用自动生成的 ID 分布更均匀。需要乐观并发控制时，7.x 可以用 `if_seq_no` 和 `if_primary_term` 做条件更新，比带版本字段更省事。
 
 回到商品搜索的场景，MySQL 负责交易和库存的一致性，Elasticsearch 只做检索，通过 binlog 订阅或业务消息异步同步，消费端按业务 ID 做幂等 upsert。涉及修改 Mapping 或分词器时，用别名指向线上索引，建新索引、reindex、校验后切换别名，而不是直接在原索引上改。搜索结果允许秒级延迟，交易数据不能，这个边界划清楚，两个系统各自都稳定。
+
+## 参考文档
+
+- [Elasticsearch 7.4 Reference — Query DSL](https://www.elastic.co/guide/en/elasticsearch/reference/7.4/query-dsl.html)
+- [Elasticsearch 7.4 Reference — Query and filter context](https://www.elastic.co/guide/en/elasticsearch/reference/7.4/query-filter-context.html)
+- [Elasticsearch 7.4 Reference — Mapping](https://www.elastic.co/guide/en/elasticsearch/reference/7.4/mapping.html)
+- [Elasticsearch 7.4 Reference — Analysis](https://www.elastic.co/guide/en/elasticsearch/reference/7.4/analysis.html)
+- [Lucene 8.2.0 API — org.apache.lucene.index](https://lucene.apache.org/core/8_2_0/core/org/apache/lucene/index/package-summary.html)
+- [Elastic Blog — In which order are my Elasticsearch queries/filters executed?](https://www.elastic.co/blog/elasticsearch-query-execution-order)

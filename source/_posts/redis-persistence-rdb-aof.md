@@ -80,3 +80,11 @@ aof-use-rdb-preamble yes
 - `aof_current_size` 与 `aof_base_size` 的比例，判断重写是否正常触发。
 
 如果监控里发现周期性延迟尖刺，先看是不是 fork 引起：`INFO stats` 的 `latest_fork_usec` 给出最近一次 fork 的耗时，大内存实例上 fork 几百毫秒甚至更久都不罕见。延迟敏感的服务可以把持久化文件放到独立磁盘，或者在从节点执行重写，避免影响主节点。必要的数据应在数据库留一份源数据，把 Redis 当作“最多丢最近一秒”的组件来设计：纯缓存继续只用 RDB 并允许回源，会话、计数器这类不能整批丢的开启 AOF `everysec` 加混合持久化，并定期演练从备份文件恢复。
+
+## 参考文档
+
+- [Redis Docs — Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [Redis Docs — BGREWRITEAOF](https://redis.io/docs/latest/commands/bgrewriteaof/)
+- [Redis Docs — BGSAVE](https://redis.io/docs/latest/commands/bgsave/)
+- [Redis Docs — WAIT](https://redis.io/docs/latest/commands/wait/)
+- [Redis persistence demystified](https://antirez.com/news/476)

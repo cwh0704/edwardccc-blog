@@ -87,3 +87,11 @@ String putUrl = client.getPresignedObjectUrl(
 第三个坑是大文件分片。S3 分片上传要求除最后一片外每片至少 5 MiB，分片数最多 10000 个，单对象上限 5 TiB；很多人用普通 PUT 传几百兆文件，中途断线只能重传。分片上传要由后端签发多个 part 的上传 URL，或者由前端通过 STS 临时凭证调用 SDK，完成后再调 `CompleteMultipartUpload`。要注意分片上传的 ETag 不是整个文件的 MD5，它由各分片 MD5 拼接后再取 MD5 并带上分片数构成，不能拿它做内容去重；真正的文件哈希应该在客户端或服务端计算后单独存到元数据里。另外要配置未完成分片上传的清理规则，否则失败的上传会长期占用存储。
 
 运维边界也值得说清楚。对象存储没有真正的目录，删桶前必须先清空所有对象；开启版本控制后删除只是加一个删除标记，存储空间不会立刻释放，要配合生命周期规则清理。分布式集群坏盘后依赖后台扫描和自动修复，监控要盯着盘使用率、离线盘数量和纠删集状态。MinIO 不适合当作强一致的文件锁服务或者小文件高频改写的数据库来用；如果业务需要频繁修改同一个文件，应该在上层拆成不可变版本，而不是反复覆盖同一个对象键。
+
+## 参考文档
+
+- [MinIO Documentation — Erasure Coding](https://docs.min.io/aistor/operations/core-concepts/erasure-coding/)
+- [MinIO Documentation — Access Control with Policy Management](https://docs.min.io/aistor/administration/iam/access/)
+- [Amazon S3 User Guide — Uploading objects using multipart upload](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)
+- [Amazon S3 User Guide — Download and upload objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
+- [MinIO Blog — Object Locking, Versioning, Legal Holds and Modes in MinIO](https://www.min.io/blog/object-locking-versioning-and-holds-in-minio)

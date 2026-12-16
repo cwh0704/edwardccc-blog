@@ -102,3 +102,11 @@ def refund_order(args: RefundRequest, ctx) -> dict:
 - 评测集进入 CI，线上有轨迹、成本监控和降级告警。
 
 最常见的坑是把演示脚本直接搬进生产：没有步数上限，工具返回整页 HTML，失败时静默重试直到重复下单，出了问题只有一行“执行完成”的日志。Agentic Engineering 的要求并不玄乎，本质上是把分布式系统里关于边界、重试、状态和权限的基本功，认真落到概率性的模型组件上。
+
+## 参考文档
+
+- [Building Effective AI Agents](https://www.anthropic.com/research/building-effective-agents)
+- [Writing Effective Tools for AI Agents](https://www.anthropic.com/research/writing-tools-for-agents)
+- [OpenAI Agents SDK — Running Agents](https://openai.github.io/openai-agents-python/running_agents/)
+- [OpenAI Agents SDK — Guardrails](https://openai.github.io/openai-agents-python/guardrails/)
+- [LangGraph Docs — Interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts)

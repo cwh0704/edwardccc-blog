@@ -106,3 +106,11 @@ app = Pipeline.bind(Generator.bind("/models/demo"))
 把 Serverless 缩容到零用在 GPU 大模型上是最常见的坑：冷启动期间请求超时，重试又把刚起来的副本压垮，这类服务应当保留最小副本并做好预热。第二类是扩缩容指标选错，直接用 CPU 利用率扩缩 GPU 模型副本基本测不准真实压力，应该以并发请求数、队列长度或首 token 延迟为目标，RawDeployment 下通过 KEDA 接入这些外部指标。第三类是基础设施开销被低估，Knative 和 Istio 的 sidecar 会带来额外内存和网络成本，小模型场景很容易被基础设施吃掉资源；KServe 的 transformer 会把请求转发一次，延迟和 GPU 利用率都可能翻倍，能放进 predictor 的前后处理就别拆出去。
 
 Ray 一侧的问题集中在集群和资源管理：dashboard 和 head 端口如果暴露过宽会有安全风险，必须做网络隔离；对象存储用量和 worker OOM 要有监控，避免节点被驱逐拖垮整个应用；大量小对象在 Ray 的 object store 里可能触发 spilling，批推理时尽量按大块数据传递。模型版本管理和扩缩容策略也要配套，旧版本权重不能一直占着盘和显存，灰度期间两个版本的副本数要分别计入容量规划，回滚路径要提前演练。
+
+## 参考文档
+
+- [Inference Graph — KServe Documentation](https://kserve.github.io/website/docs/concepts/resources/inferencegraph)
+- [Autoscaling with KEDA — KServe Documentation](https://kserve.github.io/website/docs/model-serving/predictive-inference/autoscaling/keda-autoscaler)
+- [Advanced Ray Serve Autoscaling — Ray Documentation](https://docs.ray.io/en/latest/serve/advanced-guides/advanced-autoscaling.html)
+- [Ray Serve Fault Tolerance — Ray Documentation](https://docs.ray.io/en/latest/serve/production-guide/fault-tolerance.html)
+- [Announcing Native LLM APIs in Ray Data and Ray Serve — Anyscale Blog](https://www.anyscale.com/blog/llm-apis-ray-data-serve)

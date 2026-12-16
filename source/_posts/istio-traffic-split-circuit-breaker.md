@@ -129,3 +129,11 @@ kubectl get pods -n prod -l app=order-service -L version
 应用监听地址也要注意。Sidecar 和业务容器共享网络命名空间，应用监听 `0.0.0.0`（或双栈的 `::`）最稳妥；只绑定 `127.0.0.1` 时，kubelet 探针和通过 Service 的访问都可能失败。另外，Pod 被删除时 Endpoints 摘除有延迟，业务要配合 readiness 和 `preStop` 优雅下线，避免滚动更新期间仍有请求被打到正在退出的实例。
 
 最后是视角问题。每个调用方 Pod 各有一份熔断统计和连接池，副本数越多，同一个下游看到的其实是一组彼此独立的熔断器。调阈值时要按单实例的并发来算，并且在预发用单个调用方压测验证，别拿入口总 QPS 直接往 `http2MaxRequests` 上套；HTTP/2 多路复用下连接数很少，限制实际落在在途流数量上。落地顺序建议是：先把所有调用的超时配齐，再决定哪些接口允许重试，连接池与异常点驱逐作为兜底；Mesh 只是把治理逻辑从代码搬进了 YAML，判断和取舍仍然要人来背。
+
+## 参考文档
+
+- [Istio Documentation — Traffic Shifting](https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/)
+- [Istio Documentation — Circuit Breaking](https://istio.io/latest/docs/tasks/traffic-management/circuit-breaking/)
+- [Istio Documentation — Fault Injection](https://istio.io/latest/docs/tasks/traffic-management/fault-injection/)
+- [Istio Documentation — Destination Rule](https://istio.io/latest/docs/reference/config/networking/destination-rule/)
+- [Istio circuit breaker (Banzai Cloud Blog)](https://banzaicloud.github.io/blog/istio-circuit-breaking/)

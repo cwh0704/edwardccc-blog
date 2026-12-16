@@ -83,3 +83,11 @@ def lookup_semantic_cache(cur, query_vec, tenant_id, prompt_version,
 控制成本还要有硬边界。给租户和功能模块设置 token 预算与每日上限，单请求限制 `max_tokens`、工具调用最大轮数和总超时，重试必须带退避和上限。监控上按功能看单请求成本的分位数和趋势，出现异常突增时告警，比如同一请求哈希在短时间内被重复重试，往往就是死循环或下游故障。提示词本身也是成本来源：检索结果要去重、重排、控制 top-k，少放无关示例，长对话做摘要压缩，输出要求简洁明确，但任何压缩都要用评测集校验质量，不能为了省 token 悄悄把回答变差。
 
 另外提醒几个常见误区：只在网关统计费用会漏掉直连调用；自建 GPU 看起来没有 per-token 账单，但闲置显卡同样在花钱；缓存键漏掉模型或 Prompt 版本，升级后会继续返回旧答案；缓存写入按溢价计费，如果前缀命中率很低，开缓存反而更贵。成本治理不是一次性的省钱活动，而是和稳定性一样需要持续看指标、做归因和回归的日常工作。先把归因和预算做扎实，再逐步上路由和缓存，改动时把成本指标和任务解决率放在同一张看板上对比，才不会省了钱却丢了质量。
+
+## 参考文档
+
+- [Prompt caching — Claude Platform Docs](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+- [Batch processing — Claude Platform Docs](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
+- [Prompt caching — OpenAI API Docs](https://developers.openai.com/api/docs/guides/prompt-caching)
+- [Batch API — OpenAI API Docs](https://developers.openai.com/api/docs/guides/batch)
+- [Building a Cost-Optimized Chatbot with Semantic Caching — Databricks Blog](https://www.databricks.com/blog/building-cost-optimized-chatbot-semantic-caching)

@@ -74,3 +74,12 @@ CBO 的效果高度依赖统计信息是否新鲜。表刚导入大批数据、�
 物化视图命中后扫描行数下降一到两个数量级很常见，但这只能说明改写生效，不能当作选型基准；实际耗时还取决于节点规格、并发、缓存命中以及刷新是否及时。落地时容易踩的坑有几个：一是刷新太频繁，多个异步视图的刷新任务和查询抢资源，需要错开高峰、按分区刷新，并观察刷新队列和失败重试；二是分桶数拍脑袋设得太大，导致 Tablet 过多、FE 元数据压力和 BE 打开文件数上涨；三是主键表写入采用 Delete+Insert，旧数据通过 DelVector 标记删除并由后台 compaction 物理清理，更新极频繁时版本和 compaction 压力会上升，持久化主键索引也要占内存或远端存储。
 
 总体来看，如果需求是多张表关联后的宽表分析、口径经常变、还希望 SQL 尽量标准，StarRocks 的物化视图能省掉不少预聚合表的维护工作；如果是日志型宽表单表扫描、极少更新，ClickHouse 依然是很难绕开的选项。真正做决定前，最好拿几条典型查询和一份接近真实分布的数据跑一遍，同时观察刷新开销、导入延迟和并发下的尾延迟，而不只是看单条查询的最快耗时。
+
+## 参考文档
+
+- [StarRocks Architecture — StarRocks Documentation](https://docs.starrocks.io/docs/introduction/Architecture/)
+- [Asynchronous materialized views — StarRocks Documentation](https://docs.starrocks.io/docs/using_starrocks/async_mv/Materialized_view/)
+- [Synchronous materialized view — StarRocks Documentation](https://docs.starrocks.io/docs/using_starrocks/Materialized_view-single_table/)
+- [Gather statistics for CBO — StarRocks Documentation](https://docs.starrocks.io/docs/using_starrocks/Cost_based_optimizer/)
+- [ClickHouse vs. StarRocks: A Detailed Comparison — StarRocks Blog](https://www.starrocks.io/blog/starrocks-vs-clickhouse-the-quest-for-analytical-database-performance/)
+- [StarRocks 3.3 Is Out: Features and Improvements — StarRocks Blog](https://www.starrocks.io/blog/starrocks-3.3-is-out-features-and-improvements.html)

@@ -171,3 +171,11 @@ location /api/order/ {
 - **不要信任客户端自带的灰度 Header**。入口必须覆盖或清除 `X-Gray-Version`，否则任何人加一个请求头就能进新版本。测试用的强制 Header 最好只对白名单来源开放。
 - **兜底与回滚**。规则 JSON 解析失败、配置中心不可用、用户标识缺失都要有明确兜底；比例字段做范围校验，超过 100 按 100 处理。监控上分别统计 v1 和 v2 的请求量、错误率和耗时，灰度出问题时能立刻看到差异，然后把 `percent` 调到 0，不用改任何代码或重启。
 - **规则复杂度控制**。复杂条件表达式、A/B 实验分组、个性化规则不适合全塞进 Nginx；接入层只做稳定的、可枚举的分流维度，复杂策略交回业务网关或专门的实验平台。
+
+## 参考文档
+
+- [OpenResty — Lua Nginx Module](https://openresty.org/en/lua-nginx-module.html)
+- [NGINX — ngx_http_proxy_module (proxy_pass)](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass)
+- [NGINX — ngx_http_upstream_module (keepalive)](https://nginx.org/en/docs/http/ngx_http_upstream_module.html#keepalive)
+- [NGINX — ngx_http_core_module (internal)](https://nginx.org/en/docs/http/ngx_http_core_module.html#internal)
+- [OpenResty 灰度之路探索](https://jusene.github.io/2019/09/03/openresty-3/)
