@@ -32,21 +32,8 @@ cover: /img/cover-about.svg
 - **工程**：Linux、Git、Docker、CI/CD
 - **写作**：Markdown、Hexo
 
-## 这个站点
-
-这是一个纯静态网站，没有服务器，也没有数据库：
-
-- **生成**：[Hexo](https://hexo.io/) + [Icarus](https://github.com/ppoffice/hexo-theme-icarus)（Cyberpunk 变体）
-- **托管**：Cloudflare Pages，全球 CDN
-- **源码**：GitHub，每次提交自动构建
-- **写作**：[Pages CMS](https://pagescms.org/)，浏览器里直接编辑 Markdown
-- **搜索**：本地索引，无需第三方服务
-
-文章以 Markdown 保存，内容始终掌握在自己手里。
-
 ## 找到我
 
-- GitHub：[cwh0704](https://github.com/cwh0704)
-- RSS：[订阅本站](/atom.xml)
+- 邮箱：[edwardcwh0704@gmail.com](mailto:edwardcwh0704@gmail.com)
 
-如果你对某篇文章有想法，欢迎来 GitHub 交流。
+如果你对某篇文章有想法，欢迎发邮件交流。
