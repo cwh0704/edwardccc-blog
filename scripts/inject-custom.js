@@ -15,6 +15,9 @@ hexo.extend.filter.register('after_render:html', function (html, data) {
     html = html.replace('</head>', css + '\n</head>');
   }
 
+  // Remove Icarus' hard-coded "Powered by Hexo & Icarus" footer line.
+  html = html.replace(/<p class="is-size-7"><span>&copy;[\s\S]*?<\/p>/, '');
+
   if (!/rel="canonical"/.test(html) && data && data.path) {
     const siteUrl = (this.config.url || '').replace(/\/$/, '');
     const path = String(data.path).replace(/^\/+/, '').replace(/index\.html$/, '');

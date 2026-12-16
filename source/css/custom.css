@@ -112,11 +112,6 @@ html {
   border-top: 1px solid rgba(2, 215, 242, 0.12);
 }
 
-/* Icarus 固定输出的 “© 年 作者 Powered by Hexo & Icarus” */
-.footer .level-start > p.is-size-7:first-of-type {
-  display: none !important;
-}
-
 .footer .level-start > p.is-size-7:last-of-type {
   margin-top: 0.55rem;
   font-family: "JetBrains Mono", Consolas, monospace;
