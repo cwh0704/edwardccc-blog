@@ -39,10 +39,9 @@ content:
       - name: categories
         label: 分类
         type: string
-        list: true
-        required: true
-        options:
+        list:
           min: 1
+        required: true
       - name: tags
         label: 标签
         type: string

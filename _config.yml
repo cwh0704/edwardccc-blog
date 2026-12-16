@@ -104,6 +104,13 @@ search:
   content: true
   format: html
 
+# 首页摘要：优先使用文章里的 <!-- more -->；没有标记时自动截取。
+excerpt:
+  depth: 4
+  excerpt_excludes: []
+  more_excludes: []
+  hideWholePostExcerpts: true
+
 # SEO：为搜索引擎生成 sitemap.xml
 sitemap:
   path: sitemap.xml
