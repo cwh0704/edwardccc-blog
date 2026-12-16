@@ -22,12 +22,12 @@ Cloudflare Pages 项目 edwardccc
   └── edwardccc.is-a.dev  ──CNAME──►  edwardccc.pages.dev
 ```
 
-## 当前状态
+## 当前状态（2026-12-16）
 
-- Cloudflare Pages 项目 `edwardccc` 已存在，之前部署的是 Solitude 版本。
-- 新版本（Icarus Cyberpunk）的源码在 GitHub `main`。
-- GitHub Actions 工作流：`.github/workflows/deploy.yml`。
-- 自动部署需要两个 GitHub Actions secrets：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`。
+- 新版本（Icarus Cyberpunk）源码已推送到 GitHub `main`。
+- GitHub Actions 工作流 `.github/workflows/deploy.yml` 已能成功构建；部署步骤暂时跳过，因为还缺有效的 `CLOUDFLARE_API_TOKEN`。
+- Cloudflare Pages 项目 `edwardccc` 已存在，`https://edwardccc.pages.dev` 目前仍是旧版 Solitude 页面，首次成功部署后会切换。
+- GitHub Actions secrets 中 `CLOUDFLARE_ACCOUNT_ID` 已配置；`CLOUDFLARE_API_TOKEN` 需要重新创建（之前的 Token 已失效）。
 - is-a.dev PR [#65868](https://github.com/is-a-dev/register/pull/65868) 由账号本人提交，CI 已通过，等待维护者审核。
 
 ## 一次性配置 GitHub Actions
@@ -74,7 +74,7 @@ GitHub 仓库 → **Settings → Secrets and variables → Actions → New repos
 Pages CMS 是 MIT 开源的 Git-based CMS，托管版免费。它不存内容，所有保存都是对 GitHub 仓库的 commit。
 
 1. 打开 <https://app.pagescms.org/>，用 GitHub 登录。
-2. 安装/授权 Pages CMS GitHub App，选择仓库 `cwh0704/edwardccc-blog`。
+2. 安装/授权 [Pages CMS GitHub App](https://github.com/apps/pages-cms/installations/new)，选择仓库 `cwh0704/edwardccc-blog`。
 3. 进入项目，左侧会出现：
    - **文章**：管理 `source/_posts/`
    - **关于页**：管理 `source/about/index.md`

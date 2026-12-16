@@ -52,7 +52,7 @@ source/vendor/fontawesome/ 本地 Font Awesome
 ### 方式一：浏览器后台（推荐）
 
 1. 打开 <https://app.pagescms.org/>，用 GitHub 登录。
-2. 首次使用需安装 Pages CMS 的 GitHub App，并授权仓库 `cwh0704/edwardccc-blog`。
+2. 首次使用需安装 [Pages CMS GitHub App](https://github.com/apps/pages-cms/installations/new)，并授权仓库 `cwh0704/edwardccc-blog`。
 3. 选择仓库 →「文章」→ 新建或编辑。
 4. 点击保存。Pages CMS 会把改动提交到 `main`，GitHub Actions 自动构建并部署。
 
