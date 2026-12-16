@@ -1,7 +1,7 @@
 ---
 title: "分库分表入门：什么时候需要 ShardingSphere"
 date: 2019-08-14 18:54:00
-description: "从单表瓶颈判断、分片键选择、全局主键生成到跨库分页和扩容迁移，说明引入 ShardingSphere 分库分表前要算清的代价与常见坑点。"
+description: "从单表瓶颈判断、分片键选择、全局主键到跨库分页与扩容迁移，梳理引入 ShardingSphere 分库分表前要算清的代价与常见坑。"
 categories:
   - 数据与存储
 tags:
@@ -10,27 +10,27 @@ tags:
 cover: /img/covers/sharding-intro-shardingsphere.svg
 ---
 
-最近组里讨论一个订单表要不要“上分库分表”，理由是数据量快要到两千万了。我的看法是先别急：单表两千万在合理的索引和查询下并非不能跑，真正该担心的是写入是否集中、查询是否总能带上索引、DDL 和备份恢复的窗口还够不够。分库分表解决的是容量和单点的线性扩展问题，但会立刻带来跨库查询、分布式事务、扩容迁移和运维复杂度，没到那一步就上，属于用架构复杂度换心理安慰。
+订单表数据量接近两千万时，很多讨论会直接跳到“要不要上分库分表”。单表两千万在索引合理、查询能稳定命中索引的情况下并非不能跑，真正需要评估的是写入是否集中在少数行、大表 DDL 和备份恢复的窗口是否还够用。分库分表解决的是单库单表的容量和线性扩展问题，代价是跨库查询、分布式事务、扩容迁移和运维复杂度一起上来；没到那一步就上，通常是在用复杂度换心理安慰。
 
 <!-- more -->
 
 ## 先判断是不是真的到了瓶颈
 
-InnoDB 的 B+ 树三层大概能放两千万行左右（按主键加行大小估算），所以“两千万”常常只是个心理门槛。我会先看几个更具体的信号：单表数据持续增长且没有归档路径；核心查询的 QPS 和写入已经让单机 CPU、IO 或连接数成为瓶颈；大表加字段、建索引、备份的时间影响到发布窗口；数据量增长曲线可预期，一年内还会翻几倍。
+InnoDB 的聚簇索引是一棵 B+ 树，按主键 bigint 加普通行大小估算，三层树大致能容纳两千万行上下；行里有较大的 varchar、text 或 blob 时，叶子页能放的行数会明显下降，这个门槛也会随之下移。所以“两千万”只是经验数字，不是硬阈值。更值得看的信号是：单表持续增长且没有归档路径；核心查询的 QPS 和写入已经把单机 CPU、IO 或连接数打满；加字段、建索引、备份恢复的时间开始影响发布窗口；按业务增长曲线预估一年内还会翻几倍。
 
-如果只是查询慢，先查执行计划和索引，再看要不要加缓存、读写分离、冷热数据分离。举个例子，订单表按 `user_id` 查历史订单，加好联合索引之后单表几百万行完全够用；真到千万级，把一年前的订单归档到历史表，往往能再撑一两年。
+如果只是查询慢，先看执行计划和索引，再考虑缓存、读写分离和冷热数据分离。读写分离解决读压力，不解决写入和单表容量；按时间把一年前的订单归档到历史表，往往能再撑一两年。索引优化上，覆盖索引减少回表、避免在索引列上做函数运算和隐式类型转换，这些收益通常比立刻分片大得多。
 
-决定要分的时候，先想清楚是只分表还是分库。分表解决单表数据量和索引深度，分库解决单机连接、磁盘、写入瓶颈。只分表不分库，跨表 JOIN 没了，但库内事务还在，复杂度低不少。
+确定要分之后，再决定分表还是分库。分表解决单表数据量和索引深度，分库解决单机连接数、磁盘和写入瓶颈。只分表不分库时，JOIN 可以在同库内重写，本地事务也还在，复杂度低不少；一旦分库，跨库 JOIN 和事务都要重新设计。
 
 ## 分片键决定了一切
 
-分片键选错，后面全是补丁。原则有两条：绝大多数核心查询都能带上分片键；数据分布要均匀，避免热点。
+分片键选错，后面全是补丁。判断标准就两条：绝大多数核心查询都能带上分片键；数据分布均匀，不产生明显热点。分片键还应尽量选择不可变、非空的字段，像订单状态这种会变化的枚举列一旦参与路由，迁移数据时就要同时改路由结果。
 
-以订单为例，最常见的分片键是 `user_id` 或 `order_id`。按 `user_id` 分片，查“我的订单”能精准路由到一张表；按 `order_id` 分片，按订单号查很快，但 C 端“我的订单列表”无法直接路由，只能广播到所有分片再聚合。如果按时间范围分片，当月的数据都打到一个库上，写热点会非常明显；按 `user_id` 取模则分布均匀，但扩容时几乎要全量重新分布。
+以订单为例，常见的分片键是 `user_id` 或 `order_id`。按 `user_id` 分片，查“我的订单”能精准路由到一张表；按 `order_id` 分片，按订单号查很快，但 C 端订单列表无法直接路由，只能广播到所有分片再聚合。按时间范围分片会让当月数据全落到同一个库，写热点非常明显；按 `user_id` 取模分布均匀，但扩容时几乎要全量重分布。
 
-有些系统会让订单号末尾带上用户 ID 的若干位（常说的基因法），这样订单号和用户 ID 都能算出同一个分片，代价是 ID 生成规则不再通用。另一个实用办法是“绑定表”：订单表和订单明细表用同一个分片键和同一个分片算法，ShardingSphere 能把它们的关联查询改写成单分片内的 JOIN，避免跨库。小而稳定的字典表则配置成广播表，每个库放一份。
+有些系统会让订单号尾部带上用户 ID 的若干位（常说的基因法），让订单号和用户 ID 都能算出同一个分片，代价是 ID 生成规则不再通用。另一个实用配置是绑定表：订单表和订单明细表用同一个分片键和分片算法，ShardingSphere 能把两表的关联查询改写成单分片内的 JOIN，避免跨库。字典表这类小而稳定的表可以配成广播表，每个库放一份。
 
-ShardingSphere 4.x 的 YAML 配置大致长这样，它同时提供直连数据库的 JDBC 客户端和独立部署的 Proxy：
+ShardingSphere 4.x 同时提供嵌入应用的 JDBC 客户端和独立部署的 Proxy，Spring Boot 下的 YAML 配置大致如下：
 
 ```yaml
 spring:
@@ -66,42 +66,71 @@ spring:
             type: SNOWFLAKE
 ```
 
+几个容易忽略的细节：HikariDataSource 的连接参数键是 `jdbc-url`，换成 DBCP 等连接池时是 `url`；行表达式在 Spring 配置里用 `$->{}`，因为 `${}` 会和 Spring 占位符冲突。4.x 内置的 SNOWFLAKE 生成器 `worker.id` 默认是 0，多实例不显式配置就会生成相同的 ID，需要在 `key-generator.props` 里为每个实例分配不同的 `worker.id`。它还有 `max.vibration.offset`（默认 1），同一毫秒生成的序列抖动很小；如果把生成的主键直接当分片键，取模结果只会落在 0 和 1 两个分片，需要按分片数把它调成 `(2^n) - 1`。另外 MySQL 8 的 JDBC 驱动类应改成 `com.mysql.cj.jdbc.Driver` 并补上 `serverTimezone`。
+
 ## 全局 ID 与跨库分页
 
-分表之后数据库自增主键会在每个分片内重复，必须换全局唯一 ID。常见方案有几种：UUID 长度大、无序，作为 InnoDB 聚集索引会导致页分裂，不适合当主键；数据库号段模式一次取一批 ID 缓存到内存，重启会浪费一段但足够简单，也能通过双 buffer 预取避免取号抖动；雪花算法（Snowflake）生成 64 位趋势递增 ID，需要处理 workerId 分配和时钟回拨。
+分表之后自增主键会在每个分片内重复，必须换全局唯一 ID。UUID 无序且长，作为 InnoDB 聚集索引主键会导致插入时频繁页分裂，不建议直接用；数据库号段模式一次取一批 ID 缓存在内存，重启会浪费一段但实现简单，配合双 buffer 预取可以避免取号抖动；雪花算法生成 64 位趋势递增 ID，需要解决 workerId 分配和时钟回拨。
 
 ```java
-// 省略类字段：lastTimestamp、sequence、workerId、EPOCH 以及各段位移常量
-public synchronized long nextId() {
-    long now = System.currentTimeMillis();
-    if (now < lastTimestamp) {
-        // 时钟回拨：小幅回拨等待追平，大幅回拨应拒绝服务
-        long offset = lastTimestamp - now;
-        if (offset > 5) {
-            throw new IllegalStateException("clock moved backwards, offset=" + offset);
+public final class SnowflakeIdGenerator {
+    private static final long EPOCH = 1565000000000L;
+    private static final long WORKER_BITS = 10L;
+    private static final long SEQUENCE_BITS = 12L;
+    private static final long SEQUENCE_MASK = ~(-1L << SEQUENCE_BITS);
+    private static final long WORKER_SHIFT = SEQUENCE_BITS;
+    private static final long TIMESTAMP_SHIFT = SEQUENCE_BITS + WORKER_BITS;
+
+    private final long workerId;
+    private long lastTimestamp = -1L;
+    private long sequence = 0L;
+
+    public SnowflakeIdGenerator(long workerId) {
+        if (workerId < 0 || workerId >= (1L << WORKER_BITS)) {
+            throw new IllegalArgumentException("workerId out of range: " + workerId);
         }
-        now = waitUntil(lastTimestamp);
+        this.workerId = workerId;
     }
-    if (now == lastTimestamp) {
-        sequence = (sequence + 1) & SEQUENCE_MASK;
-        if (sequence == 0) {
-            now = waitUntil(lastTimestamp + 1);
+
+    public synchronized long nextId() {
+        long now = System.currentTimeMillis();
+        if (now < lastTimestamp) {
+            // 时钟回拨：小幅回拨等待追平，大幅回拨直接拒绝服务
+            long offset = lastTimestamp - now;
+            if (offset > 5) {
+                throw new IllegalStateException("clock moved backwards, offset=" + offset);
+            }
+            now = waitUntil(lastTimestamp);
         }
-    } else {
-        sequence = 0L;
+        if (now == lastTimestamp) {
+            sequence = (sequence + 1) & SEQUENCE_MASK;
+            if (sequence == 0) {
+                now = waitUntil(lastTimestamp + 1);
+            }
+        } else {
+            sequence = 0L;
+        }
+        lastTimestamp = now;
+        return ((now - EPOCH) << TIMESTAMP_SHIFT)
+                | (workerId << WORKER_SHIFT) | sequence;
     }
-    lastTimestamp = now;
-    return ((now - EPOCH) << TIMESTAMP_SHIFT)
-            | (workerId << WORKER_SHIFT) | sequence;
+
+    private long waitUntil(long target) {
+        long now = System.currentTimeMillis();
+        while (now < target) {
+            now = System.currentTimeMillis();
+        }
+        return now;
+    }
 }
 ```
 
-跨库分页是另一个容易低估的点。业务写 `SELECT * FROM t_order ORDER BY order_id DESC LIMIT 100000, 20`，ShardingSphere 得把每个分片的前 100020 条取出来，在内存里归并排序后再截取，分片越多、页越深，内存和延迟越夸张。列表页通常不允许用户一直翻到十万页，可以改成游标分页：记住上一页最后一条的 `order_id`，下一页查 `WHERE order_id < ? ORDER BY order_id DESC LIMIT 20`，每个分片只取 20 条。跨分片的 `COUNT(*)` 同样会广播到所有分片再求和，统计报表最好放到离线或专门的查询引擎，不要在在线接口里硬查。
+跨库分页是另一个容易被低估的点。业务写 `SELECT * FROM t_order ORDER BY order_id DESC LIMIT 100000, 20`，如果路由不到单个分片，ShardingSphere 要从每个分片取出前 100020 条，在内存里归并排序后截掉前 100000 条；页越深、分片越多，内存和延迟越夸张。列表页通常不该允许用户翻到那么深，可以改成游标分页：记住上一页最后一条的 `order_id`，下一页查 `WHERE order_id < ? ORDER BY order_id DESC LIMIT 20`，每个分片只取 20 条。反过来，如果查询带了分片键、排序字段又与分片键一致，SQL 能路由到单分片，就不会有归并成本。跨分片的 `COUNT(*)` 也会广播到所有分片再求和，报表统计最好放到离线任务或专门的查询引擎里做。
 
 ## 扩容与常见坑
 
-用 `hash(user_id) % N` 分片，从 4 个库扩到 8 个库需要迁移一半数据。常见做法是成倍扩容方便迁移，或者用一致性哈希、按号段路由，减少搬迁量。无论哪种，都要有“双写 + 数据校验 + 灰度切读 + 切写”的迁移流程，别指望停机一夜导完。老数据迁移期间还要处理新写入和旧数据的冲突，必须有校验脚本对账。
+用 `hash(user_id) % N` 分片，从 4 个库扩到 8 个库需要迁移一半数据；成倍扩容只能减少单次搬迁量，不能免除搬迁。另一种做法是一致性哈希或按号段路由，代价是路由规则和运维更复杂。无论哪种方案，都要准备“双写 + 数据校验 + 灰度切读 + 切写”的迁移流程：迁移期间新老分片同时写入、定时对账，读取按比例切流验证，确认无差异后再切写并下线旧库。指望停机一夜导完，数据量大时基本不现实。
 
-接入之前还要接受这些边界：本地唯一约束只在单个分片内有效，全局唯一要靠全局 ID 或独立的唯一性校验；Sharding-JDBC 支持本地事务，跨库事务要靠 XA 或最终一致性方案，性能和可用性都有取舍；SQL 兼容性不是 100%，复杂子查询、部分函数和多表 JOIN 可能被拒绝或退化成广播；分页排序字段如果不是分片键，所有分片都会被扫描。另外，ShardingSphere 的 JDBC 版本需要改数据源和依赖，Proxy 版本对多语言友好但多了一跳网络和一套部署运维成本，选哪个要看团队规模。
+接入前还要接受这些边界：唯一约束只在单个分片内有效，全局唯一要靠全局 ID 或额外的唯一性校验；ShardingSphere-JDBC 支持本地事务，跨库事务需要 XA 或最终一致性方案，性能和可用性都有取舍；SQL 兼容性不是 100%，复杂子查询、部分函数和跨分片 JOIN 可能被拒绝或退化成广播执行；分页排序字段不带分片键时会扫描所有分片。JDBC 版本对应用侵入小，但每个实例都要加载分片逻辑；Proxy 版本对多语言友好，但多了一跳网络和一套独立部署运维成本，按团队规模和接入语言选。
 
-我的结论是：先把索引、缓存、归档、读写分离用到位，确认单表确实扛不住，再根据查询模式选分片键，把全局 ID 和迁移方案先想好。分库分表是最后一张牌，不是第一张。
+判断标准可以落到一张清单上：索引、缓存、归档、读写分离是否都已用到位；核心查询是否都能带上分片键；全局 ID、跨库分页和扩容迁移方案是否已经确定。四项都满足再动手；分库分表适合作为压箱底的扩容手段，不适合作为新项目的默认架构。

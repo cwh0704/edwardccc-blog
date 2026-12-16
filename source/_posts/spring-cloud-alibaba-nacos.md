@@ -1,7 +1,7 @@
 ---
 title: "Spring Cloud Alibaba 初探：Nacos 注册与配置中心"
 date: 2020-01-13 12:29:00
-description: "介绍 Nacos 作为注册中心与配置中心的基本原理，结合 Spring Cloud Alibaba 2.1.x 演示接入方式、命名空间与分组隔离、配置动态刷新以及集群部署注意事项。"
+description: "介绍 Nacos 作为注册中心与配置中心的工作方式，结合 Spring Cloud Alibaba 2.1.x 演示接入、命名空间与分组隔离、动态刷新及集群部署注意事项。"
 categories:
   - 架构与分布式
 tags:
@@ -10,19 +10,21 @@ tags:
 cover: /img/covers/spring-cloud-alibaba-nacos.svg
 ---
 
-之前的微服务用 Eureka 做注册中心、Git 仓库加 Config Server 做配置中心，再加 Spring Cloud Bus 推刷新，三四个组件各管一摊。新项目只有两三个服务，实在不想再维护这么长的链路，于是 2020 年初尝试用 Nacos 1.1.x 把服务发现和配置管理合到一个进程里，客户端侧接入 Spring Cloud Alibaba 2.1.x，对应 Spring Cloud Greenwich 和 Spring Boot 2.1。
+Spring Cloud 里用 Eureka 做注册中心、Git 仓库加 Config Server 做配置中心，再配 Spring Cloud Bus 推送刷新，需要维护好几个组件。服务规模不大时，把服务发现和配置管理合到一个进程里，能少运维几套系统、也少一层刷新链路。Nacos 就是这样的组合，下面用 Nacos 1.1.4 和 Spring Cloud Alibaba 2.1.1 走一遍注册与配置接入；这组版本对应 Spring Cloud Greenwich 和 Spring Boot 2.1。
 
 <!-- more -->
 
 ## Nacos 的两个角色
 
-Nacos 的名字来自 Naming and Configuration Service。服务发现部分，服务提供者启动后向 Nacos 注册实例，消费者拉取服务列表并在本地缓存，实例通过心跳维持健康状态。临时实例默认走 Distro 协议，是 AP 模型，心跳超时后被标记不健康并从列表剔除；如果注册成持久实例，则走 Raft 做 CP，适合数据库、中间件这类不需要主动注销的场景。这个 AP/CP 可切换的设计是 Nacos 和 Eureka（纯 AP）、ZooKeeper（纯 CP）相比比较有意思的地方。
+Nacos 的名字来自 Naming and Configuration Service。服务发现部分，服务提供者启动后向 Nacos 注册实例，消费者拉取服务列表并在本地缓存，实例通过心跳维持健康状态。临时实例默认走 Distro 协议，是 AP 模型，心跳超时后被标记不健康并从列表剔除；注册成持久实例则走 Raft 做 CP，适合数据库、中间件这类不需要主动注销的服务。这种 AP/CP 可切换的设计，和 Eureka 的纯 AP、ZooKeeper 的纯 CP 相比是一个实用的区别。
 
-配置管理部分，配置用三元组定位：namespace（命名空间）、group（分组）、dataId（配置集）。客户端通过长轮询感知变更，请求会挂起一段时间，有变更立即返回，没有变更则返回空并重新发起下一轮，这样既不用高频轮询，又能接近实时推送。客户端本地还会保存一份快照，Nacos 服务端不可用时应用仍然可以用上次的配置启动，排查启动问题时别忽略这个本地缓存。
+配置管理部分，配置用三元组定位：namespace（命名空间）、group（分组）、dataId（配置集）。客户端通过长轮询感知变更：客户端带着本地配置的 MD5 发起监听请求，服务端如果发现 MD5 一致就把请求挂起，默认约 29.5 秒后返回空，客户端收到空响应再发起下一轮；期间有变更则立刻返回，客户端再去拉取最新配置。这样既不用高频轮询，又能接近实时推送。
+
+客户端本地还会保存一份快照，目录默认在用户主目录的 `nacos/config` 下，按服务端地址和环境分子目录。Nacos 服务端不可用时，应用可以用上次的快照启动，排查启动问题时不要忽略这个本地缓存；如果确实需要离线覆盖某个配置，还有一个按 dataId 放置的 failover 目录，客户端会优先读取，适合服务端完全不可达时的应急修改。
 
 ## 接入 Spring Cloud Alibaba
 
-以订单服务为例，引入服务发现和配置两个 starter，版本由 Spring Cloud Alibaba 2.1.x 统一管理：
+以订单服务为例，在 Maven 里引入服务发现和配置两个 starter，版本由 Spring Cloud Alibaba 2.1.x 统一管理：
 
 ```xml
 <dependency>
@@ -35,7 +37,7 @@ Nacos 的名字来自 Naming and Configuration Service。服务发现部分，�
 </dependency>
 ```
 
-配置中心要放在 `bootstrap.yml` 里，因为需要早于 `application.yml` 加载，把 Nacos 配置作为高优先级属性源加入 Environment。下面是一个本地示例：
+配置中心需要写在 `bootstrap.yml` 里，因为 Nacos 配置要在 `application.yml` 之前加载并加入 Environment；Greenwich 线里 bootstrap 上下文默认启用，只要引入 Spring Cloud 相关依赖即可。一个本地示例：
 
 ```yaml
 spring:
@@ -52,12 +54,13 @@ spring:
         namespace: 3f1c2a9e-6b7d-4a1e-9c2f-0d1e2f3a4b5c
         group: ORDER_GROUP
         file-extension: yaml
-        refresh-enabled: true
+        refresh:
+          enabled: true
 ```
 
-客户端会根据 `spring.application.name`、profile 和扩展名拼出 DataID，比如 `order-service.yaml`、`order-service-prod.yaml`，同时加载公共配置时可以用 `shared-configs` 或 `extension-configs` 指定额外的 DataID。常规约定是基础公共配置放共享配置，应用私有配置放 `order-service[-profile].yaml`。要注意远程配置的优先级高于本地 `application.yml`，本地写一份默认值只是兜底，线上改配置以 Nacos 控制台为准。
+客户端的 DataID 规则是 `${spring.application.name}.${file-extension}` 和带 profile 的 `${spring.application.name}-${profile}.${file-extension}`，比如 `order-service.yaml`、`order-service-prod.yaml`。公共配置在 2.1.x 里可以用 `spring.cloud.nacos.config.shared-dataids` 配多个逗号分隔的 DataID，再用 `refreshable-dataids` 指定其中哪些支持动态刷新；也可以用 `ext-config[0].data-id`、`ext-config[0].group`、`ext-config[0].refresh` 精确控制每个扩展配置。常规约定是基础公共配置放共享配置，应用私有配置放 `order-service[-profile].yaml`。远程配置会作为高优先级属性源覆盖本地 `application.yml`，但命令行参数和环境变量通常仍有更高优先级，排查时看 `/actuator/env` 里每个键的来源最直接。
 
-服务消费和提供都在启动类或配置类上加 `@EnableDiscoveryClient`（新版 starter 里其实可以省略，但显式写出来更清楚）。Greenwich 版本下客户端负载均衡默认还是 Ribbon，直接注入 `RestTemplate` 并加 `@LoadBalanced` 即可按服务名调用：
+服务消费和提供端在启动类或配置类上加 `@EnableDiscoveryClient`（Greenwich 里只要引入了 starter，不写也可以自动注册，写出来更直观）。Greenwich 下客户端负载均衡默认还是 Ribbon，给 `RestTemplate` 加 `@LoadBalanced` 就能按服务名调用。读取动态配置的 Controller 如下：
 
 ```java
 @RestController
@@ -76,18 +79,22 @@ public class ConfigController {
 }
 ```
 
-`@RefreshScope` 是关键。Nacos 配置变更后客户端会刷新 Environment 并发布事件，但普通单例 Bean 里通过 `@Value` 注入的值不会自动更新，只有加了 `@RefreshScope` 的 Bean 才会在下次访问时重新创建。`@ConfigurationProperties` 的 Bean 也需要刷新作用域，而且像数据源、线程池这种已初始化的组件不会因为属性变了就重建，动态刷新更适合开关、阈值、文案这类配置。
+`@RefreshScope` 是关键。Nacos 配置变更后客户端会刷新 Environment 并发布变更事件；普通单例 Bean 里通过 `@Value` 注入的值不会自动更新，只有加了 `@RefreshScope` 的 Bean 才会在下一次被访问时重新创建。`@ConfigurationProperties` 的 Bean 在 Spring Cloud 下会随 Environment 变更被自动重新绑定，不需要额外加 `@RefreshScope`，但已经用旧值建好的组件不会自己重建：数据源连接池、线程池、HTTP 客户端的连接和线程都已经初始化，哪怕属性对象里的值变了，运行时行为也不会跟着变。这类组件需要 `@RefreshScope` 延迟重建或专门的动态实现，重建会丢旧连接，生产上要谨慎，动态刷新更适合开关、阈值、文案这类配置。
+
+还有一个小细节：`@RefreshScope` 的 Bean 是带代理的懒加载 Bean，第一次请求时才创建；在 Controller 上使用要注意它对请求映射和代理方式的影响，更推荐把可刷新的配置集中到配置类里，避免在每个 Controller 上散落 `@Value`。
 
 ## 命名空间、分组与灰度
 
-多环境隔离推荐用 namespace：开发、测试、预发、生产各建一个，namespace 的 ID 是一串 UUID，配置里必须填 ID 而不是显示名称，这是很多人接不上的第一个坑。group 可以按团队或者业务线划分，同一个“本应用默认配置”在不同 group 里互不影响，默认的 `DEFAULT_GROUP` 如果没改，两边就会对不上。DataID 则承载应用和 profile 维度。
+多环境隔离推荐用 namespace：开发、测试、预发、生产各建一个。namespace 的 ID 是一串 UUID，配置里必须填 ID 而不是控制台显示的名称，这是接入时最常见的问题；如果混用了默认的 `public` 或 `DEFAULT_GROUP`，服务和配置两边对不上就会表现为“配置没加载”。group 可以按团队或者业务线划分，同一个本应用默认配置在不同 group 里互不影响；DataID 则承载应用和 profile 维度。三个维度最好先定一套命名约定写进文档，不然环境一多很容易乱。
 
-Nacos 1.x 控制台支持配置的历史版本、回滚和 beta 灰度发布。灰度发布可以指定若干台机器 IP，只有这些客户端会拿到新配置，其他实例继续用旧值，验证没问题再全量发布。这比“改完配置全部实例同时生效，然后祈祷没有回归”稳得多，尤其是限流阈值和功能开关这类配置。使用灰度时注意客户端 IP 要能被 Nacos 正确识别，容器或 NAT 环境里注册的 IP 可能和预期不一致。
+Nacos 控制台支持配置的历史版本、回滚和 beta 灰度发布。灰度发布可以指定若干台机器 IP，只有这些客户端会拿到新配置，其他实例继续用旧值，验证没问题再全量发布。这对限流阈值和功能开关这类配置很有用，比“改完瞬间全量生效”稳得多。使用灰度时注意客户端 IP 要能被 Nacos 正确识别，容器或 NAT 环境里注册的 IP 可能和预期不一致，灰度名单要按注册到 Nacos 的地址填。
 
 ## 集群部署与常见坑
 
-本地学习用 standalone 模式内嵌 Derby 数据库就够了，生产需要至少三节点集群并把数据落到外部 MySQL。集群模式下各节点通过 `cluster.conf` 互相发现，前置一个 Nginx 或者 VIP 做统一入口，客户端 `server-addr` 指向入口地址即可。部署时要确认 8848 服务端口和节点间通信端口没有被防火墙挡住，节点时间要同步，否则心跳和 Raft 选举都容易出问题。另外 1.x 默认没有内置鉴权，不要把 8848 直接暴露到公网，放在内网或加访问控制。
+本地学习用 standalone 模式内嵌 Derby 数据库就够了，生产需要至少三节点集群并把数据落到外部 MySQL。集群模式下各节点通过 `cluster.conf` 互相发现，每行写一个 `ip:8848`；前置一个 Nginx 或 VIP 做统一入口时，除了 8848 服务端口，节点间通信的 7848 Raft 端口也要在节点之间放通，不要只开放 8848。客户端 `server-addr` 可以直接写多个地址，也可以指向统一入口。节点时间要同步（NTP），否则心跳、Raft 选举和配置变更通知都容易出问题。
 
-兼容性也值得留意：Spring Cloud Alibaba 2.1.x 对应 Spring Cloud Greenwich，不能随便把 Spring Cloud 升到更新的版本线，否则自动配置和服务注册可能直接不生效。启动时如果看到配置没生效，先确认 `bootstrap.yml` 是否被加载、namespace ID 和 group 是否与服务端一致、DataID 的拼写是否和 `spring.application.name` 完全匹配。
+这个版本的 Nacos 1.1.x 还没有内置鉴权能力，不要把 8848 直接暴露到公网，放在内网并通过防火墙或反向代理限制来源；如果确实需要认证，可以在入口层加一层认证代理。另外注意连接和心跳超时参数、JVM 内存这些默认值是按中小集群设的，实例数上来后要按实际情况调整。
 
-用了一个多月，最大的感受是组件少了、配置刷新链路短了，排查问题时只要盯一个控制台和一份客户端日志就行。对中小规模项目来说，Nacos 作为注册中心加配置中心的组合确实比分别维护两套系统省心，但上线前把命名空间约定、集群高可用和动态刷新的边界想清楚，比会写几行 starter 配置重要得多。
+兼容性也值得留意：Spring Cloud Alibaba 2.1.x 对应 Spring Cloud Greenwich，绑定 Spring Boot 2.1.x，不能随便把 Spring Cloud 升到其他版本线，否则自动配置和服务注册可能直接不生效。启动时配置没生效，按顺序排查：`bootstrap.yml` 是否被加载、namespace ID 和 group 是否与服务端一致、DataID 拼写是否和 `spring.application.name` 及 `file-extension` 完全匹配、当前生效的 profile 是什么。
+
+接入 Nacos 之后，注册和配置集中到一个控制台，刷新链路也短了；真正容易出问题的地方往往在命名空间约定、集群高可用和动态刷新的边界，不在 starter 配置本身。上线前把这三件事在测试环境验证一遍，比在控制台点出几条配置更重要。

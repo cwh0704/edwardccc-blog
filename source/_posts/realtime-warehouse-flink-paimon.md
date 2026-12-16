@@ -10,21 +10,23 @@ tags:
 cover: /img/covers/realtime-warehouse-flink-paimon.svg
 ---
 
-前两年做实时数仓，常见链路是 Kafka 接 Flink，结果写进 ClickHouse 或 Doris。查询快是快，但明细行级更新、历史回溯、多个引擎共读这几件事一直别扭。Apache Paimon 的思路不同：数据以列式文件放在 HDFS 或对象存储上，主键表用 LSM 结构组织，Flink 既能持续写入，也能从快照流式读取。今年用 Paimon 0.8 配 Flink 1.19，把一个订单主题改造成 ODS 加 DWD 两层，本来以为只是换个 connector，实际重点全在合并和文件治理上。
+实时数仓常见的链路是 Kafka 接 Flink，结果写进 ClickHouse 或 Doris。查询快，但明细行级更新、历史回溯、多引擎共读这几件事一直别扭。Apache Paimon 走的是另一条路：数据以列式文件放在 HDFS 或对象存储上，主键表用 LSM 结构组织，Flink 既能持续写入，也能从快照流式读取。以 Paimon 0.8 配 Flink 1.19 为例，把订单主题加工成 ODS 加 DWD 两层，真正要花心思的是合并语义和文件治理，换 connector 本身只是第一步。
 
 <!-- more -->
 
 ## 主键表在存储上是什么样
 
-Paimon 表由 schema、snapshot、manifest 和数据文件组成。每提交一次 checkpoint 就产生一个新 snapshot，snapshot 指向一批 manifest，manifest 再列出本次涉及的数据文件。append 表只是不断追加文件；主键表则按照主键哈希分到固定数量的 bucket，每个 bucket 内部是一棵 LSM 树。
+Paimon 表由 schema、snapshot、manifest 和数据文件组成。每提交一次 checkpoint 就产生一个新 snapshot，snapshot 指向一批 manifest，manifest 再列出本次涉及的数据文件。append 表只是不断追加文件；主键表则按照主键或 `bucket-key` 的哈希分到 bucket，每个 bucket 内部是一棵 LSM 树。
 
-流式写入时，数据先进入内存写缓冲，checkpoint 或缓冲写满时 flush 成有序的 sorted run。一个 bucket 下可能同时存在多个 sorted run，读取时要在内存里做多路归并；后台的 compaction 再把多个 run 合成更大的文件，减少读放大。同一条主键的多次更新依靠 sequence 字段或写入顺序决定谁生效。Flink 的 checkpoint 和 Paimon 的两阶段提交绑在一起，所以作业从 checkpoint 恢复时能做到端到端 exactly-once，这一点和直接写外部库相比省掉了很多幂等补丁。
+需要先明确 bucket 的两种模式。Paimon 的 `bucket` 默认值是 `-1`，即动态 bucket 模式：写入时按到达顺序分配 bucket，并维护一份 key 到 bucket 的哈希索引，支持自动扩桶，但索引占用内存，而且同一分区只允许一个写作业，连单独拆出的 compaction 作业都不支持。生产上更常见的是显式指定 `bucket = N` 的固定 bucket 模式，bucket 数与写入并行度、单桶数据量直接相关，行为可预期，也方便独立 compaction。bucket 太少会变成热点，太多则每个文件都很小，需要按数据量和并发来估算。
 
-理解了这层结构，很多参数就不神秘了：bucket 决定并行读写的粒度和单桶数据量，bucket 太少会变成热点，太多则每个文件都很小；changelog-producer 决定下游能读到什么样的变更流；compaction 跟不上，查询就会越来越慢。
+流式写入时，数据先进入内存写缓冲，checkpoint 或缓冲写满时 flush 成有序的 sorted run。一个 bucket 下可能同时存在多个 sorted run，读取时要在内存里做多路归并；后台 compaction 再把多个 run 合成更大的文件，减少读放大。同一条主键的多次更新由 sequence 字段或写入顺序决定谁生效。Flink 的 checkpoint 和 Paimon 的两阶段提交绑在一起，作业从 checkpoint 恢复时能保证端到端 exactly-once，这一点比直接写外部库省掉了很多幂等补丁。
+
+理解了这层结构，很多参数就不神秘了：`bucket` 决定并行读写的粒度和单桶数据量，`merge-engine` 决定同主键记录怎么合并，`changelog-producer` 决定下游能读到什么样的变更流，compaction 跟不上，查询就会越来越慢。
 
 ## 用 Flink SQL 搭 ODS 和 DWD
 
-ODS 层保留 binlog 明细，以订单号为主键去重；DWD 层需要把订单流和履约流拼成一张宽表，两边字段不同、到达顺序也不同，正好用 partial-update 合并引擎。建表时把 bucket 和合并参数固定下来，比事后 ALTER 省心。
+ODS 层保留 binlog 明细，以订单号为主键去重，记录完整的订单字段；DWD 层要把订单流和履约流拼成一张宽表，两边字段不同、到达顺序也不同，适合用 partial-update 合并引擎。建表时把 bucket、合并和序列组参数固定下来，比事后 ALTER 省心。
 
 ```sql
 CREATE CATALOG paimon WITH (
@@ -38,6 +40,7 @@ CREATE TABLE IF NOT EXISTS ods_order_binlog (
   user_id    BIGINT,
   amount     DECIMAL(18, 2),
   status     STRING,
+  pay_time   TIMESTAMP(3),
   updated_at TIMESTAMP(3),
   ts_ms      BIGINT,
   PRIMARY KEY (order_id) NOT ENFORCED
@@ -56,60 +59,64 @@ CREATE TABLE IF NOT EXISTS dwd_order_wide (
   status        STRING,
   pay_time      TIMESTAMP(3),
   delivery_city STRING,
-  update_ts     BIGINT,
+  g_order       BIGINT,
+  g_delivery    BIGINT,
   PRIMARY KEY (order_id) NOT ENFORCED
 ) WITH (
   'bucket' = '8',
   'merge-engine' = 'partial-update',
-  'sequence.field' = 'update_ts',
+  'fields.g_order.sequence-group' = 'user_id,amount,status,pay_time',
+  'fields.g_delivery.sequence-group' = 'delivery_city',
   'changelog-producer' = 'lookup',
   'snapshot.num-retained.min' = '20',
   'target-file-size' = '256 mb'
 );
 ```
 
-ODS 的输入本身是完整行，用 deduplicate 加 sequence.field 就够了。DWD 则由两条流分别写入：订单流只带订单相关字段，履约流只带 delivery_city 等字段，其余列填 NULL，主键都是 order_id。
+ODS 的输入本身是完整行，用 deduplicate 加 `sequence.field` 就够了；binlog 自带的 `ts_ms` 可以区分同一主键多次变更的先后。DWD 的变更来自两条流：订单流只带订单字段和 `g_order`，履约流只带 `delivery_city` 和 `g_delivery`，其余列留 NULL，主键都是 `order_id`。履约流可以先有一张结构类似的 ODS 主键表 `ods_delivery_binlog(order_id, city, updated_ms)`，这里不重复展开。
 
 ```sql
 INSERT INTO dwd_order_wide
-  (order_id, user_id, amount, status, pay_time, update_ts)
+  (order_id, user_id, amount, status, pay_time, g_order)
 SELECT order_id, user_id, amount, status, pay_time, ts_ms
 FROM ods_order_binlog;
 
 INSERT INTO dwd_order_wide
-  (order_id, delivery_city, update_ts)
+  (order_id, delivery_city, g_delivery)
 SELECT order_id, city, updated_ms
 FROM ods_delivery_binlog;
 ```
 
-下游数据集市只需要增量变化，不想每次全量扫，这时用流读并给消费者起个固定名字：
+下游数据集市只需要增量变化，不想每次全量扫描，这时用流读并给消费者起个固定名字：
 
 ```sql
+-- 首次启动读最新快照再追增量；集群禁用动态表选项时需先打开
+-- table.dynamic-table-options.enabled
 SELECT order_id, status, amount, delivery_city
 FROM dwd_order_wide
 /*+ OPTIONS('scan.mode' = 'latest-full', 'consumer-id' = 'mart_order_metric_1') */;
 ```
 
-首次启动按 latest-full 读全量快照再追增量；启用 consumer-id 后，Paimon 会为这个消费者保留它还没消费到的快照，避免重启时起点丢失。
+`scan.mode` 不指定时，流读默认会从最新快照开始，`latest-full` 只是把这一行为写明确；`latest` 则跳过初始快照直接追增量。启用 `consumer-id` 后，消费进度保存在表的文件系统里，重启作业可以从上次消费的下一个快照继续，不必依赖 Flink state；同时 Paimon 在清理快照时会考虑 consumer 依赖，避免删掉还没消费的快照。反过来，长期下线的消费者如果不清掉，会一直阻止快照过期，需要配置 `consumer.expiration-time` 管理消费者文件的生命周期。
 
-## 局部更新的边界：顺序和 NULL
+## 局部更新的边界：顺序、NULL 与 changelog
 
-partial-update 的行为很好理解：同一主键的多条记录合并时，非 NULL 字段覆盖旧值。但这里有两个容易忽略的细节。
+partial-update 的语义很直接：同一主键的多条记录合并时，非 NULL 字段覆盖旧值，NULL 表示“这一列这次没有更新”。由此带来几个容易忽略的边界。
 
-第一是乱序。没有 sequence.field 时，合并结果取决于 sorted run 的先后和到达顺序，上游补数或跨服务时钟不一致时，旧状态可能把新状态盖掉。所以两条流都必须带一个单调且业务可信的版本字段：数据库的 binlog 位点转出的时间戳、自增版本号或上游生成的 update_ts 都行，尽量不要用 Flink 处理时间。带 sequence.field 后，小于已合并版本的数据会被丢弃，这本身也带来一个边界：迟到的修正数据不会被采纳，需要修正时必须生成更大的版本号。
+乱序是最常见的问题。单流写入时，用全局 `sequence.field` 比较版本就能让旧数据被丢弃；但多条流同时更新一张 partial-update 表时，全局 sequence 字段本身也会被其他流的最新数据覆盖，导致比较基准错乱。Paimon 为此提供了 sequence group：每条流声明自己的序列字段，并绑定它负责的列组，合并时按组内序列独立判断新旧，NULL 序列表示该组不更新。上面的 DWD 表就是这样设计的，订单流和履约流互不干扰。
 
-第二是 NULL。partial-update 把 NULL 当成“这一列没更新”，并不表示把旧值清空。如果业务上确实要把某个字段置空，靠写 NULL 是做不到的，得用额外标记或改成整行写入的 deduplicate 层重新生成记录。另外 partial-update 对 DELETE 的支持也有约束，删除整单最好在 DWD 里显式维护 is_deleted 状态，再让下游过滤。
+NULL 的另一个含义是“清空不了”。partial-update 把 NULL 当成未更新，如果业务上确实要把某个字段置空，靠写 NULL 做不到，得用额外标记，或者改成整行写入的 deduplicate 层重新生成记录。partial-update 默认也不接受 DELETE 记录，可以选择 `ignore-delete` 忽略删除，或用 sequence group 撤回部分列；更稳妥的做法是在 DWD 里显式维护 `is_deleted` 状态，让下游自己过滤。另外 Flink SQL 写 Paimon 时建议把 `table.exec.sink.upsert-materialize` 设为 `NONE`，避免 sink 端的物化算子干扰乱序处理。
 
-还有一个搭配陷阱：partial-update 表如果把 changelog-producer 设成 input，下游收到的只是“局部字段变化”的变更，缺了其他列，消费方没法还原完整行。要让下游拿到完整前后值，通常选 lookup，由写入侧回查已有记录拼出完整 changelog；代价是每次写多一次查找、内存和延迟都会上升。如果下游只关心整点快照，用 full-compaction 换更低的写入开销也合理。这是我在本地把 input 配上 partial-update，结果下游维表关联全是空字段后总结出来的教训。
+changelog 的搭配也有陷阱。partial-update 表用于流式查询时必须配合 `lookup` 或 `full-compaction` 的 changelog producer；`input` 虽然也能用，但只会把输入记录原样吐给下游，也就是缺少其他列的局部行，消费方没法还原完整记录。要拿到完整前后值，通常选 `lookup`，由写入侧回查已有记录拼出完整 changelog，代价是每次写多一次查找，内存和磁盘缓存以及延迟都会上升；`full-compaction` 在全量合并时生成 changelog，写开销更低，但变更可见的延迟更大。选哪个取决于下游能接受多大的延迟，而不是单看写入吞吐。
 
 ## 小文件、compaction 与快照保留
 
-流写带来小文件的原理很直接：每次 checkpoint 都会为每个 bucket 生成新的数据文件，checkpoint 间隔越短、写入并行度越高，文件数涨得越快。compaction 是后台异步做的，触发条件由 num-sorted-run.compaction-trigger 等参数控制，默认在有多个 sorted run 时合并。写入作业本身如果 CPU 和 IO 已经吃紧，compaction 会延迟甚至积压，表现出来就是查询扫描文件数变多、延迟上升。
+流写产生小文件的原理很直接：每次 checkpoint 都会为每个 bucket 生成新的数据文件，checkpoint 间隔越短、写入并行度越高，文件数涨得越快。compaction 在后台异步执行，触发阈值由 `num-sorted-run.compaction-trigger` 控制，默认是 5 个 sorted run（包含 level0 文件和高层 run）；sorted run 继续增多到 `num-sorted-run.stop-trigger`（默认触发值加 3）时会反压写入，所以 compaction 跟不上最终会表现为作业写入变慢，而不只是查询变慢。
 
-实践里有几个抓手：把 checkpoint 间隔从几秒放宽到 30 秒到 1 分钟，配合 write-buffer-size 让单次 flush 更厚；target-file-size 设到 128 MB 或 256 MB，避免默认值下文件过碎；如果写入吞吐很高，可以把 compaction 拆成独立作业，给足资源，让写入作业只负责 flush，不和 compaction 抢 checkpoint 时间。监控上至少看三个指标：单表文件数或平均文件大小、compaction 耗时和积压、snapshot 数量。Paimon 的系统表可以直接查 snapshots 和 files，我在本地就是盯着文件数随时间的曲线来调 checkpoint 周期的。
+实践里有几个抓手：把 checkpoint 间隔从几秒放宽到 30 秒到 1 分钟，配合 `write-buffer-size`（默认 256 MB）让单次 flush 更厚；`target-file-size` 默认是 128 MB，调大到 256 MB 可以减少文件数量和合并重写，调小则有利于点查和局部更新，按查询模式取舍；如果写入吞吐很高，可以用 write-only 写入作业加独立的 compact 作业，把 compaction 拆出去给足资源，但注意动态 bucket 模式不支持这种拆法。监控上至少看三个指标：单表的文件数和平均文件大小、compaction 耗时与积压、snapshot 数量。Paimon 的系统表可以直接查询，例如 `SELECT * FROM dwd_order_wide$snapshots` 看快照历史，`$files` 看当前文件分布。
 
-快照保留也需要和流读消费者一起算账。snapshot.num-retained.min、snapshot.num-retained.max 和 snapshot.time-retained 决定旧快照何时被清理。如果某个带 consumer-id 的流读作业停了很久，而它尚未消费的快照被过期清理，重启就可能找不到起点而失败。这种场景要么把消费过期时间调大，要么建立消费延迟告警，别等作业挂了才发现快照没了。
+快照保留要和流读消费者一起算账。`snapshot.num-retained.min` 默认 10，`snapshot.num-retained.max` 默认不设上限，`snapshot.time-retained` 默认 1 小时，三个条件共同决定旧快照何时清理；保留过短会导致耗时较长的批查询读不到文件，或没有 consumer-id 的流读重启时起点已被删除。默认的同步过期在文件很多时可能拖慢提交，可以开启 `snapshot.expire.execution-mode=async`。带 consumer-id 的消费者会保护它依赖的快照，但配置 `consumer.expiration-time` 后，长时间失联的消费者文件被清理，作业重启时仍可能找不到起点，消费延迟告警同样需要。
 
-## 小结
+## 落地判断
 
-Flink 加 Paimon 的价值不在于“又换了一个存储”，而在于把流式写入、行级更新、批读和流读放进同一份列式文件里，省掉了同步到多个系统的链路。但它不是免费的：bucket 数和并发要匹配，任何更新表都离不开可靠的 sequence 字段，partial-update 对 NULL 和 DELETE 的处理要提前约定，compaction 和小文件必须当成一等运维对象。把这些边界想清楚再加到生产链路里，比只跑通一个 demo 要重要得多。
+Flink 加 Paimon 的价值在于把流式写入、行级更新、批读和流读放进同一份列式文件里，省掉了同步到多个系统的链路。但它不是免费的：bucket 数和并发要匹配，多流更新要设计好序列组，partial-update 对 NULL 和 DELETE 的处理要提前约定，compaction 和小文件必须当成一等运维对象，快照保留要与下游消费者联动。把这些边界想清楚再加入生产链路，比只跑通一个 demo 重要得多。

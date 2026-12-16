@@ -10,9 +10,9 @@ tags:
 cover: /img/covers/opentelemetry-unified-telemetry.svg
 ---
 
-过去几年排查一个慢请求，通常要同时打开三个系统：Prometheus 看指标曲线，Jaeger 或 SkyWalking 看调用链，ELK 里按时间点翻日志，然后靠人脑把三者的时钟和标签对上。OpenTelemetry（OTel）想解决的就是这件事：用一套厂商无关的 API、SDK 和协议（OTLP），把 trace、metric、log 统一采集，再通过 Collector 分发给任意后端。
+排查一个慢请求，过去通常要同时打开三个系统：Prometheus 看指标曲线，Jaeger 或 SkyWalking 看调用链，ELK 里按时间点翻日志，然后靠人脑把三者的时钟和标签对上。OpenTelemetry（OTel）想解决的就是这件事：用一套厂商无关的 API、SDK 和协议（OTLP），把 trace、metric、log 统一采集，再通过 Collector 分发给任意后端。
 
-不过 2023 年底的 OTel 并不是「装上就万事大吉」。几种信号的成熟度不同，Collector 的采样与拓扑也有代价。这篇按一次 Java 服务接入的路径，把机制和实践讲清楚。
+2023 年底的 OTel 并不是装上就万事大吉。trace 和 metric 的 API/SDK 已稳定，log 的 bridge API/SDK 在 2023 年年中转为稳定，但各语言的日志 appender、语义约定和 Collector 里的采样组件成熟度并不一致。下面按一次 Java 服务接入的路径，把机制和实践讲清楚。
 
 <!-- more -->
 
@@ -20,7 +20,7 @@ cover: /img/covers/opentelemetry-unified-telemetry.svg
 
 OTel 的埋点代码面向 API，运行时才绑定 SDK。API 只负责创建 Tracer、Span、Meter，不包含采样、批处理和导出逻辑；SDK 才负责真正收集、采样、聚合和导出。这个拆分的意义在于，库作者可以只依赖轻量的 API，最终应用选择把数据发到哪里。属性命名遵循语义约定（semantic conventions），例如 HTTP 方法、数据库类型、服务名，这是跨语言、跨后端能做查询和告警的前提。
 
-调用链的关联靠上下文传播（context propagation），跨进程走 W3C Trace Context 标准，HTTP 头里是 traceparent 和 tracestate；需要跨跳传递业务标签时用 baggage，但注意 baggage 会随每个请求传播，不要塞敏感数据或大对象。Collector 是独立进程，结构是 receiver → processor → exporter，按 signal 组织成 pipeline。它把应用和观测后端解耦：应用只需要发 OTLP，gRPC 端口 4317，HTTP 端口 4318，后面换 Jaeger、Tempo 还是商业厂商都改 Collector 配置即可。
+调用链的关联靠上下文传播（context propagation），跨进程走 W3C Trace Context 标准，HTTP 头里是 `traceparent` 和 `tracestate`；需要跨跳传递业务标签时用 baggage，但注意 baggage 会随每个请求传播，不要塞敏感数据或大对象。Collector 是独立进程，结构是 receiver、processor、exporter，按 signal 组织成 pipeline。它把应用和观测后端解耦：应用只需要发 OTLP，gRPC 端口 4317，HTTP 端口 4318，后面换 Jaeger、Tempo 还是商业厂商都改 Collector 配置即可。
 
 ## Java 服务接入：两条路
 
@@ -52,11 +52,13 @@ try (Scope ignored = span.makeCurrent()) {
 }
 ```
 
-日志关联是落地时最实用的部分：在日志 MDC 中写入 trace_id 和 span_id，日志格式加上这两个字段，排障时就能从任何一条日志跳到完整调用链。Spring Boot 3.2 已经内置了基于 Micrometer 的观测抽象，可以桥接到 OTel，但老项目用 agent 加日志 MDC 注入通常更快。
+`recordException` 只记录异常事件，不会自动把 span 标成错误，状态仍要自己设置；`makeCurrent` 返回的 Scope 用 try-with-resources 关闭，`span.end()` 放在 finally，异常路径才不会漏掉 span。
+
+日志关联是落地时最实用的部分。Java agent 会在日志事件构造时把 `trace_id`、`span_id`、`trace_flags` 注入到 MDC 副本里，日志格式写上 `trace_id=%X{trace_id} span_id=%X{span_id}`，排障时就能从任何一条日志跳到完整调用链。注意它不是把值写进线程的 MDC：业务代码里直接 `MDC.get("trace_id")` 取不到，需要程序内获取时用 `Span.current().getSpanContext()`。Spring Boot 3.2 已经内置了基于 Micrometer Tracing 的观测抽象，可以通过配置桥接到 OTel 并导出 OTLP，但老项目用 agent 加日志格式注入通常更快。
 
 ## Collector 管道与采样
 
-下面是一个常见的网关型 Collector 配置，接收 OTLP，经限流和批处理后转发到 Tempo 和 Prometheus：
+下面是一个常见的网关型 Collector 配置，接收 OTLP，经限流和批处理后，把 trace 发到 Tempo，把 metric 暴露给 Prometheus 抓取：
 
 ```yaml
 receivers:
@@ -98,10 +100,35 @@ service:
       exporters: [prometheus]
 ```
 
-几条经验：memory_limiter 要在批处理之前，batch 在导出器之前，否则高流量时先 OOM；sending_queue 和 retry_on_failure 默认就开，但队列大小要和内存预算一起算。采样是成本大头：SDK 端按比例做头部采样（head sampling）实现简单，但会随机丢掉所有慢请求和错误请求。尾部采样（tail sampling）在 Collector 里等一个 trace 的 span 收齐后，按错误、耗时阈值、服务名决定保留，看起来更合理；代价是需要所有同 trace 的 span 到达同一个 Collector 实例，单机有状态，扩展要么用负载均衡导出器按 trace_id 路由，要么只让少量网关实例做尾部采样，同时 decision_wait 期内要占用内存。2023 年尾部采样组件还算不上完全成熟，生产使用要压测和降级预案。
+几条经验：`memory_limiter` 要排在批处理之前，`batch` 在导出器之前，配合 `spike_limit_mib` 一起算内存预算，否则高流量时先 OOM；`sending_queue` 和 `retry_on_failure` 默认就开，但队列大小和磁盘/内存占用要和预算一起调。`prometheus` exporter 是拉模型，它启动一个 HTTP 端点等 Prometheus 来抓，不是主动远端写入；需要主动推送时要用 remote write 类 exporter。另外建议在 Collector 统一补资源属性，例如用 `resource` 或 `resourcedetection` 处理器加上集群名、环境名，避免每个应用各自约定标签。
+
+采样是成本大头：SDK 端按比例做头部采样（head sampling）实现简单，但会随机丢掉所有慢请求和错误请求。尾部采样（tail sampling）在 Collector 里等一个 trace 的 span 收齐后，按错误、耗时阈值、服务名决定保留，看起来更合理；代价是需要所有同 trace 的 span 到达同一个 Collector 实例，单机有状态，扩展要么用负载均衡导出器按 trace_id 路由，要么只让少量网关实例做尾部采样，同时 `decision_wait` 期内要占用内存。配置大致是这样：
+
+```yaml
+processors:
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 100000
+    policies:
+      - name: errors
+        type: status_code
+        status_code: { status_codes: [ERROR] }
+      - name: slow
+        type: latency
+        latency: { threshold_ms: 500 }
+      - name: sample-rest
+        type: probabilistic
+        probabilistic: { sampling_percentage: 10 }
+```
+
+`num_traces` 到了上限会淘汰最老的 trace，`decision_wait` 越长内存压力越大，晚到的 span 也可能改变不了决策。2023 年尾部采样组件仍是有状态、配置演进中的组件，生产使用要压测并准备降级预案。
 
 ## 坑点与落地顺序
 
-第一个坑是指标基数。把 user_id、原始 URL、订单号放进 metric label，Prometheus 很快会告诉你什么叫 series 爆炸；这类信息应该放在 trace 属性或日志里，指标只保留低基数的枚举维度。第二个坑是上下文丢失：跨 Kafka、线程池、@Async 或手写 new Thread 时，当前上下文不会自动传播，需要显式包装任务或从消息头恢复；否则链路在第二跳就断成两个根 span。第三个坑是日志与链路重复采集：既保留 Filebeat 又用 OTel 采集日志，存储成本翻倍，建议先做日志格式规范加 trace_id 关联，日志信号逐步迁移。第四个坑是版本与语义约定变更，升级 agent 前先看变更说明，标签改名会让现有看板静默失效。
+第一个坑是指标基数。把 user_id、原始 URL、订单号放进 metric label，Prometheus 很快会告诉你什么叫 series 爆炸；这类信息应该放在 trace 属性或日志里，指标只保留低基数的枚举维度，HTTP 路径用模板化的 `http.route`。
 
-我的建议是分三步落地：先用 javaagent 或 SDK 把 trace 贯通，所有服务统一发 OTLP 到 Collector；再把核心服务的指标收口，统一标签规范；最后处理日志和尾部采样。不要一开始就追求所有信号全量接管，链路和语义约定统一之后，后面的迁移会顺很多。
+第二个坑是上下文丢失，不过要分情况看。Java agent 对常见线程池（ExecutorService、ForkJoinPool）和 Kafka producer 默认做了上下文传播，受支持的客户端和框架通常能自动接上；但手写 `new Thread`、未纳入插桩的自定义线程池、部分异步回调，以及自己封装的 RPC 客户端不会自动传播，需要用 `Context.current().wrap(...)` 包装任务，或者在消息头里手动注入和提取 traceparent。排查时看链路是不是在第二跳变成两个根 span，再定位断点。
+
+第三个坑是日志与链路重复采集：既保留 Filebeat 又用 OTel 采集日志，存储成本翻倍，建议先做日志格式规范加 trace_id 关联，日志信号逐步迁移。第四个坑是版本与语义约定变更，HTTP、网络等属性的命名在迁移，升级 agent 前先看变更说明，标签改名会让现有看板静默失效。
+
+比较稳的落地顺序是分三步：先用 javaagent 或 SDK 把 trace 贯通，所有服务统一发 OTLP 到 Collector；再把核心服务的指标收口，统一标签规范；最后处理日志和尾部采样。不要一开始就追求所有信号全量接管，链路和语义约定统一之后，后面的迁移会顺很多。

@@ -1,7 +1,7 @@
 ---
 title: "HBase 入门：RowKey 设计与 Region 分裂"
 date: 2021-03-06 10:18:00
-description: "一次压测中所有写入都压在一台 RegionServer 上，根源是 RowKey 以日期开头造成热点。从 LSM 写入路径与 Region 分裂机制出发，总结 RowKey 打散、预分区、列簇与 Scan 的实践原则。"
+description: "压测写入接口时并发一高，往往只有一台 RegionServer 承压。从 LSM 写入路径与 Region 分裂机制出发，梳理 RowKey 打散、预分区、列族控制与 Scan 调优的实践原则。"
 categories:
   - 大数据
 tags:
@@ -10,67 +10,92 @@ tags:
 cover: /img/covers/hbase-rowkey-region-split.svg
 ---
 
-本地压测一个写入接口时发现奇怪的现象：客户端并发加得越高，吞吐越上不去，监控里只有一台 RegionServer 的 CPU 和磁盘打满，其他节点几乎空闲。检查 RowKey 发现是 `20210306 + 订单号` 拼接的——同一天的数据全部按顺序落进同一个 Region，所有写请求集中在一台机器上。这就是 HBase 最经典的写热点。
+压测写入接口时经常遇到这种情况：客户端并发越高，吞吐反而上不去，监控里只有一台 RegionServer 的 CPU 和磁盘打满，其他节点几乎空闲。看 RowKey 就能明白原因，`20210306 + 订单号` 这样的拼接让同一天的数据按顺序落进同一个 Region，所有写请求都压在一台机器上。这就是 HBase 最典型的写热点。
 
 <!-- more -->
 
 ## LSM 结构与写入路径
 
-HBase 的数据模型是一张稀疏、多版本、按 RowKey 字典序排序的分布式表：RowKey 决定行，列属于某个列族（Column Family），列族下可以有任意多个列限定符（Qualifier），每个单元格保存值和时间戳。真正存储和检索的只有这两级索引：RowKey 和列族。
+HBase 的数据模型是一张稀疏、多版本、按 RowKey 字典序排序的分布式表。行由 RowKey 唯一确定，列属于某个列族（Column Family），列族下可以有任意多个列限定符（Qualifier），每个单元格保存值和时间戳。真正建立索引和做物理存储的只有两级：RowKey 和列族，列限定符在列族内部按前缀组织。
 
-底层存储借鉴 LSM-Tree（Log-Structured Merge-Tree）。写入先写 WAL（Write-Ahead Log）做持久化，再写内存中的 MemStore，两者都成功就返回客户端；MemStore 超过阈值后刷写为不可变的 HFile。读取需要依次查 MemStore、BlockCache 和磁盘上的多个 HFile，因此 HBase 写快读慢，读取性能依赖 Bloom Filter、BlockCache 和合并策略。后台的 **minor compaction** 把多个小 HFile 合并成较大的文件，**major compaction** 把一个 Region 的所有 HFile 合成一个并清理过期版本、删除标记和 TTL 数据。
+底层存储借鉴 LSM-Tree。写入先追加到 WAL（Write-Ahead Log），再写入内存中的 MemStore，默认 WAL 同步完成后才向客户端返回；MemStore 大小超过 `hbase.hregion.memstore.flush.size`（默认 128MB）后刷写成不可变的 HFile。如果整个 RegionServer 的 MemStore 占用超过 `hbase.regionserver.global.memstore.size`（默认约为堆的 0.4），刷写跟不上时写入会被阻塞，这时的“写慢”通常跟磁盘无关，而是内存压力。
 
-数据更新和删除都不是原地操作，而是写入新的版本或墓碑（tombstone），在读和 compaction 时才生效。这解释了为什么大范围删除和频繁 update 会带来额外负担：删除标记积累到 major compaction 才真正释放空间。
+读取需要先查 MemStore，再经过 BlockCache 和磁盘上的若干 HFile。磁盘上的文件不可变，更新和删除都是追加新版本或墓碑标记（tombstone），读取时合并多版本，删除标记和过期版本要等 compaction 才真正释放。某个 Store 下的 HFile 数量达到 `hbase.hstore.compactionThreshold`（默认 3）时会触发 minor compaction，把部分小文件合并成大文件；major compaction 则把一个 Region 的所有 HFile 合成一个，同时清理墓碑、过期版本和 TTL 数据。
+
+理解这条写入路径后，很多现象就有了解释：写放大来自 WAL 和反复 compaction，读放大来自 HFile 数量和版本合并，Bloom Filter 与 BlockCache 负责在读路径上兜底。
 
 ## Region 分裂与预分区
 
-表按 RowKey 范围水平切分成 Region，一个 Region 同一时刻只由一个 RegionServer 负责。表创建时默认只有一个 Region，所有写请求先落到它上面。随着这个 Region 的存储增长到阈值（`hbase.hregion.max.filesize`，默认 10GB 量级，分裂策略由 `hbase.regionserver.region.split.policy` 控制，不同版本默认值不同），它会分裂成两个子 Region，中间的拆分点取最接近中位数的 RowKey。
+表按 RowKey 范围水平切分成 Region，一个 Region 同一时刻只由一个 RegionServer 负责。新表默认只有一个 Region，所有写入先落在它上面，数据增长后由分裂策略决定何时拆成两个。
 
-分裂本身不复制数据：子 Region 引用父 Region 的 HFile 范围，等后台 compaction 完成后才真正独立。分裂过程中 Region 在元数据里处于 transitioning 状态，负载均衡器随后负责把新 Region 分配到其他 RegionServer。由于默认策略下分裂是延迟发生的，且新表一开始只有单点，生产表通常在建表时做**预分区**：根据 RowKey 的分布估算拆分行，用 `splitKeys` 一次性建出多个 Region；或者通过 `hbase.hregion.max.filesize` 配合早期分裂策略让新建表尽快拆分。预分区的关键不是随便切 10 份，而是让 key 的前缀分布均匀落到各个区间里。
+HBase 2.x 默认的分裂策略是 `SteppingSplitPolicy`：当这张表在该 RegionServer 上只有 1 个 Region 时，阈值是 `2 × hbase.hregion.memstore.flush.size`（默认 256MB），其余情况按 `hbase.hregion.max.filesize`（默认 10GB）判断。HBase 1.x 默认的 `IncreasingToUpperBoundRegionSplitPolicy` 会按本机同表 Region 数量动态放大阈值。两种策略都意味着第一刀远早于 10GB，表会在数据量还不大时就开始铺开。
+
+分裂点不是按行数取中位数，而是从最大 StoreFile 的块索引中点附近选一个 RowKey。分裂本身不复制数据：子 Region 生成 Reference 文件指向父 HFile 的上半段或下半段，等后台 compaction 重写这些文件后子 Region 才真正独立，在此之前它不能再分裂。分裂期间 Region 在 `hbase:meta` 里处于 SPLITTING 等过渡状态，落到它上面的请求会收到 `NotServingRegionException`，客户端重试即可。
+
+默认单 Region 起步对写入并不友好，生产表通常在建表时做预分区：按 RowKey 前缀分布生成 `splitKeys`，一次建出多个 Region。切分点要和盐值设计对齐，比如盐值是两位十六进制，就按 `00-0f`、`10-1f` 一直到 `f0-ff` 划成 16 段，而不是随便切 10 份。
 
 ## RowKey 设计原则
 
-**1. 避免单调前缀。** 时间戳、自增 ID、订单号这类递增前缀会让写入永远集中在 RowKey 范围最末端的那一个 Region。常用做法是加盐前缀或哈希前缀：`md5(userId).substring(0, 2) + "_" + ...`，把写入打散到多个 Region。代价是失去按时间顺序全局扫描的能力，需要权衡查询模式。
+**避免单调前缀。** 时间戳、自增 ID、订单号这类递增前缀会让写入永远集中在 RowKey 范围最末端的一个 Region。常用做法是加盐或哈希前缀，例如取 `md5(userId)` 的前两位十六进制作为 salt，把写入打散到多个 Region。代价是失去全局按时间顺序扫描的能力，查询时必须带上盐值前缀，或者对每个盐值分别扫描再合并结果。
 
-**2. 长度尽量短。** RowKey 在每个 HFile 索引、每个单元格存储时都会重复出现，过长的 RowKey 会放大存储、降低缓存有效容量。用二进制编码或定长格式，比拼一长串字符串更省。
+**长度尽量短。** RowKey 会出现在每个单元格的 key 里，也会被每一级索引重复引用，过长的 RowKey 会放大存储和缓存占用。能用二进制定长编码就不要拼长字符串，比如时间戳用 8 字节 long、店铺 ID 用 4 字节 int；实在要用字符串，也应保持定长，避免前缀比较时出现长度歧义。
 
-**3. 按查询模式排列字段。** RowKey 靠前的字段决定范围扫描的效率。比如查询是“某用户最近 N 天的事件”，可以设计为 `salt + userId + reverseTimestamp`，同一用户的记录在物理上连续，且时间倒序；查询时用 `prefixFilter` 或 `Scan.withStartRow/StopRow` 限定范围。如果时间必须放在最前面，就无法避免热点，只能靠盐值打散，查询时对每个盐值分别 scan 再合并结果。
+**按查询模式排列字段。** RowKey 靠前的字段决定范围扫描的效率。查询“某用户最近 N 天的事件”时，可以设计为 `salt + userId + reverseTimestamp + orderId`，同一用户的记录在物理上连续，时间用 `Long.MAX_VALUE - ts` 反转后变成倒序。盐值由 userId 计算得出，查询时先算出盐值就能直接用前缀扫描；但如果查询需要跨所有用户按时间范围扫描，就得对每个盐桶分别发起扫描再合并，代价明显上升，这是设计时必须接受的取舍。
 
-**4. 防止读热点。** 热点不只出现在写入：某个大客户 ID 可能被高频查询。盐值打散同样有效，或者把热点 key 拆成多个带后缀的行（如 `shopA#0` 到 `shopA#3`），读时并发查再合并。缺点是写和查的复杂度都上升。
+**防止读热点。** 热点不只出现在写入，某个大客户 ID 可能被高频查询。除了把盐值作为前缀，也可以把热点 key 拆成多个带后缀的行，比如 `shopA#0` 到 `shopA#3`，写入和读取时按后缀分散，查询时并发读多个后缀再合并。代价是读写复杂度都上升，只适合确有热点的大 key。
 
-**5. 列族控制在 1 到 3 个。** 不同列族有独立的 MemStore 和刷写，列族越多，小文件、compaction 和读放大的压力越大；放置在同一列族的列，读写和过期策略必须一致。
+**列族控制在 1 到 3 个。** 每个列族有独立的 MemStore、刷写和 compaction，列族越多，小文件、写放大和读放大的压力越大；同一个列族里的列共享 TTL、版本数和压缩策略，所以只有生命周期或访问模式确实一致的列才放在一起。
 
 ```java
-// 预分区：按两位十六进制前缀切成 16 个区间
-byte[][] splitKeys = new byte[16][];
-for (int i = 0; i < 16; i++) {
-    splitKeys[i] = Bytes.toBytes(String.format("%02x", i));
+Connection conn = ConnectionFactory.createConnection(conf);
+Admin admin = conn.getAdmin();
+
+// salt 取 md5(userId) 的前两位十六进制，共 256 个取值；
+// 每 16 个盐值一段，切成 16 个 Region：00-0f、10-1f ... f0-ff
+byte[][] splitKeys = new byte[15][];
+for (int i = 1; i < 16; i++) {
+    splitKeys[i - 1] = Bytes.toBytes(String.format("%02x", i * 16));
 }
+
 TableDescriptor desc = TableDescriptorBuilder
     .newBuilder(TableName.valueOf("order_event"))
     .setColumnFamily(ColumnFamilyDescriptorBuilder
         .newBuilder(Bytes.toBytes("cf"))
         .setMaxVersions(3)
-        .setTimeToLive(86400 * 30)          // 30 天
+        .setTimeToLive(86400 * 30)           // 30 天
         .setBloomFilterType(BloomType.ROW)
         .build())
     .build();
 admin.createTable(desc, splitKeys);
 
-// RowKey = salt + 反转时间戳 + 订单号
+// RowKey = salt + userId + 反转时间戳 + orderId
+// md5Hex 表示对 userId 做 MD5 后取十六进制字符串
 String salt = md5Hex(userId).substring(0, 2);
-String rowKey = salt + "_" + (Long.MAX_VALUE - ts) + "_" + orderId;
+String rowKey = salt + "|" + userId + "|"
+    + String.format("%016x", Long.MAX_VALUE - ts) + "|" + orderId;
 Put put = new Put(Bytes.toBytes(rowKey));
-put.addColumn(Bytes.toBytes("cf"), Bytes.toBytes("amount"),
-    Bytes.toBytes(amount));
+put.addColumn(Bytes.toBytes("cf"), Bytes.toBytes("amount"), Bytes.toBytes(amount));
 table.put(put);
 ```
 
 ## Scan 与线上运维注意点
 
-- **Get 用 RowKey 点查，Scan 必须限制范围。** 不给 `startRow/stopRow` 或 `limit` 的 Scan 会全表扫描；Scan 的 `setCaching` 太小会导致 RPC 次数暴增，太大则会占用过多 RegionServer 内存，配合 `setBatch` 限制单次返回的行数。
-- **区分冷热数据。** TTL 和 `maxVersions` 要在建表时明确设置，避免一行数据无限积累版本。
-- **major compaction 会放大 IO。** 生产上经常关闭自动 major（`hbase.hregion.majorcompaction=0`），改在业务低峰按 Region 手动触发；同时注意压缩算法选择（SNAPPY/LZ4 更偏重速度）和 compaction 线程数。
-- **客户端批量优化。** 高吞吐写入使用 `BufferedMutator` 或批量 `put`，调整 `writeBufferSize`，不要每行一个同步 `Put`；同时设置重试策略，避免 Region 分裂、迁移时请求集中报错。
+- **Get 用 RowKey 点查，Scan 必须限制范围。** 不带 `startRow/stopRow` 或 `limit` 的 Scan 会扫全表。`setCaching` 控制每次 RPC 取回的行数，太小会让 RPC 次数暴增，太大则占用 RegionServer 内存；`setBatch` 限制每行返回的列数，适合列很多的宽行。时间范围扫描可以直接利用反转时间戳的定长编码：
 
-写热点、Region 分裂和 compaction 其实是同一个问题的三个侧面：HBase 的性能上限取决于数据在 Region 间和机器间的均匀程度。RowKey 设计是唯一能在写入前就把分布定下来的地方，值得多花时间。
+```java
+String prefix = salt + "|" + userId + "|";
+long cutoff = now - 7L * 24 * 3600 * 1000;   // 最近 7 天
+Scan scan = new Scan()
+    .withStartRow(Bytes.toBytes(prefix + String.format("%016x", Long.MAX_VALUE - now)))
+    // 反转时间戳随 ts 减小而增大，stopRow 取裁剪点之后的下一个值
+    .withStopRow(Bytes.toBytes(prefix + String.format("%016x", Long.MAX_VALUE - cutoff + 1)));
+scan.setCaching(200);   // 每次 RPC 取回的行数
+scan.setBatch(50);      // 宽行场景限制每行返回的列数
+ResultScanner scanner = table.getScanner(scan);
+```
+
+- **冷热数据建表时就定好策略。** TTL 和 `maxVersions` 要在建表时明确设置，避免一行数据无限积累版本；修改列族的 TTL 只影响后续 compaction 重写的数据，不会立刻清理已有 HFile。
+- **major compaction 会放大 IO。** 生产上通常关闭自动 major（`hbase.hregion.majorcompaction=0`），改在业务低峰按 Region 手动触发；压缩算法优先选 SNAPPY/LZ4 这类偏重速度的编码，同时根据负载调整 compaction 线程数。
+- **批量写入用 BufferedMutator。** 高吞吐写入不要每行一个同步 `Put`，用 `BufferedMutator` 或批量 `put`，调整 `hbase.client.write.buffer`（默认 2MB 左右）和重试策略；Region 分裂、迁移时出现 `NotServingRegionException` 属于正常现象，客户端需要退避重试。
+
+写热点、Region 分裂和 compaction 其实是同一个问题的三个侧面：HBase 的写入上限取决于数据在 Region 间和机器间的均匀程度。RowKey 是唯一能在写入前就决定分布的地方，值得在建模阶段多花时间。

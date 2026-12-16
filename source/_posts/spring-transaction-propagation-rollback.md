@@ -10,15 +10,17 @@ tags:
 cover: /img/covers/spring-transaction-propagation-rollback.svg
 ---
 
-一次充值回调联调中，订单表已经更新成功，积分流水表却少了一条记录，接口返回的仍是成功。日志里能看到积分插入抛了异常，但被方法内部的 `catch` 捕获后只打印了日志；外层方法没有异常抛出，于是 `@Transactional` 按正常路径提交了事务。我一开始以为事务失效，后来才确认代理没有问题，是回滚规则没理解透，异常边界设计错了。
+订单表已经更新成功，积分流水却少了一条记录，接口返回的仍是成功：积分插入抛出的异常在方法内部被 `catch` 住只打印了日志，外层方法没有异常抛出，`@Transactional` 便按正常路径提交了事务。这类问题常被误判为“事务失效”，实际是代理边界和回滚规则没有对上。另一个反直觉的点是，受检异常默认不会触发回滚；即使内层标记了回滚，外层捕获后试图提交，也会在提交阶段抛出 `UnexpectedRollbackException`。
 
 <!-- more -->
 
 ## 事务是怎么被代理包起来的
 
-Spring 声明式事务建立在 AOP 代理之上。容器启动时，`@Transactional` 标注的 Bean 会被包装成代理对象，调用方拿到的是代理，真正的方法执行前由 `TransactionInterceptor` 拦截：它读取方法和类上合并后的 `TransactionDefinition`（传播行为、隔离级别、超时、只读标记），向 `PlatformTransactionManager` 申请事务，方法返回或抛出异常后再决定提交或回滚。常见配置下底层是 `DataSourceTransactionManager`，它从数据源取一个连接，关闭 autoCommit 后再绑定到当前线程。
+Spring 声明式事务建立在 AOP 代理之上。容器启动时，`@Transactional` 标注的 Bean 会被包装成代理对象，调用方拿到的是代理，真正的方法执行前由 `TransactionInterceptor` 拦截：它读取方法和类上合并后的 `TransactionDefinition`（传播行为、隔离级别、超时、只读标记），向 `PlatformTransactionManager` 申请事务，方法返回或抛出异常后再决定提交或回滚。常见配置下底层是 `DataSourceTransactionManager`，它从数据源取一个连接，关闭 autoCommit 后通过 `TransactionSynchronizationManager` 绑定到当前线程。
 
-理解这个链路能解释三个高频现象。第一，同类内部方法调用 `this.createOrder()` 不经过代理，事务注解等于没写，需要拆到另一个 Bean 或注入自身代理。第二，`private` 方法、`final` 方法上的注解不会被代理拦截。第三，事务边界只在进入和离开代理方法时生效，方法内部 catch 住异常，代理根本不知道出错过，自然提交。Spring 的源码头是 `AbstractPlatformTransactionManager#getTransaction`，它会检查当前线程是否已存在事务，再根据传播行为决定加入、挂起还是新建，这正是七种传播行为的落点。
+理解这个链路能解释几个高频现象。同类内部方法调用 `this.createOrder()` 不经过代理，事务注解等于没写，需要拆到另一个 Bean、注入自身代理或改用 `TransactionTemplate`。`private`、`final`、`static` 方法上的注解不会被代理拦截，`final` 类也没法用 CGLIB 代理；JDK 动态代理只认接口方法，CGLIB 通过子类覆盖方法，Spring Boot 2.x 默认 `spring.aop.proxy-target-class=true`，也就是默认走 CGLIB。还有一种更容易忽略：事务边界只在进入和离开代理方法时生效，方法内部把异常吞掉，代理根本不知道出过错，自然提交。
+
+Spring 的入口在 `AbstractPlatformTransactionManager#getTransaction`，它会检查当前线程是否已存在事务，再根据传播行为决定加入、挂起还是新建，这正是七种传播行为的落点。传播行为只决定逻辑事务如何映射到物理事务，异常是否回滚由 `RuleBasedTransactionAttribute` 根据异常类型判断，两者不能混为一谈。
 
 ## 七种传播行为分别意味着什么
 
@@ -32,21 +34,26 @@ Spring 声明式事务建立在 AOP 代理之上。容器启动时，`@Transacti
 | MANDATORY | 加入当前事务 | 抛异常 | 强制要求调用方已开启事务 |
 | NEVER | 抛异常 | 非事务执行 | 明确禁止事务上下文 |
 
-最常被误解的是 REQUIRES_NEW 和 NESTED。REQUIRES_NEW 会从连接池再拿一条连接，外层的锁和未提交数据在另一个事务里看不到；如果外层本身持有一条连接，内层又要求一条，高并发下连接池很容易被占满，出现“请求全在等连接”的死锁式现象。NESTED 共用同一条连接，通过 JDBC 保存点实现，内层抛异常时回滚到保存点、外层可以选择继续提交，但它要求事务管理器支持嵌套事务：`DataSourceTransactionManager` 可以，基于 JTA 的分布式事务管理器就不支持，遇到时会直接报错或退化成 REQUIRED，接入前要确认。
+最常被误解的是 REQUIRES_NEW 和 NESTED。REQUIRES_NEW 会挂起外层事务，再从连接池拿一条新连接；外层的锁和未提交数据在另一个事务里看不到，内层提交后也不会随外层回滚。如果外层本身持有一条连接，内层又要求一条，高并发下连接池很容易被占满，所有请求都在等连接，形成类似死锁的僵局。还要注意，内层如果已经提交，外层后续失败回滚并不会撤销它，审计、日志这类“独立留痕”场景才适合这样做。
+
+NESTED 共用同一条连接，通过 JDBC Savepoint 实现，内层抛异常时只回滚到保存点，外层可以选择继续提交。它要求事务管理器支持嵌套事务：`DataSourceTransactionManager` 默认 `nestedTransactionAllowed=true`，只要 JDBC 驱动支持 Savepoint 即可；`JtaTransactionManager` 不支持 NESTED，会直接抛出 `NestedTransactionNotSupportedException`，而不是退化成 REQUIRED；`JpaTransactionManager` 默认关闭嵌套事务，需要手动 `setNestedTransactionAllowed(true)`，并且保存点只作用于同一连接上的 JDBC 操作，JPA 的 EntityManager 缓存不参与回滚。接入前要按实际事务管理器确认。
 
 ## 回滚规则：默认只认两类异常
 
-`@Transactional` 默认只在抛出 `RuntimeException` 及其子类或 `Error` 时回滚，受检异常（比如 `IOException`、自定义的 `BusinessException extends Exception`）默认不会回滚，除非显式写 `rollbackFor = Exception.class`。反过来 `noRollbackFor` 可以排除某些异常，比如业务上期望“扣库存不足”也提交一条失败记录。方法内部 `try/catch` 是最常见的坑：catch 之后既不重新抛出也不调用 `setRollbackOnly`，事务就会正常提交。
+`@Transactional` 默认只在抛出 `RuntimeException` 及其子类或 `Error` 时回滚，受检异常（比如 `IOException`、自定义的 `BusinessException extends Exception`）默认不会回滚，除非显式写 `rollbackFor = Exception.class`。反过来 `noRollbackFor` 可以排除某些异常，比如业务上期望“扣库存不足”也提交一条失败记录。`rollbackForClassName` 可以用类名模式匹配，适合无法直接引用异常类的场景。
 
-还有一个更隐蔽的组合：外层 `REQUIRED` 调用内层 `REQUIRED`，内层因为异常被自己所在拦截器标记为回滚，异常被外层 catch 住后外层想提交，Spring 在提交阶段会检测到事务实际已被标记回滚，抛出 `UnexpectedRollbackException`。错误日志里看到的不是原始业务异常，而是这个包装异常，排查时要往上翻日志。要避免这种情况，要么外层不要吞异常，要么内层使用 `REQUIRES_NEW` 隔离失败。
+方法内部 `try/catch` 是最常见的坑：catch 之后既不重新抛出也不标记回滚，事务就会正常提交。确实需要在 catch 里吞掉异常时，可以调用 `TransactionAspectSupport.currentTransactionStatus().setRollbackOnly()` 显式打上回滚标记，而不是依赖异常被吞后代理“猜”结果。
+
+还有一个更隐蔽的组合：外层 `REQUIRED` 调用内层 `REQUIRED`，内层异常穿过自己的事务拦截器时，共享事务已经被标记为 rollback-only；异常被外层 catch 住后外层想提交，Spring 在提交阶段检测到事务实际已不可提交，抛出 `UnexpectedRollbackException`。错误日志里看到的不是原始业务异常，而是这个包装异常，排查时要往上翻日志。要避免这种情况，要么外层不要吞异常，要么内层使用 `REQUIRES_NEW` 隔离失败，要么在 catch 中明确调用 `setRollbackOnly` 让回滚发生在预期位置。
 
 ## 业务代码怎么写更稳
 
-用 `REQUIRES_NEW` 隔离非核心写入时，记住它需要走代理。下面把审计逻辑放到独立的 Bean 里：
+用 `REQUIRES_NEW` 隔离非核心写入时，记住它必须经过代理，所以审计逻辑要放到独立的 Bean 里，并通过注入的代理调用：
 
 ```java
 @Service
 public class RefundService {
+    private static final Logger log = LoggerFactory.getLogger(RefundService.class);
     private final RefundMapper refundMapper;
     private final AuditService auditService;
 
@@ -73,20 +80,26 @@ public class AuditService {
 }
 ```
 
-如果只想给方法中的一段代码加事务，或者需要在事务里明确控制回滚点，用 `TransactionTemplate` 比在同类方法上堆注解更清晰：
+如果只想给方法中的一段代码加事务，或者需要在事务里明确控制回滚点，用 `TransactionTemplate` 比在同类方法上堆注解更清晰。远程调用尽量放在事务外，避免网络耗时拖长锁和连接持有时间：
 
 ```java
+// 远程调用放到事务外，失败时不占用数据库连接
+PointResult pointResult = pointClient.addPoints(orderId);
 transactionTemplate.executeWithoutResult(status -> {
-    orderMapper.markPaid(orderId);
-    try {
-        pointClient.addPoints(orderId); // 远程调用尽量放在事务外
-    } catch (RemoteException e) {
+    if (!pointResult.isSuccess()) {
+        // 明确标记回滚，而不是靠吞掉异常
         status.setRollbackOnly();
-        throw new IllegalStateException("积分服务调用失败", e);
+        return;
     }
+    orderMapper.markPaid(orderId);
+    pointMapper.record(orderId);
 });
 ```
 
 ## 几个容易忽略的边界
 
-`readOnly = true` 只是给事务管理器和 ORM 的提示，Hibernate 会跳过脏检查、部分 JDBC 驱动会设置连接只读，但它不是写保护，不能拿来防误更新。`timeout` 的单位是秒，超时标记位在方法执行期间不一定立刻中断 SQL，别把它当硬实时保证。事务绑定在 `ThreadLocal` 上，异步线程、线程池里的新任务不会继承当前事务，`@Async` 方法里的数据库操作是另一个事务。最后，事务里不要包远程 RPC 或长耗时计算，锁和连接都会被拖长；把通知、发消息这类动作移到 `TransactionSynchronization#afterCommit` 或事务外，能避开“事务回滚了消息却已发出”的不一致。事务注解只是声明边界，真正决定数据是否正确的是边界内有没有抛异常、边界外有没有副作用，这一点比背熟七种传播行为更重要。
+`readOnly = true` 只是给事务管理器和 ORM 的提示：JPA/Hibernate 通常会据此切换为手动 flush 并跳过脏检查，事务管理器是否把底层连接设为只读还取决于实现和驱动配置，它不是数据库层的写保护，不能拿来防误更新。`timeout` 的单位是秒，超时标记位在方法执行期间不一定立刻中断正在跑的 SQL，别把它当硬实时保证。隔离级别默认是 `DEFAULT`，最终由数据库决定，MySQL InnoDB 默认 REPEATABLE READ，PostgreSQL 默认 READ COMMITTED，跨库事务或迁移时不要假设默认值相同。
+
+事务绑定在 `ThreadLocal` 上，异步线程、线程池里的新任务不会继承当前事务，`@Async` 方法里的数据库操作是另一个事务；在事务方法里启动线程写库，主事务回滚时子线程的写入不会跟着回滚。事务里不要包远程 RPC 或长耗时计算，锁和连接都会被拖长；把通知、发消息这类动作移到 `TransactionSynchronization#afterCommit` 或事务外，能避开“事务回滚了消息却已发出”的不一致。注意 `afterCommit` 回调里抛异常不会回滚已经提交的事务，只适合做尽力而为的通知，关键副作用还是要配合本地消息表或事务外补偿。
+
+事务注解只是声明边界，真正决定数据是否正确的是边界内有没有抛异常、边界外有没有副作用。比起背熟七种传播行为，更值得在代码评审里确认：调用是否经过代理、异常有没有被吞、内层失败是否应该影响外层、事务里有没有混入远程调用和异步任务。

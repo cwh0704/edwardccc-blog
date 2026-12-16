@@ -1,7 +1,7 @@
 ---
 title: "Java 虚拟线程实战：Tomcat 与 Spring Boot 适配"
 date: 2024-01-08 20:19:00
-description: "讲清虚拟线程的调度模型与 pinning 问题，演示 Spring Boot 3.2 与 Tomcat 的开启方式，分析连接池、并发控制与 CPU 密集场景的实践边界。"
+description: "讲清虚拟线程的调度模型与 pinning 问题，演示 Java 21 与 Spring Boot 3.2/Tomcat 的开启方式，分析连接池、并发控制与 CPU 密集场景的边界。"
 categories:
   - 后端开发
 tags:
@@ -10,23 +10,23 @@ tags:
 cover: /img/covers/java-virtual-threads-spring-boot.svg
 ---
 
-把服务升到 Spring Boot 3.2 后，我做的第一件事是在配置里加了一行 spring.threads.virtual.enabled: true，然后直接压测。结果有点意外：在模拟慢下游调用的场景下吞吐涨了不少，但在真实链路里 QPS 只涨了一点，P99 反而抖得厉害。排查下来，虚拟线程本身没问题，问题在于线程不再是瓶颈之后，瓶颈转移到了数据库连接池和几处 synchronized 块上。
+Spring Boot 3.2 用一行配置就能把内嵌 Tomcat 的请求处理切到虚拟线程，但打开开关后常见的情况是：用睡眠模拟慢下游时吞吐提升明显，换成真实链路 QPS 只涨一点，P99 反而抖得厉害。问题通常不在虚拟线程本身，而在瓶颈换了位置：线程不再是限制，数据库连接池、下游限流和被 `synchronized` 卡住的载体线程接管了瓶颈。
 
-要用好这项特性，得先理解它到底改变了什么、没改变什么。
+要用好这项特性，先得弄清楚它改变了什么、没改变什么。
 
 <!-- more -->
 
 ## 调度模型：载体线程与挂载
 
-虚拟线程是 JDK 21 转正的特性（JEP 444）。它仍然是一个 java.lang.Thread，用起来和普通线程几乎一样，但不再一一对应操作系统线程。运行时维护一个小的载体线程池（carrier threads），本质上是 ForkJoinPool，默认并行度等于 CPU 核数，可以通过系统属性调整。虚拟线程在载体线程上运行；当它执行阻塞操作时，例如 Socket 读写、Thread.sleep、锁等待，JVM 会把它的执行栈从载体线程上卸下（unmount），把栈帧存到堆里，载体线程则去跑其他虚拟线程，等阻塞结束再挂载回来。
+虚拟线程是 JDK 21 转正的特性（JEP 444）。它仍然是一个 `java.lang.Thread`，用法和普通平台线程几乎一样，但不再一一对应操作系统线程。运行时维护一组载体线程（carrier threads），本质是一个工作窃取的 ForkJoinPool，默认并行度等于可用 CPU 核数，可以用系统属性 `jdk.virtualThreadScheduler.parallelism` 调整。这个池和并行流使用的公共池是分开的，前者工作窃取采取 FIFO，后者是 LIFO。
 
-这就是虚拟线程能撑起大量并发等待的关键：栈存放在堆上，创建成本低，不像平台线程那样预占一大块栈内存。但它只对「阻塞等待 IO 或定时」有效。如果虚拟线程在跑纯 CPU 循环，它不会让出载体线程，并发度超过 CPU 核数只会增加上下文切换。
+虚拟线程在载体线程上运行，遇到会挂起的阻塞操作时，例如 Socket 读写、`Thread.sleep`、锁等待，JVM 会把它的栈从载体线程上卸下（unmount），栈帧保存在堆里，载体线程转去执行别的虚拟线程，等阻塞结束再挂载回来。这就是它能够支撑大量并发等待的原因：栈在堆上，创建成本低，不需要像平台线程那样预占一大块系统栈。需要留意的是，并非所有阻塞都会让出载体线程。JDK 21 里很多文件系统操作、`Object.wait()` 和原生方法仍然会占住载体线程；JDK 会通过临时扩充载体线程池来兜底，上限由 `jdk.virtualThreadScheduler.maxPoolSize` 控制，默认是 256。真正把并发拉满之后，如果这些兜底线程也被占满，吞吐就会撞墙。
 
-使用上有几条和平台线程不同的约定：第一，不要池化虚拟线程，用 Executors.newVirtualThreadPerTaskExecutor() 为每个任务新建即可，池化反而会限制并发并带来复用污染；第二，虚拟线程默认是守护线程，优先级设置无效；第三，ThreadLocal 仍然可用，但每个虚拟线程都会持有一份，数量大时要注意内存，别在里面放很大的缓冲对象；第四，依赖阻塞语义的框架代码需要确认兼容性，尤其是老版本库。
+纯 CPU 循环不会让出载体线程，并发度超过 CPU 核数只会增加上下文切换开销。使用约定也和平台线程有几处不同：不要池化虚拟线程，用 `Executors.newVirtualThreadPerTaskExecutor()` 为每个任务新建即可，池化会限制并发并带来状态复用污染；虚拟线程始终是守护线程，优先级设置无效；`ThreadLocal` 仍然可用，但百万级虚拟线程各持一份会迅速吃光内存，不要在里面放大缓冲对象，JDK 21 里 `ScopedValue` 还是预览特性，一时替不了；依赖阻塞语义的老库和 JDBC 驱动需要确认兼容性。
 
 ## Spring Boot 3.2 与 Tomcat 适配
 
-Spring Boot 3.2 提供了开关，让内嵌 Tomcat 的请求处理 executor 和应用的异步任务执行器改用虚拟线程：
+虚拟线程的运行前提是 Java 21，Spring Boot 3.2 的基线仍然是 Java 17，只升级框架、没升级运行时的话开关不会生效。满足条件后，设置属性即可让内嵌 Tomcat 和 Jetty 为每个请求创建虚拟线程：
 
 ```yaml
 spring:
@@ -44,7 +44,9 @@ server:
       max: 200   # 开启虚拟线程后不再作为并发上限
 ```
 
-需要注意，打开开关之后 server.tomcat.threads.max 不再限制并发请求数，Tomcat 会为每个请求创建一个虚拟线程。如果不做限制，瞬间涌入大量请求会一起涌向连接池、下游服务，把对方打垮，自己也会在连接获取上排队到超时。正确的做法是在资源入口做并发控制，而不是限制虚拟线程数量：
+这个开关影响的不只是 Web 容器。Boot 3.2 会把 `applicationTaskExecutor` 换成基于虚拟线程的 `SimpleAsyncTaskExecutor`，`@Async`、Spring MVC 异步请求和 WebFlux 的阻塞执行都会走到它；`taskScheduler` 也会换成 `SimpleAsyncTaskScheduler`，Kafka 和 RabbitMQ 监听容器、Redis 集群执行器同样会改用虚拟线程执行器。要注意 `spring.task.execution.*` 里那些线程池参数会失效，如果你定义了自定义的 `AsyncTaskExecutor` Bean，自动配置会退让，虚拟线程改造就需要自己接上。另外虚拟线程都是守护线程，如果需要靠非守护线程撑住 JVM，可以设置 `spring.main.keep-alive=true`。
+
+打开开关之后，`server.tomcat.threads.max` 不再限制并发请求数，Tomcat 会为每个请求建一个虚拟线程。不做限制的话，瞬间涌入的大量请求会一起冲向连接池和下游服务，把对方打垮，自己则在获取连接时排到超时。正确的做法是在资源入口做并发控制，而不是限制虚拟线程数量：
 
 ```java
 @Service
@@ -60,7 +62,7 @@ public class InventoryClient {
                     .uri(URI.create("http://inventory.example.com/api/sku/" + sku))
                     .timeout(Duration.ofSeconds(2))
                     .build();
-            // HttpClient 的同步 send 在 JDK 21 中对虚拟线程友好
+            // 同步 send 等待响应时会挂起虚拟线程，不必改成回调风格
             return http.send(req, HttpResponse.BodyHandlers.ofString()).body();
         } finally {
             permits.release();
@@ -69,11 +71,11 @@ public class InventoryClient {
 }
 ```
 
-JDBC 仍然是同步 API，配合虚拟线程是可行的，但连接池大小要按数据库承载能力来配，例如按 CPU 和磁盘并发实测，而不是开几百个连接。另外，数据库驱动和老框架里的同步块可能触发 pinning，见下一节。
+JDBC 仍然是同步 API，配合虚拟线程没问题，但连接池大小要按数据库承载能力来定。常见错误是把虚拟线程当成“无限并发”，顺手把连接池也开到几百，结果只是把排队从 Tomcat 挪到了数据库。连接池的获取超时要设短，失败要显式降级，否则请求会在获取连接上安静地排很久。
 
 ## Pinning、连接池与排查
 
-在 JDK 21 上，虚拟线程在一个 synchronized 块或方法内部阻塞时，无法卸下载体线程，而是把载体线程一起卡住，这被称为 pinning。如果所有载体线程都被 pin 住，其他虚拟线程就没法被调度，表现为请求大量堆积甚至假死。下面这段代码就会在 JDK 21 上 pin 住载体线程一百毫秒：
+JDK 21 上，虚拟线程在 `synchronized` 块或方法内部阻塞时无法卸下载体线程，载体线程会跟着一起卡住，这被称为 pinning。少量 pinning 只会浪费一点线程，但如果所有载体线程都被 pin 住，其他虚拟线程就无法被调度，表现为请求大量堆积甚至假死。下面这段代码就会在 JDK 21 上 pin 住载体线程一百毫秒：
 
 ```java
 // 不推荐：synchronized 包住阻塞调用
@@ -90,10 +92,12 @@ try {
 }
 ```
 
-排查 pinning 可以加 JVM 参数 -Djdk.tracePinnedThreads=full，发生 pinning 时会在日志打印调用栈；更精细的方式是用 JFR 的 jdk.VirtualThreadPinned 事件，或者用 async-profiler 看载体线程都在等什么。常见的 pinning 来源包括 synchronized 里的 JDBC、JNI 调用、一些老的时间格式化工具类，以及类加载时的锁竞争。改造原则是：临界区里不要做阻塞 IO；确实需要互斥时用 ReentrantLock。
+原生方法和 JNI 调用也会 pin 住载体线程，类初始化、静态块里的锁竞争同样要留意。JDBC 驱动和老框架是重点排查对象：比较新的 PostgreSQL JDBC、MySQL Connector/J 8.2 等已经减少了热路径上的 `synchronized`，老版本则可能每一行查询都踩中 pinning。改造原则很直接：临界区里不要做阻塞 IO，必须互斥时优先用 `ReentrantLock`，并且升级能升级的驱动和工具库。
 
-另外几个容易踩的点：一是 CPU 密集任务不适合用虚拟线程池，计算类工作还是用固定大小的平台线程池；二是监控面板上线程数不会暴涨，因为 Micrometer 和 JVM 线程指标主要统计平台线程，要观察虚拟线程数量和延迟分布；三是线程转储变了，jcmd 的 Thread.dump_to_file 可以把虚拟线程导出为 JSON 分析；四是下游连接池（数据库、Redis、HTTP 客户端）的 acquire timeout 要缩短并显式处理失败，否则请求会安静地排很久。
+排查 pinning 可以从三个工具入手。启动时加 `-Djdk.tracePinnedThreads=full`，发生 pinning 时会在日志里打印调用栈，适合在测试环境快速定位；JFR 的 `jdk.VirtualThreadPinned` 事件默认开启，阈值为 20 毫秒，可以录制分析；`jcmd <pid> Thread.dump_to_file -format=json <file>` 能导出包含平台线程和虚拟线程的线程转储，而且不会暂停应用，适合线上抓现场。async-profiler 之类的工具也能看载体线程到底耗在什么调用上。
 
-## 我的落地判断
+## 适用范围与落地顺序
 
-虚拟线程最适合的场景是大量并发、每个请求中阻塞等待占比高、且瓶颈可以被水平扩展的服务，比如聚合调用多个下游的 BFF、网关类接口。对以 CPU 计算为主或数据库本身已经饱和的服务，它的收益非常有限。落地顺序建议是：升级到 JDK 21 和 Spring Boot 3.2，先选一个服务打开开关，压测前后对比吞吐和 P99，同时开启 pinning 日志，逐个修掉 synchronized 阻塞和连接池超时，再考虑扩大范围。
+虚拟线程适合大量并发、请求时间主要花在等待 IO、且瓶颈可以通过水平扩展解决的服务，比如聚合多个下游接口的 BFF、网关类接口。对以 CPU 计算为主，或者数据库本身已经饱和的服务，收益非常有限。另外，`CompletableFuture.supplyAsync` 不传执行器时用的是公共 ForkJoinPool，`parallelStream` 也仍然是平台线程并行，这些路径不会因为你打开了 Boot 开关就自动虚拟线程化，需要显式传入虚拟线程执行器。
+
+比较稳妥的落地顺序是：先升级到 JDK 21 和 Spring Boot 3.2，从一个 IO 密集服务开始打开开关，压测对比吞吐和 P99；同时开启 pinning 追踪和 JFR，逐个修掉 `synchronized` 阻塞与长事务；给每个下游入口补上信号量或限流，给连接池设好获取超时；确认驱动和常见库不再 pin 或者 pin 的影响可控，再扩大范围。把这几步走完，虚拟线程带来的才是可预测的并发能力，而不是又一轮难以归因的尾延迟抖动。

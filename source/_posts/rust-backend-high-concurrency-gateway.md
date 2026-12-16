@@ -10,54 +10,108 @@ tags:
 cover: /img/covers/rust-backend-high-concurrency-gateway.svg
 ---
 
-把一个内部 API 网关从 Go 改写成 Rust，起因是连接数增长后内存占用和尾延迟都不理想。上线后 P99 确实更平稳了，但项目周期也比预想更长：编译等待、异步取消语义、团队里能独立排查 Tokio 卡顿的人都不够。所以这篇不推荐所有人都上 Rust，只讲用 Tokio + Hyper 做网关时真正影响稳定性的几个设计点和踩过的坑。
+用 Rust 做高并发网关的吸引力主要在资源使用可预测：没有垃圾回收停顿、每连接内存低、背压能沿 future 链一路传回。真到项目落地，编译等待、异步取消语义、排障工具的掌握程度又决定了团队要付出多少维护成本。下面以 Tokio + Hyper 为例，讲网关里真正影响稳定性的几个设计点和常见坑。
 
 <!-- more -->
 
-## 先说值不值得
+## 先判断值不值得
 
-Rust 在网关这类场景的优势是确定的：没有垃圾回收停顿、每连接内存开销低、长连接和背压控制可预测、类型系统能挡住一部分并发状态错误。代价同样明确：编译和链接时间明显更长，部分中间件生态不如 Go 和 Java 成熟，异步代码的排障门槛高，招聘和培养成本要计入总账。
+Rust 在网关、代理、数据面、边缘组件这类场景的优势是确定的：长连接数量大时内存开销平稳，尾延迟不容易被 GC 或大页停顿扰动，类型系统能挡住一部分并发状态错误，背压和资源上限也能写进类型与 API 里。代价同样明确：编译和链接时间长，部分中间件和生态不如 Go、Java 成熟，异步代码的排障门槛高，招聘和培养成本要计入总账。
 
-我的判断标准是：如果服务的核心矛盾是极高并发长连接、严格尾延迟或内存成本，且团队愿意长期投入，Rust 值得；如果是业务 CRUD、频繁改需求、大量依赖第三方 SDK 的服务，收益很难覆盖成本。网关、代理、数据面、边缘组件是它更合适的位置。
+比较实际的判断标准是：核心矛盾是否真的是极高并发长连接、严格尾延迟或单机内存成本，团队是否愿意长期投入并有人能维护长期运行时。业务 CRUD、需求频繁变化、大量依赖第三方 SDK 的服务，换语言的收益很难覆盖成本。把 Rust 放在最需要确定性资源的数据面，把业务复杂度留给更熟悉的语言，通常比全栈重写更划算。
 
 ## Tokio + Hyper 的骨架
 
-最小结构是 Tokio 多线程运行时加 accept 循环，每条连接一个异步任务；请求处理用 Tower 的 `Service` 组合，超时、限流、负载丢弃都能做成 Layer。关键是所有队列都要有界：连接数用信号量控制，响应体流式转发而不是整个读进内存，日志和指标先写有界通道，避免下游慢时把内存吃光。
+最小结构是 Tokio 多线程运行时加 accept 循环，每条连接一个异步任务，请求处理用 Tower 的 `Service` 组合。关键是所有队列都要有界：连接数用信号量限制，请求体和响应体限制大小或改为流式转发，内部通道有界，限流和负载丢弃做成 Layer。
+
+下面是一个能说明问题的骨架：用 `hyper-util` 的自动协议检测、`http_body_util::Full` 作为响应体、独立的带连接池上游客户端，并在入口限制连接数和请求体大小。
 
 ```rust
-use std::{convert::Infallible, sync::Arc};
-use hyper::{Request, Response, body::{Incoming, Bytes}};
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto;
-use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use std::{convert::Infallible, sync::Arc, time::Duration};
 
-async fn handle(req: Request<Incoming>) -> Result<Response<Bytes>, Infallible> {
-    // 实际实现中应复用上游连接池，并设置建连、首字节与块间超时
-    match forward(req, "http://127.0.0.1:8081").await {
-        Ok(resp) => Ok(resp),
-        Err(_) => Ok(Response::builder()
-            .status(502)
-            .body(Bytes::from_static(b"bad gateway"))
-            .unwrap()),
-    }
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::{body::Incoming, service::service_fn, Request, Response, StatusCode, Uri};
+use hyper_util::{
+    client::legacy::Client,
+    rt::{TokioExecutor, TokioIo, TokioTimer},
+    server::conn::auto,
+};
+use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
+
+const MAX_BODY: usize = 1024 * 1024;
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+type Upstream =
+    Client<hyper_util::client::legacy::connect::HttpConnector, Full<Bytes>>;
+
+async fn handle(
+    req: Request<Incoming>,
+    client: Upstream,
+    upstream: Uri,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let (mut parts, body) = req.into_parts();
+    let bytes = match Limited::new(body, MAX_BODY).collect().await {
+        Ok(c) => c.to_bytes(),
+        Err(_) => {
+            return Ok(Response::builder()
+                .status(StatusCode::PAYLOAD_TOO_LARGE)
+                .body(Full::new(Bytes::from_static(b"body too large")))
+                .unwrap());
+        }
+    };
+
+    let path = parts.uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
+    let new_uri: Uri = format!("{upstream}{path}").parse().unwrap();
+    parts.uri = new_uri;
+    let upstream_req = Request::from_parts(parts, Full::new(bytes));
+
+    // 首字节超时；流式响应还需要块间超时和整体截止时间
+    let resp = match timeout(Duration::from_millis(300), client.request(upstream_req)).await {
+        Ok(Ok(resp)) => resp,
+        _ => {
+            return Ok(Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .body(Full::new(Bytes::from_static(b"bad gateway")))
+                .unwrap());
+        }
+    };
+    let status = resp.status();
+    // 示例为简洁把响应读完并加超时；大响应应改为流式转发
+    let body = match timeout(Duration::from_secs(2), resp.into_body().collect()).await {
+        Ok(Ok(c)) => c.to_bytes(),
+        _ => Bytes::from_static(b"upstream timeout"),
+    };
+    Ok(Response::builder()
+        .status(status)
+        .body(Full::new(body))
+        .unwrap())
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), BoxError> {
     let listener = TcpListener::bind("0.0.0.0:8080").await?;
-    let max_conn = Arc::new(Semaphore::new(8_000)); // 示例上限，按内存压测调整
+    let client: Upstream = Client::builder(TokioExecutor::new())
+        .pool_timer(TokioTimer::new())
+        .pool_idle_timeout(Duration::from_secs(30))
+        .build_http();
+    let upstream: Uri = "http://127.0.0.1:8081".parse()?;
+    let limit = Arc::new(Semaphore::new(8_000));
+
     loop {
         let (stream, _) = listener.accept().await?;
-        let permit = match max_conn.clone().try_acquire_owned() {
-            Ok(p) => p,
-            Err(_) => continue, // 满载时可直接拒绝或返回 503
+        let Ok(permit) = limit.clone().try_acquire_owned() else {
+            // 生产实现应写回 503 并关闭连接
+            drop(stream);
+            continue;
         };
+        let client = client.clone();
+        let upstream = upstream.clone();
         tokio::spawn(async move {
-            let _permit = permit; // 连接结束才释放
-            let io = TokioIo::new(stream);
+            let _permit = permit; // 连接任务结束才释放
+            let service =
+                service_fn(move |req| handle(req, client.clone(), upstream.clone()));
             if let Err(e) = auto::Builder::new(TokioExecutor::new())
-                .serve_connection(io, hyper::service::service_fn(handle))
+                .serve_connection(TokioIo::new(stream), service)
                 .await
             {
                 tracing::debug!(error = %e, "connection closed");
@@ -67,20 +121,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-真实实现还需要优雅停机：监听信号后停止 accept，给连接留出排空时间，超过期限再取消任务。Hyper 1.x 有配套的 graceful shutdown 工具，不要自己用 `select!` 粗暴掐断流式响应。
+示例中的 `Limited` 把请求体读进内存并封顶 1MB；如果网关要转发大文件或流式响应，就要把 body 装箱成统一类型后逐帧转发，不能用 `collect()` 整包读入。上游请求的 `Host` 头仍指向网关地址，实际实现还要按路由改写或注入转发头。
+
+`Client::builder` 里显式设置 `pool_timer` 很重要，`pool_idle_timeout` 没有 timer 不会生效，默认空闲超时是 90 秒；它应当小于等于上游服务的 keep-alive 超时，避免从池里拿到已经被对端关闭的连接。`retry_canceled_requests` 默认开启，会在复用连接失败且请求尚未发出时重试一次，这个行为对幂等和连接类错误是合理的，但业务层重试要自己控制边界。
 
 ## 超时、连接池与背压
 
-网关是链式调用的中间层，超时必须分层：建连超时、等待上游首字节超时、流式响应块间超时、整体截止时间。上游客户端连接池的空闲超时要小于或等于上游服务的 keep-alive 超时，避免拿到已被对端关闭的连接。重试放在一层做，只重试幂等请求和连接类错误，再加一个重试预算，别让故障上游被流量放大。
+网关是链式调用的中间层，超时必须分层：建连超时、等待上游响应头的超时、流式响应块间超时、整条请求的截止时间。只设一个总超时，结果要么长请求频繁误杀，要么慢上游把连接和 worker 占满。重试放在一层做，只重试幂等请求和连接类错误；Tower 的 `tower::retry::budget::TpsBudget` 可以按固定时间窗和重试比例限制总重试量，比每请求固定重试三次更能防止重试风暴。
 
-背压要一路传回客户端：请求体读取有大小上限，转发时逐块写而不是 `collect()`；内部有界队列满时快速返回 503，而不是无限等待。Tower 的 `load_shed` 和并发限制可以很自然地实现这一点。注意 `tokio::select!` 丢弃 future 的语义是取消，对幂等转发没问题，但如果已开始写响应或持有锁，要确认清理逻辑正确，否则容易出现半截连接或信号量泄漏。
+背压要一路传回客户端：入口信号量满时快速拒绝或返回 503，请求体大小设上限，内部有界队列满时直接失败而不是无限等待，`tower::load_shed` 和并发限制层可以自然实现这些。`tokio::select!` 丢弃 future 的语义是取消，对幂等转发通常没问题，但如果已经写了半个响应、持有锁或做过外部副作用，就要确认清理逻辑正确，否则会出现半截连接、超时计时器残留或信号量泄漏。需要显式排空时，用 `hyper-util` 的 `GracefulShutdown` 监听连接，收到信号后停止 accept，给在途请求留出时间，再设一个总超时强制退出，不要用 `select!` 粗暴掐断流式响应。
 
 ## 可观测性与取消安全
 
-Rust 服务的常见故障不是逻辑错误，而是任务被阻塞或悄悄饿死。用 `tracing` 配 OpenTelemetry 做结构化日志和链路追踪，指标通过 `metrics` 或 Prometheus 导出；排障时打开 `tokio-console` 观察哪些任务长时间未让出，重点查有没有在 async 函数里调用阻塞 IO、同步锁或 CPU 密集计算。必须做的同步操作放到 `spawn_blocking`，并监控阻塞线程池的排队。
+Rust 服务常见的故障往往来自任务被阻塞或悄悄饿死，而不是业务逻辑错误。用 `tracing` 配 OpenTelemetry 做结构化日志和链路追踪，指标通过 `metrics` 或 Prometheus exporter 暴露；排查卡顿时打开 `tokio-console`（需要 `tokio_unstable` 编译配置和 `console-subscriber`），看哪些任务长时间未让出、阻塞线程池有没有排队。重点检查异步函数里是否调了阻塞 IO、同步锁或 CPU 密集计算，必须做的同步操作放到 `spawn_blocking`。
 
-还要给 panic 设防线：单个任务 panic 不会拖垮运行时，但连接会异常断开，需要捕获和计数。TLS 卸载、DNS 解析、文件描述符上限这些边缘问题在别的语言里往往不显眼，在 Rust 里同样会出现，部署清单里要写清楚。团队层面，固定工具链、CI 开增量缓存、拆分 workspace、限制泛型膨胀，能减少编译等待带来的挫败感；代码评审重点看 `select!`、锁跨越 await、`spawn` 后的生命周期和错误处理。
+panic 也要设防线：单个 Tokio 任务 panic 不会拖垮整个运行时，但连接会异常断开、信号量会释放，需要捕获、计数并保留日志。TLS 卸载、DNS 解析、文件描述符上限这些边缘问题在别的语言里往往不显眼，在 Rust 里同样会出现；DNS 超时、解析器阻塞和 `ulimit -n` 要写进部署清单。团队层面固定工具链版本、开编译缓存、拆分 workspace、控制泛型和宏膨胀，都能减少编译等待；代码评审重点看 `select!`、锁跨越 `await`、`spawn` 的 `'static` 生命周期和错误处理是否吞掉了上下文。
 
-## 小结
+## 取舍与落地建议
 
-Rust 网关的性能收益来自确定性的资源使用，但真正决定项目成败的是背压、超时、取消安全和可观测性这些工程细节，以及团队是否能持续维护它。把 Rust 放在最需要稳定尾延迟的数据面，把业务复杂度留给更熟悉的语言，通常比全栈重写更划算。
+Rust 网关的收益来自确定性的资源使用，但决定项目成败的是背压、分层超时、取消安全和可观测性这些工程细节，以及团队能否长期维护它。把 Rust 用在最需要稳定尾延迟和内存可控的数据面，同时接受它在编译和排障上的成本，是比全栈重写更常见也更容易成功的落点。

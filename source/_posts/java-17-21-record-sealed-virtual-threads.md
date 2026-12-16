@@ -1,7 +1,7 @@
 ---
 title: "Java 17/21 新特性：Record、Sealed Class 与虚拟线程"
 date: 2023-10-07 21:10:00
-description: "整理 Java 17 到 21 落地的 Record、Sealed Class 与模式匹配，并用示例演示虚拟线程的用法，重点讨论固定载体线程、池化和上下游限流等实践边界。"
+description: "梳理 Java 17 到 21 的 Record、Sealed Class、模式匹配和虚拟线程，讲清版本边界、载体线程固定原因与排查方式，以及升级迁移中的依赖坑。"
 categories:
   - 后端开发
 tags:
@@ -10,17 +10,20 @@ tags:
 cover: /img/covers/java-17-21-record-sealed-virtual-threads.svg
 ---
 
-项目从 Java 11 升到 17，再从 17 升到 21，最初我对新特性的态度是“语法糖而已，不急”。真正改变看法的是两件事：一是用 sealed interface 加 switch 模式匹配重写了支付结果的分支处理，新增一种结果类型时编译器直接把所有没覆盖的 switch 标红；二是把几个 I/O 密集的同步接口换到虚拟线程上跑，代码结构没动，吞吐上升明显，但中间因为 `synchronized` 固定载体线程踩了坑。
+把服务从 Java 11 或 17 迁到 21，真正能改变代码写法的通常只有两类特性：一是 sealed 类型加 switch 模式匹配，让分支穷尽检查回到编译期；二是虚拟线程，让大量同步阻塞代码不改写成响应式也能获得并发度。两者都有版本门槛和运行边界：switch 模式匹配在 21 才转正，虚拟线程遇到 `synchronized` 阻塞时仍会固定载体线程。
 
-Java 17 是 LTS，Java 21 在 2023 年 9 月发布并成为下一个 LTS。这个时间点很适合系统地梳理这些特性：哪些能立刻用，哪些有版本限制，哪些只是预览。
+Java 17 是 LTS，Java 21 在 2023 年 9 月发布并成为下一个 LTS。下面按语言特性、虚拟线程机制、pinning 排查和升级路径整理实践中需要记住的点。
 
 <!-- more -->
 
 ## Record 与 Sealed Class：把数据形状写进类型
 
-Record 用一行声明替代了 getter、`equals`、`hashCode`、`toString` 的样板代码，适合作为不可变的值对象和 DTO。它支持紧凑构造器做参数校验，也可以实现接口和定义普通方法，但不能再继承其他类。
+Record 用一行声明替代 getter、`equals`、`hashCode`、`toString` 的样板代码，适合做不可变的值对象、DTO 和查询结果。所有字段隐式 `private final`，类本身是 `final`，不能继承其他类，但可以实现接口、定义实例方法。紧凑构造器用来做参数校验和归一化：
 
 ```java
+import java.math.BigDecimal;
+import java.util.Objects;
+
 public record OrderLine(String sku, int quantity, BigDecimal unitPrice) {
     public OrderLine {
         Objects.requireNonNull(sku, "sku");
@@ -36,7 +39,9 @@ public record OrderLine(String sku, int quantity, BigDecimal unitPrice) {
 }
 ```
 
-Sealed Class（密封类）和 Sealed Interface 用来限制“谁能实现这个类型”。`permits` 子句列出允许的子类型，子类型自己必须是 `final`、`sealed` 或 `non-sealed`。它和 switch 模式匹配是配套的：编译器知道所有可能的子类型，于是能检查 switch 是否穷尽，而不需要写默认分支来兜底。
+Record 的不可变是浅层的：如果组件里放了 `List` 或数组，调用方仍然可以修改它，需要拷贝或使用 `List.copyOf`。紧凑构造器里可以直接给参数重新赋值，编译器会把赋值写回到字段。
+
+Sealed Class 和 Sealed Interface 用来声明闭集合：`permits` 列出允许的子类型，这些子类型必须在同一模块（或同一包）里，并且自己声明为 `final`、`sealed` 或 `non-sealed`；record 隐式是 `final`，所以可以直接作为 permitted 子类。它和 switch 模式匹配配套使用，编译器知道所有子类型后就能检查 switch 是否穷尽：
 
 ```java
 sealed interface PaymentResult permits Paid, Declined, Pending {}
@@ -45,39 +50,44 @@ record Paid(String transactionId, long amount) implements PaymentResult {}
 record Declined(String code, String reason) implements PaymentResult {}
 record Pending(Instant retryAt) implements PaymentResult {}
 
-static String describe(PaymentResult result) {
-    return switch (result) {
-        case Paid p -> "paid " + p.transactionId() + ": " + p.amount();
-        case Declined d -> "declined " + d.code() + ": " + d.reason();
-        case Pending(var retryAt) -> "pending until " + retryAt;
-    };
-}
-```
-
-最后一行用到了 Java 21 正式落地的记录模式（Record Pattern），可以直接把 record 的组件解构出来；switch 模式匹配本身在 17 到 20 是预览特性，21 才成为标准语言特性。如果项目还编译在 17 上，只能使用 `instanceof` 模式匹配，switch 里对 sealed 类型的穷尽检查要等到 21 才能无开关使用。生产项目没必要为了尝鲜在 17 上打开预览开关，预览特性在小版本间可能改 API。
-
-我的使用边界是：Record 用在 Controller 出入参、领域事件、查询结果这些短生命周期场景；需要 JPA 实体或可变状态的仍用普通类。Sealed 适合状态机、结果类型、AST 这类闭集合，不适合需要给外部扩展的插件接口，否则每加一个实现都要改声明方。
-
-## 虚拟线程：不要池化，用信号量限流
-
-JEP 444 的虚拟线程在 Java 21 正式转正。它的机制是：大量虚拟线程被调度到少量载体线程（carrier thread）上，载体线程默认是一个并行度等于 CPU 核数的 ForkJoinPool；当虚拟线程执行阻塞式 I/O 或 `sleep` 时，JVM 把它从载体线程卸载，载体线程转去执行其他虚拟线程。因此为每个请求创建一个虚拟线程的成本很低，不必再靠线程池复用线程。
-
-```java
-try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-    List<Future<OrderView>> futures = orderIds.stream()
-            .map(id -> executor.submit(() -> orderService.load(id)))
-            .toList();
-
-    List<OrderView> views = new ArrayList<>();
-    for (Future<OrderView> f : futures) {
-        views.add(f.get());
+final class PaymentDescriber {
+    static String describe(PaymentResult result) {
+        return switch (result) {
+            case Paid p -> "paid " + p.transactionId() + ": " + p.amount();
+            case Declined d -> "declined " + d.code() + ": " + d.reason();
+            case Pending(var retryAt) -> "pending until " + retryAt;
+        };
     }
 }
 ```
 
-`newVirtualThreadPerTaskExecutor` 每次提交都新建虚拟线程，关闭 executor 会等待任务结束，配合 try-with-resources 用起来很干净。它适合替换传统线程池处理同步 HTTP 调用、数据库查询这类“线程大部分时间在等待”的场景，对 Spring MVC 这种一请求一线程的编程模型尤其友好，不需要为了并发去改写成 WebFlux。
+最后一行用到 Java 21 转正的记录模式（Record Pattern），可以直接解构 record 组件；switch 模式匹配在 17 到 20 一直是预览特性，每个版本的语法细节都调整过，例如空值处理、守卫条件和 case 顺序。在 17 上要打开预览开关才能写，生产项目一般不会把预览语法带进主干。`instanceof` 模式匹配在 Java 16 已经转正，如果项目仍停在 17，这是当时唯一无需预览开关可用的模式匹配形式。
 
-但“无限并发”会直接把下游打垮。一个接口如果一次 fan-out 几千个查询，应用侧线程不贵，数据库连接池却瞬间耗尽。所以必须用 Semaphore 或连接池做背压：
+使用边界比较清楚：Record 适合 Controller 出入参、领域事件、查询结果这类短生命周期对象，不适合需要 JPA 实体代理或可变状态的场景；Sealed 适合状态机、结果类型、表达式树这类实现数量稳定的闭集合，不适合要给外部扩展的 SPI，否则每加一个实现都要改声明方并重新编译。
+
+## 虚拟线程：便宜的线程，不等于无限并发
+
+JEP 444 的虚拟线程在 Java 21 正式落地（19、20 为预览）。虚拟线程由 JVM 调度到少量载体线程（carrier thread）上执行，默认调度器是一个并行度等于可用 CPU 核数的 ForkJoinPool，也可以用 `jdk.virtualThreadScheduler.parallelism` 和 `jdk.virtualThreadScheduler.maxPoolSize` 调整。当虚拟线程调用阻塞式 I/O、`Thread.sleep` 或等待 `java.util.concurrent` 的锁时，JVM 会把它从载体线程卸载，载体线程转去执行其他虚拟线程，所以单条请求开一个虚拟线程的成本很低。
+
+```java
+List<OrderView> loadAll(List<Long> orderIds) throws Exception {
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+        List<Future<OrderView>> futures = orderIds.stream()
+                .map(id -> executor.submit(() -> orderService.load(id)))
+                .toList();
+
+        List<OrderView> views = new ArrayList<>();
+        for (Future<OrderView> f : futures) {
+            views.add(f.get());
+        }
+        return views;
+    }
+}
+```
+
+`newVirtualThreadPerTaskExecutor` 每次提交都新建虚拟线程，`ExecutorService` 实现了 `AutoCloseable`，关闭时会等待已提交任务结束，配合 try-with-resources 不会泄漏。它很适合替换传统线程池处理同步 HTTP 调用、数据库查询这类大部分时间在等待的任务，Spring MVC 这类一请求一线程的模型不需要为了并发改写成 WebFlux。
+
+问题在于“线程便宜”会把并发压力整体推给下游。一个接口一次 fan-out 几千个查询，应用侧线程不再是瓶颈，数据库连接池却会瞬间耗尽。常见做法是用 Semaphore 或连接池做背压：
 
 ```java
 private static final Semaphore DB_PERMITS = new Semaphore(64);
@@ -92,22 +102,22 @@ OrderView loadWithLimit(long id) throws InterruptedException {
 }
 ```
 
-另外，不要再用 `Executors.newFixedThreadPool` 去创建虚拟线程工厂并池化它们。虚拟线程本来就是廉价的，池化只会让被阻塞的任务占着池位、降低并发，失去意义。旧代码里很多 `ThreadLocal` 缓存也需要注意：过去线程数固定所以缓存规模可控，虚拟线程数量上去后每个线程一份 ThreadLocal 副本可能迅速吃掉堆内存。
+两个反模式要避开。用 `newFixedThreadPool` 配虚拟线程工厂把虚拟线程池化没有意义，池位会被阻塞中的任务占住，并发度反而降回线程池大小；需要限流的是稀缺资源（数据库连接、下游配额），不是虚拟线程本身。另一个是 `ThreadLocal` 缓存：过去线程数固定，每个线程一份副本规模可控；虚拟线程按请求创建后，`ThreadLocal` 的生命周期跟着请求走，若在线程上缓存大对象，内存会被大量实例放大。21 里的 ScopedValue 还是预览特性，迁移期更实际的做法是收敛 `ThreadLocal` 使用范围并在请求结束时清理。
 
-## 固定载体线程：虚拟线程目前最大的坑
+## 固定载体线程：虚拟线程最需要盯的坑
 
-在 Java 21 中，如果虚拟线程在 `synchronized` 块内发生阻塞，它无法从载体线程卸载，会“钉住”（pin）载体线程，效果退化回平台线程。大量请求同时进入被 `synchronized` 保护的慢路径时，载体线程被占满，其他虚拟线程全部排队。
+Java 21 的虚拟线程在 `synchronized` 块或方法内阻塞时，无法从载体线程卸载，会钉住（pin）载体线程，退化回一个平台线程被占着。请求集中进入被 `synchronized` 保护的慢路径（例如老式连接池、单例初始化、`synchronized` 的缓存加载）时，载体线程很快被占满，其他虚拟线程即使不抢同一把锁也只能排队。
 
-排查方式是启动参数加 `-Djdk.tracePinnedThreads=full`，发生 pinning 时打印调用栈。热路径里的 `synchronized` 可以改造成 `ReentrantLock`，它在 Java 21 中已对虚拟线程友好。但问题不止业务代码：一些老版本 JDBC 驱动、加密库、`ZipFile` 内部也用 `synchronized`，升级前要实际压测，不能只看代码里有没有 synchronized。JFR 也能记录虚拟线程的固定事件，适合线上观察。
+排查分两步。测试或预发环境启动时加 `-Djdk.tracePinnedThreads=full`，发生 pinning 会打印完整调用栈；线上更稳妥的是用 JFR 的 `jdk.VirtualThreadPinned` 事件采样，配合 `jcmd <pid> Thread.dump_to_file -format=json <file>` 查看虚拟线程栈。热路径里的 `synchronized` 优先改成 `ReentrantLock`，`java.util.concurrent` 下的锁在 21 里对虚拟线程是友好的。但只改业务代码还不够：老版本 JDBC 驱动、加密库、`ZipFile` 内部也可能用 `synchronized`，上线前要用真实流量压测并观察 JFR 事件。
 
-其他边界：
+其他边界同样值得注意：
 
-- **CPU 密集型任务不适合虚拟线程**。它解决的是线程等待的成本，不是算力。纯计算任务用固定数量的平台线程即可。
-- **监控和线程名**。虚拟线程默认名称不直观，可通过 `Thread.ofVirtual().name("order-", 0).factory()` 命名，日志和指标里要能区分。
-- **依赖库兼容性**。Servlet 容器、连接池、HTTP 客户端要确认原生支持虚拟线程，避免内部用 `ThreadLocal` 或 synchronized 造成退化。
+- CPU 密集型任务不适合虚拟线程。它节省的是线程等待成本，不增加算力，纯计算任务用固定大小的平台线程池更可控。
+- 线程名和监控。虚拟线程默认名字不直观，可以用 `Thread.ofVirtual().name("order-", 0).factory()` 命名，日志和指标里才能区分；普通线程转储工具对虚拟线程的展示方式和平台线程不同，先确认监控系统能识别。
+- 第三方库兼容性。Servlet 容器、连接池、HTTP 客户端和日志 MDC 实现都要确认原生支持虚拟线程；例如容器需要能把请求执行器切到虚拟线程，而不是只在业务方法里 `new` 虚拟线程，否则阻塞点仍可能在容器线程池上。
 
 ## 升级到 17/21 的现实路径
 
-从 Java 11 升 17 时，语言层面几乎没有阻碍，真正的成本在依赖：Spring Boot 3 把基线抬到 Java 17，同时从 `javax.*` 切到 `jakarta.*`，如果暂时留在 Spring Boot 2.7，Java 17 也可以直接运行，不一定急着上 3。字节码工具链（ASM、ByteBuddy、Mockito、JaCoCo）和 Lombok 要先升级，Lombok 对新版本 Java 的支持受版本影响很大。
+从 11 升 17 时语言层面几乎没有阻碍，成本集中在依赖。Spring Boot 3 把基线抬到 Java 17 并切到 `jakarta.*` 命名空间，如果还留在 Spring Boot 2.7，Java 17 也能直接运行，不必为了语言特性强行切 3。字节码工具链（ASM、Byte Buddy、Mockito、JaCoCo）和 Lombok 要优先升级，Lombok 对 JDK 内部 API 的依赖容易在新版本上出问题。构建脚本用 `--release 17` 或 `--release 21`，而不是分开设置 `-source` 和 `-target`，这样编译期会按目标 JDK 的 API 签名检查，避免误用高版本方法。
 
-构建脚本里用 `--release 17` 或 `--release 21` 而不是 `-source/-target`，可以确保编译时对 JDK API 的检查一致。对虚拟线程的引入，我的建议是先挑一个低风险、I/O 密集的查询接口做灰度，开启 pinning 日志并压测，同时确认数据库连接池、下游限流都配置正确，再逐步推广。新特性本身不难，难的是把旧代码和第三方库的隐式假设找出来。
+虚拟线程的引入适合小步验证：挑一个低风险、以 I/O 等待为主的查询接口灰度，打开 pinning 日志，压测时同时看数据库连接池等待、下游限流和 JFR 固定事件，确认没有隐藏的 `synchronized` 热点再扩大范围。Record 和 sealed 类型可以跟着新代码自然铺开，不必专门做全量重构。真正花时间的部分，往往是旧代码和第三方库里那些默认“线程数等于并发度”的假设。

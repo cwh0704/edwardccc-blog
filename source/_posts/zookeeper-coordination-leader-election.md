@@ -1,7 +1,7 @@
 ---
 title: "ZooKeeper 入门：分布式协调与选主"
 date: 2019-01-13 16:35:00
-description: "从两个实例同时执行定时任务的问题讲起，介绍 ZooKeeper 的 znode 数据模型、临时顺序节点、ZAB 协议与选主流程、Watcher 一次性通知和羊群效应，并给出选主实现与脑裂边界。"
+description: "从两个实例同时执行定时任务的问题讲起，介绍 ZooKeeper 的 znode 模型、ZAB 与选主、Watcher 与羊群效应，并给出临时顺序节点选主实现与避免脑裂的边界。"
 categories:
   - 架构与分布式
 tags:
@@ -10,77 +10,90 @@ tags:
 cover: /img/covers/zookeeper-coordination-leader-election.svg
 ---
 
-一个定时对账任务在两个实例上同时跑，同一批数据被结算了两次。代码里其实加了“只有主节点才执行”的判断，但两个实例都认为自己是主节点——因为它们启动时各自写了一个本地标记文件。分布式系统里，“谁是主”这件事不能靠本地状态，需要一个大家都能看到、并且能感知对方存活的协调服务。ZooKeeper 就是这类场景里最常见的组件之一。
+一个定时对账任务部署在两个实例上，同一批数据被结算了两次。代码里其实加了“只有主节点才执行”的判断，但两个实例各自写了一个本地标记文件，都认为自己是主节点。分布式系统里，“谁是主”不能靠本地状态，需要一个所有节点都看得到、并且能感知对方存活的协调服务。ZooKeeper 就是这类场景里最常用的组件之一。
 
 <!-- more -->
 
 ## 数据模型与节点类型
 
-ZooKeeper 在内存里维护一棵类似文件系统的树，每个节点叫 znode，用斜杠路径标识，例如 `/services/order/instance-0001`。每个 znode 除了存少量数据（上限约 1MB 量级，实际建议不超过几 KB），还有一套 stat 元数据：创建和修改的 zxid、版本号 version、cversion、aversion 以及时间戳。所有写操作都是顺序一致的，并带有全局递增的事务编号 zxid。
+ZooKeeper 在内存中维护一棵类似文件系统的树，每个节点叫 znode，用斜杠路径标识，例如 `/services/order/instance-0001`。每个 znode 能存少量数据和小批子节点，数据上限由 `jute.maxbuffer` 控制，默认约 1 MB，实际使用时建议只存几 KB 的配置或状态信息，否则读写和主从同步都会变慢。每个节点的 stat 元数据包含事务 zxid、数据版本 `version`、子节点版本 `cversion`、ACL 版本 `aversion`、时间戳以及 `ephemeralOwner` 等字段。客户端可以带版本号做条件更新，避免并发写覆盖。
 
-节点按生命周期分持久和临时：持久节点需要显式删除；临时节点绑定客户端会话，会话断开超过 `sessionTimeout` 后由服务端删除。临时节点下面不能再创建子节点。再叠加创建顺序，就得到四种组合，其中**临时顺序节点**是选主和分布式锁的基础：服务端会给节点名追加单调递增的序号，如 `lock-0000000003`。
+节点按生命周期分持久和临时：持久节点需要显式删除；临时节点绑定客户端会话，会话失效后由服务端自动删除，而且临时节点下面不能再创建子节点。再叠加创建顺序，就有四种组合，其中**临时顺序节点**是选主和分布式锁的基础：服务端会在路径前缀后追加一个 10 位单调递增序号，例如 `/election/candidate-0000000003`。ZooKeeper 3.5 还引入了容器节点和 TTL 节点，主要用于清理命名空间，和选主关系不大。
 
-## ZAB 协议与选主
+## ZAB 协议与选主流程
 
-ZooKeeper 的写请求全部交给 leader，leader 把提案发给 follower，超过半数节点落盘确认后提交，再由 leader 通知客户端结果。这套原子广播协议叫 ZAB（ZooKeeper Atomic Broadcast）。zxid 是 64 位，高 32 位是 epoch，低 32 位是事务计数器；epoch 在每次选主后递增，新 leader 用新的 epoch 发提案，旧 leader 恢复后带着旧 epoch 的消息会被拒绝，从而避免脑裂期间的双主写入。
+ZooKeeper 的写请求全部交给 leader。leader 把事务包装成提案发给 follower，超过半数节点确认落盘后提交，再通知客户端结果；这套原子广播协议叫 ZAB（ZooKeeper Atomic Broadcast）。每次写操作都有一个全局递增的 64 位事务 ID，即 zxid：高 32 位是 epoch（leader 任期），低 32 位是任期内的计数器。每次选主产生新 leader 后 epoch 递增，旧 leader 恢复后携带旧 epoch 的提案会被拒绝，从而避免脑裂期间出现双主写入。
 
-集群启动或 leader 失联时进入选主。每个节点用 `(myid, lastZxid)` 作为投票依据，优先选 lastZxid 最大（数据最新）的节点，相同时选 myid 大的；节点之间互相交换选票，某个节点获得超过半数票就成为 leader，其余成为 follower 或 observer。选主完成后，新 leader 和 follower 做数据同步，把 follower 追上自己的日志。这个过程要求集群节点数最好是奇数：3 台能容忍 1 台故障，5 台容忍 2 台，2 台的容错能力和 1 台一样却更麻烦。
+集群启动或 leader 失联时进入选主，默认使用 Fast Leader Election。每个节点先投自己，投票信息包含 `(logicClock, epoch, lastZxid, myid)`。节点互相交换选票时按“任期新、zxid 大、myid 大”的优先级比较：优先选数据最新的节点，避免选出的 leader 缺少已提交事务；条件都相同时再按配置 id 决胜。获得超过半数票的节点成为 leader，其余节点成为 follower 或 observer；observer 不参与投票但能分担读请求。新 leader 还要和 follower 做数据同步，把落后的副本追上。
 
-这里也能看出它的定位：ZooKeeper 是 CP 系统。网络分区时，少数派那侧无法完成写和选主，会不可用；它适合存配置、选主锁这类“少而关键”的状态，不适合当高吞吐的注册中心或消息存储。
+集群节点数选奇数即可：3 台容忍 1 台故障，5 台容忍 2 台；2 台的容错能力和 1 台一样，却更容易出现过半判断的麻烦。这也说明它的定位是 CP 系统：网络分区时少数派那一侧无法完成写和选主，对外不可用。它适合存配置、选主、元数据这类“少而关键”的状态，不适合当高吞吐注册中心或消息存储。
 
 ## Watcher：一次性通知与羊群效应
 
-客户端可以在 `getData`、`getChildren`、`exists` 上注册 watcher，节点变化时服务端推送事件。watcher 有两个关键特性：一是一次性的，触发后需要重新注册；二是只告诉你有变化，不告诉你变成什么，通常要在回调里重新 `getData` 或 `getChildren`。两次读之间还可能发生新的变化，所以不要把 watcher 当成完整的状态推送。
+客户端可以在 `getData`、`getChildren`、`exists` 上注册 watcher，节点变化时服务端推送事件。watcher 有三个关键特性：
 
-如果几百个实例都 `watch` 同一个节点，节点一变化，所有实例同时被唤醒去查询和抢锁，这就是羊群效应（herd effect）。解法是不 watch 公共节点，而是只 watch 排在自己前面的那一个节点。
+- 一次性的：触发一次后自动移除，想继续监听必须在回调里重新注册。
+- 只通知“变了”，不携带新值，回调里需要重新读取数据。
+- 事件按顺序投递，客户端会先看到 watch 事件再读到新数据，但两次读取之间节点可能又变了，不要把 watcher 当成完整的状态流。
+
+另外，断连期间 watch 不会推送，重连后客户端会重新注册；但 `exists` 监听的节点如果恰好在断连期间创建又被删除，这个事件可能丢失，因此关键逻辑不能只靠 watcher 保证不漏。
+
+如果几百个实例同时 watch 同一个节点，节点一变化，所有实例被一起唤醒去查询和抢锁，这就是羊群效应（herd effect）。选主场景的解决办法是不 watch 公共节点，而是只 watch 排在自己前面的那个候选节点。
 
 ## 用临时顺序节点实现选主
 
-思路很直接：所有候选者往 `/election` 下创建临时顺序节点，然后取子节点列表排序；序号最小的是 leader；其他人只监听排在自己前面的那个节点的删除事件，轮到自己时再检查一次当前最小节点。第一个节点消失时，只有下一个候选人被唤醒，避免了全员惊群。
+思路很直接：所有候选者往 `/election` 下创建临时顺序节点，取子节点列表排序；序号最小的是 leader；其余人只监听排在自己前面那个节点的删除事件，前驱消失后重新检查自己是否最小。这样第一个节点消失时只唤醒下一个候选人。
 
 ```java
 public void joinElection() throws Exception {
+    // 父路径 /election 需提前创建
     String path = zk.create("/election/candidate-", localId.getBytes(),
             ZooDefs.Ids.OPEN_ACL_UNSAFE, CreateMode.EPHEMERAL_SEQUENTIAL);
     String me = path.substring(path.lastIndexOf('/') + 1);
+
     while (true) {
         List<String> children = zk.getChildren("/election", false);
-        Collections.sort(children);
+        Collections.sort(children); // 固定 10 位序号，字典序即数字序
         int index = children.indexOf(me);
+        if (index < 0) {
+            throw new IllegalStateException("临时节点已消失，会话可能过期");
+        }
         if (index == 0) {
-            System.out.println("became leader: " + me);
+            onBecomeLeader();
             return;
         }
-        // 只监听前一个节点，避免所有节点同时被唤醒
+        CountDownLatch latch = new CountDownLatch(1);
         String prev = "/election/" + children.get(index - 1);
-        if (zk.exists(prev, event -> {
+        Stat stat = zk.exists(prev, event -> {
             if (event.getType() == Watcher.Event.EventType.NodeDeleted) {
-                // 重新进入循环检查自己是否最小
+                latch.countDown();
             }
-        }) == null) {
-            // 前一个节点可能刚被删除，马上重试
+        });
+        if (stat == null) {
+            // 前一个节点可能刚被删除，立即重新检查
             continue;
         }
-        // 等待监听回调（实际代码用 CountDownLatch 阻塞）
         latch.await();
     }
 }
 ```
 
-这段代码简化了线程同步，核心逻辑在于“临时顺序节点 + 比较序号 + 监听前驱”。线上通常直接用 Curator 的 `LeaderSelector` 或 `InterProcessMutex`，它处理了会话重连、重入和回调重试；自己写一遍有助于在看这类封装时知道它在兜什么底。
+这段代码省略了会话过期重连和异常处理，重点在“临时顺序节点 + 比较序号 + 监听前驱”。线上通常直接用 Curator 的 `LeaderSelector` 或 `InterProcessMutex`，它们处理了重连、重入、锁释放和回调重试。理解底层原理，才能看懂这些封装到底在兜什么底。
 
-验证的时候可以用 `zkCli` 看节点列表和 stat，确认顺序号以及临时节点的 `ephemeralOwner` 是否非零：
+验证时可以用 `zkCli` 看节点列表和 stat，确认顺序号以及临时节点的 `ephemeralOwner` 是否非零：
 
 ```bash
 zkCli.sh -server 127.0.0.1:2181
 [zk: 127.0.0.1:2181(CONNECTED) 0] ls /election
 [candidate-0000000001, candidate-0000000002]
 [zk: 127.0.0.1:2181(CONNECTED) 1] stat /election/candidate-0000000001
-# ephemeralOwner = 0x... 非 0，说明是临时节点
+# ephemeralOwner = 0x... 非 0 表示临时节点
 ```
 
 ## 边界与坑
 
-最需要警惕的是会话过期不等于进程死亡。网络抖动时客户端可能连不上 ZooKeeper，sessionTimeout 到期后临时节点被删，别的实例选上了新 leader；但老 leader 若没意识到自己已经失去会话，仍会继续处理任务，就出现双主。业务侧要让 leader 每一步操作前检查会话状态，或者用 epoch 做 fencing token，让存储层拒绝旧主写入。不能只依赖“我持有锁所以安全”。
+最需要警惕的是会话过期不等于进程已经停止。网络抖动时客户端可能连不上 ZooKeeper，`sessionTimeout` 到期后临时节点被删，别的实例选上了新 leader；但老 leader 如果没察觉会话已失效，仍可能继续处理任务，出现双主。业务侧要让 leader 在执行关键操作前检查会话状态，或者用单调递增的 epoch/version 作为 fencing token 传给存储层，让存储层拒绝旧主写入。不能只依赖“我持有锁所以安全”。
 
-另外，`sessionTimeout` 设得太短，一次 Full GC 或网络抖动就会导致会话丢失、频繁重选；设得太长，故障感知慢。一般设几秒到十几秒，并留出对 GC 停顿的余量。ZooKeeper 集群本身也要跨机架部署，并监控连接数和延迟；watch 过多、节点数据过大都会拖慢它。理解它是“小而精的协调层”，就不会拿它干数据库的活。
+`sessionTimeout` 也不能随便调。服务端会把客户端请求的超时限制在 `2 × tickTime` 到 `20 × tickTime` 之间，tickTime 默认 2 秒，也就是 4 到 40 秒之间协商。设得太短，一次 Full GC 或网络抖动就丢掉会话、频繁重选；设得太长，故障感知变慢。一般设几秒到十几秒，并给 GC 停顿留余量。
+
+ZooKeeper 集群本身也要跨机架部署，监控连接数、延迟、磁盘同步耗时和快照大小；znode 数据过大或 watcher 过多都会拖慢它。把它当成“小而精的协调层”，只放少量关键元数据，就不会拿它去干数据库或注册中心大批量读写的活。

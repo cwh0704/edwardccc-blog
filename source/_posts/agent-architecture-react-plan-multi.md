@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/agent-architecture-react-plan-multi.svg
 ---
 
-第一次写 Agent 时，我写了一个很直接的循环：调用模型，解析 `tool_calls`，执行工具，把结果塞回消息列表，再调模型，直到模型不再选工具。本地演示很惊艳，接进真实工具后问题接踵而来：模型反复用同样的参数查同一个接口，外部服务超时后它立刻重试十几次，上下文随着每一步膨胀，几步之后就撞上窗口上限，最后账单和延迟一起失控。后来才明白，Agent 架构要解决的不是“让模型更聪明”，而是怎么组织循环、状态、预算和失败恢复。
+最直接的 Agent 实现就是一个循环：调用模型，解析 `tool_calls`，执行工具，把结果塞回消息列表，再调模型，直到模型不再选工具。演示时效果不错，接进真实工具后问题接踵而来：模型反复用同样的参数查同一个接口，外部服务超时后它立刻重试十几次，上下文每走一步都在膨胀，几步之后就撞上窗口上限，账单和延迟一起失控。Agent 架构要解决的往往不是让模型更聪明，而是怎么组织循环、状态、预算和失败恢复。
 
 <!-- more -->
 
@@ -20,9 +20,9 @@ ReAct 是最直观的一种：模型交替进行推理和动作，每一步根�
 
 Plan-and-Execute 把过程拆成计划和执行两个角色。规划器先根据目标生成步骤列表，执行器逐条完成，如果某一步失败或结果偏离预期，再触发重新规划。相比 ReAct，它对长流程更稳定，计划对人可见，执行步骤甚至可以用更便宜的模型。代价是计划生成时看不到工具的真实返回，初始计划可能不切实际，而且重规划本身也要花模型调用。对步骤相对确定的任务，比如“先查指标、再查明细、最后生成报告”，这种模式往往比让模型自由发挥更可控。
 
-Reflection 是另一个维度：生成初稿后让模型批判并修订，或者记录失败反思留给下一次尝试，论文 Reflection/Reflexion 一类方法讨论的就是这种自我改进。它在有外部校验信号时效果很好，比如代码有测试、SQL 能执行、报告有清单可核对；但如果只是让模型自己批评自己，没有事实反馈，容易越改越自信地坚持错误。我的做法是只在存在验证器时启用，并且最多迭代一到两轮，保留最好版本而不是最后版本。
+Reflection 是另一个维度：生成初稿后让模型批判并修订，或者把失败经验总结成提示留给下一次尝试，常见的 Reflexion、Self-Refine 思路都属于这一类。它在有外部校验信号时效果很好，比如代码有测试、SQL 能执行、报告有清单可核对；但如果只是让模型自己批评自己，没有事实反馈，容易越改越自信地坚持错误。比较稳妥的做法是只在存在验证器时启用，并且最多迭代一到两轮，保留最好版本而不是最后版本。
 
-Multi-Agent 则是把职责拆给多个 Agent，例如主管分派、研究员查资料、分析师处理数据、写作者成稿，或者并行处理互不依赖的子任务。它的收益来自上下文隔离、权限分离和并行，适合子任务确实独立、需要不同工具集或不同审批边界的场景。它的代价经常被低估：交接时信息丢失、两个 Agent 互相客套陷入循环、token 消耗成倍增长、出了问题很难追踪是哪一次交接导致的。LangGraph、AutoGen、CrewAI 等框架各有抽象，OpenAI 在 2024 年也放出了实验性的 Swarm，但框架不解决这些结构性问题。
+Multi-Agent 则是把职责拆给多个 Agent，例如主管分派、研究员查资料、分析师处理数据、写作者成稿，或者并行处理互不依赖的子任务。它的收益来自上下文隔离、权限分离和并行，适合子任务确实独立、需要不同工具集或不同审批边界的场景。它的代价经常被低估：交接时信息丢失、两个 Agent 互相客套陷入循环、token 消耗成倍增长、出了问题很难追踪是哪一次交接导致的。LangGraph、AutoGen、CrewAI 等框架各有抽象，OpenAI 也在 2024 年放出过实验性的 Swarm，但框架本身不解决这些结构性问题。
 
 | 模式 | 控制流 | 适合 | 主要风险 |
 | --- | --- | --- | --- |
@@ -33,7 +33,7 @@ Multi-Agent 则是把职责拆给多个 Agent，例如主管分派、研究员�
 
 ## 显式状态、预算与失败恢复
 
-不管选哪种模式，我都会把状态从消息列表里拿出来，做成一等公民：目标、计划步骤及状态、每步产物、已用步数、token、耗时、审批状态。每完成一步就持久化一次，崩溃后能从检查点恢复，也能在出问题时回放轨迹。一个简化的状态大概长这样：
+不管选哪种模式，都应该把状态从消息列表里拿出来，做成一等公民：目标、计划步骤及状态、每步产物、已用步数、token、耗时、审批状态。每完成一步就持久化一次，崩溃后能从检查点恢复，也能在出问题时回放轨迹。一个简化的状态大概长这样：
 
 ```json
 {
@@ -64,9 +64,13 @@ def run_agent(client, messages, tools, execute_tool,
     for _ in range(max_steps):
         if time.time() - started > deadline_s:
             raise RuntimeError("agent deadline exceeded")
+        if used_tokens > max_tokens:
+            raise RuntimeError("token budget exceeded")
         resp = client.chat.completions.create(
             model="chat-default", messages=messages, tools=tools, temperature=0)
         used_tokens += resp.usage.total_tokens
+        if used_tokens > max_tokens:
+            raise RuntimeError("token budget exceeded")
         msg = resp.choices[0].message
         messages.append(msg.model_dump(exclude_none=True))
         if not msg.tool_calls:
@@ -80,16 +84,14 @@ def run_agent(client, messages, tools, execute_tool,
                     "content": "相同调用已执行过，请更换参数或直接回答"})
                 continue
             seen_calls.add(key)
-            args = json.loads(call.function.arguments)  # 还需按 schema 校验
             try:
+                args = json.loads(call.function.arguments)  # 还需按 schema 校验
                 result = execute_tool(call.function.name, args)
                 content = json.dumps(result, ensure_ascii=False)[:4000]
             except Exception as exc:
                 content = f"工具执行失败: {exc}"
             messages.append({"role": "tool", "tool_call_id": call.id,
                              "content": content})
-        if used_tokens > max_tokens:
-            raise RuntimeError("token budget exceeded")
     raise RuntimeError("step budget exceeded")
 ```
 
@@ -97,12 +99,12 @@ def run_agent(client, messages, tools, execute_tool,
 
 ## 上下文与多 Agent 的工程边界
 
-工具返回很容易把上下文撑爆，网页、日志和查询结果动辄几千上万 token。我的经验是把大产物写到外部存储，上下文里只放摘要和引用标识，模型需要细节时再按需读取；早期步骤的观察可以压缩成结构化结论，保留最近几步原文。这样既不丢信息，也避免每轮把全部历史重算一遍。
+工具返回很容易把上下文撑爆，网页、日志和查询结果动辄几千上万 token。比较稳妥的方式是把大产物写到外部存储，上下文里只放摘要和引用标识，模型需要细节时再按需读取；早期步骤的观察可以压缩成结构化结论，保留最近几步原文。这样既不丢信息，也避免每轮把全部历史重算一遍。
 
-如果要用多 Agent，我会先规定交接契约：交接输出必须是结构化对象，包含子任务目标、已完成事项、关键证据引用和未决问题，而不是把整段对话原样转发。每个 Agent 有独立的工具权限，比如调研 Agent 只能读，执行 Agent 才能写且需要审批；共享状态放在外部存储，不靠某个 Agent 的记忆。还要设置全局的交接次数和预算上限，并在链路追踪里给每个 span 标上 Agent 标识，否则一次失控的委派能烧掉相当于单 Agent 几十倍的 token。
+如果要用多 Agent，先规定交接契约：交接输出必须是结构化对象，包含子任务目标、已完成事项、关键证据引用和未决问题，而不是把整段对话原样转发。每个 Agent 有独立的工具权限，比如调研 Agent 只能读，执行 Agent 才能写且需要审批；共享状态放在外部存储，不靠某个 Agent 的记忆。还要设置全局的交接次数和预算上限，并在链路追踪里给每个 span 标上 Agent 标识，否则一次失控的委派能烧掉相当于单 Agent 几十倍的 token。
 
 ## 评测与判断
 
-Agent 的评测不能只看最终答案对不对。我会同时看任务成功率、工具选择是否正确、平均步数、无效调用比例、单任务成本、人工介入率和恢复成功率。工具可以 mock，构造一批固定场景回放，覆盖工具超时、返回空结果、参数非法、上游格式变化等情况，改提示词或换模型时跑回归。真实流量里随机抽检失败轨迹，比只看平均成功率更有用。
+Agent 的评测不能只看最终答案对不对。任务成功率、工具选择是否正确、平均步数、无效调用比例、单任务成本、人工介入率和恢复成功率都应该进入报表。工具可以 mock，构造一批固定场景回放，覆盖工具超时、返回空结果、参数非法、上游格式变化等情况，改提示词或换模型时跑回归。真实流量里随机抽检失败轨迹，比只看平均成功率更有用。
 
-回到选型，我的倾向是先做单 Agent 的 ReAct 循环，把工具定义、状态、预算、幂等和审计做扎实；任务长度确实超出短循环能力时，再引入显式的计划步骤和重规划；有验证器时才加 Reflection；只有权限、上下文或并行需求明确时才拆多 Agent。框架能帮忙管理图和检查点，但不会替你设计工具边界和失败恢复。Agent 做得稳不稳定，八成取决于这些朴素的工程约束，而不是用了多少种模式。
+选型上更稳妥的顺序是：先做单 Agent 的 ReAct 循环，把工具定义、状态、预算、幂等和审计做扎实；任务长度确实超出短循环能力时，再引入显式的计划步骤和重规划；有验证器时才加 Reflection；只有权限、上下文或并行需求明确时才拆多 Agent。框架能帮忙管理图和检查点，但不会替你设计工具边界和失败恢复。Agent 稳不稳定，大部分取决于这些朴素的工程约束，而不是用了多少种模式。

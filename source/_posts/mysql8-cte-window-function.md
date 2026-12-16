@@ -1,7 +1,7 @@
 ---
 title: "MySQL 8.0 新特性：CTE、窗口函数与降序索引"
 date: 2021-08-09 23:15:00
-description: "用部门树、日订单报表和混合排序查询演示 MySQL 8.0 的递归 CTE、窗口函数、降序索引与隐藏索引，对比 5.7 写法并总结常见边界问题。"
+description: "从部门树、日订单环比到混合排序，演示 MySQL 8.0 的递归 CTE、窗口函数、降序索引与隐藏索引，并整理 5.7 迁移和上线切换中的边界问题。"
 categories:
   - 数据与存储
 tags:
@@ -10,17 +10,15 @@ tags:
 cover: /img/covers/mysql8-cte-window-function.svg
 ---
 
-一个运营报表要从 MySQL 5.7 迁到 8.0：原来查部门树靠存储过程逐层往下拼临时表，算日累计和环比靠会话变量，SQL 又长又依赖执行顺序。升级后改用 `WITH RECURSIVE` 和窗口函数，语句短了一半，也终于能让优化器自己选择执行计划。不过第一版就踩了两个坑：用递归 CTE 生成三年的日期维度直接报错，把窗口函数写进 `WHERE` 也被 MySQL 拒绝。
-
-8.0 的新语法确实能少写很多胶水代码，但它没有改变 SQL 的求值顺序，也有自己的资源上限。下面用几个真实可跑的例子把用法和边界串起来。
+把 MySQL 5.7 时代的报表 SQL 迁到 8.0，最常见的改写点集中在三处：部门树靠存储过程逐层拼临时表，日累计和环比靠会话变量，查询排序依赖反向扫描临时迎合索引。8.0 的递归 CTE、窗口函数和真正的降序索引能把这些写法收短，但语法变优雅不等于求值顺序或资源上限也变了。先把几个能直接跑的例子过一遍，再谈边界。
 
 <!-- more -->
 
 ## CTE 与递归查询
 
-CTE（Common Table Expression，公用表表达式）用 `WITH 名称 AS (...)` 给子查询起名，作用域只覆盖紧随其后的那一条语句，可以连续定义多个，后面的 CTE 能引用前面的。它不会自动建临时表或索引，优化器会根据引用次数和谓词条件决定合并还是物化，所以不要默认“写了 CTE 就一定会先算完再复用”，关键查询还是要看 `EXPLAIN`。
+CTE（Common Table Expression，公用表表达式）用 `WITH 名称 AS (...)` 给子查询起名，作用域只覆盖紧随其后的那条语句。同一个 `WITH` 里可以连续定义多个 CTE，后面的能引用前面的。它既不保证建临时表，也不保证建索引，优化器会结合引用次数和谓词决定合并还是物化，写的时候别默认“先算完一份，后面直接复用”，关键查询仍要看 `EXPLAIN`。
 
-递归 CTE 由锚点查询和递归部分组成，用 `UNION ALL` 连接。锚点决定起点，递归部分引用 CTE 自身不断向下展开，直到不产生新行。递归部分不能使用聚合函数、窗口函数、`GROUP BY`、`ORDER BY`、`DISTINCT`，也不能把 CTE 放在 `LEFT JOIN` 右侧之类的位置，这些限制在写复杂报表时会遇到。
+递归 CTE 分成锚点查询和递归部分，中间用 `UNION ALL` 连接。锚点决定初始行集，递归部分引用 CTE 自身不断展开，直到不再产生新行。MySQL 对递归部分有几条硬限制：不能有聚合函数、窗口函数、`GROUP BY`、`ORDER BY`、`DISTINCT`；CTE 只能引用一次，并且只能出现在 `FROM` 里，不能放进子查询，也不能放在 `LEFT JOIN` 的右侧。`UNION DISTINCT` 在语法上可用，但递归里通常没必要去重，真正防环还得靠路径或深度。MySQL 8.0.19 起递归部分允许写 `LIMIT`，失控时临时加个上限能帮助快速定位问题。
 
 ```sql
 SET SESSION cte_max_recursion_depth = 2000;
@@ -45,13 +43,22 @@ FROM dept_tree
 ORDER BY name_path;
 ```
 
-这里保留了两道保险：`depth < 20` 控制业务上合理的层级，`id_path` 配合 `FIND_IN_SET` 防止脏数据里出现环导致无限展开。MySQL 的 `cte_max_recursion_depth` 默认是 1000，超过会报 3636 号错误。我第一次用它生成 2021 到 2023 年的日期序列，1095 行正好超限，才发现这个参数限制的是迭代次数而不是结果集行数；要么在会话里调大，要么在 `WHERE` 里明确加上终止日期，让优化器和你都清楚边界在哪。
+示例保留了两道防线：`depth < 20` 限制业务上合理的层级，`id_path` 配 `FIND_IN_SET` 防止脏数据成环后无限展开。`cte_max_recursion_depth` 默认是 1000，超出会报 3636 号错误，而且它限制的是递归层数，不是最终结果行数。用递归 CTE 生成 2021 到 2023 年的日期序列时正好有 1095 行，默认上限就会触发报错；要么在当前会话调大变量，要么在 `WHERE` 里写清终止日期：
 
-另一个常被忽略的点是 `UNION` 与 `UNION ALL` 的差别。递归部分每轮都要把新行和上一轮结果合并，`UNION` 会做全量去重，开销不小；但即便用了去重，如果你把 `depth`、`path` 这类每层都变化的列选出来，环上的行永远不会重复，去重也救不了，还是得靠路径判断或深度限制。顺序上，`ORDER BY` 只能放在最外层的 `SELECT`，递归部分内部的排序会被拒绝。
+```sql
+WITH RECURSIVE dates (d) AS (
+    SELECT DATE '2021-01-01'
+    UNION ALL
+    SELECT d + INTERVAL 1 DAY FROM dates WHERE d < DATE '2023-12-31'
+)
+SELECT COUNT(*) FROM dates;
+```
+
+另外，`UNION` 与 `UNION ALL` 的差别在环上会被放大：就算换了去重，只要每层把 `depth`、`path` 这类递增列选出来，同一行在不同层长得不一样，去重也拦不住。路径判断或深度上限才是真正有效的终止条件。
 
 ## 窗口函数：排名、累计与环比
 
-窗口函数在不收缩行数的前提下，对“当前行相关的窗口”做计算。它和 `GROUP BY` 的分工很明确：`GROUP BY` 把多行压成一行，窗口函数保留每一行并附加聚合结果。执行顺序上，窗口函数在 `WHERE`、`GROUP BY`、`HAVING` 之后，在 `ORDER BY`、`LIMIT` 之前，所以不能直接在 `WHERE` 里写 `ROW_NUMBER() OVER (...) = 1`，得把查询包成 CTE 或派生表再过滤。
+窗口函数在不减少行数的前提下，对当前行相关的窗口做计算。它和 `GROUP BY` 的分工是：前者保留每一行并附加聚合结果，后者把多行压成一行。执行顺序上，窗口函数在 `WHERE`、`GROUP BY`、`HAVING` 之后，在 `ORDER BY`、`LIMIT` 之前求值，所以不能直接在 `WHERE` 里写 `ROW_NUMBER() OVER (...) = 1`，要把查询包进 CTE 或派生表再过滤。
 
 ```sql
 WITH daily AS (
@@ -84,13 +91,13 @@ FROM daily
 ORDER BY shop_id, stat_date;
 ```
 
-几个容易含糊的地方。第一是窗口帧：`OVER (ORDER BY stat_date)` 不写帧时，默认是 `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`，会把排序键值相同的行当成同一个 peer 一起算进去。如果明细数据里同一天有多条记录，累计值会在同一天内重复把整组加一遍；按行累计就要显式写 `ROWS BETWEEN ...`。第二是 `LAG` 取的是“上一行”而不是“昨天”，日期有缺口时拿到的可能是上周的数据，需要严格环比就得先补全日期维度，再把 `daily` 左连接上去。第三是排名函数：`RANK` 遇到并列会跳号（1、1、3），`DENSE_RANK` 不跳号（1、1、2），`ROW_NUMBER` 必须配合唯一的次级排序键，否则并列行的顺序不稳定。
+几个容易含糊的细节。窗口帧方面，`OVER (ORDER BY stat_date)` 不显式写帧时，默认是 `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`，排序键相同的行算同一组 peer，会一起进入累计；如果明细里同一天有多行，累计值会在这一天内重复加上整组数据。上面的 `daily` 已经按天聚合，所以按行累计没有问题；对明细做累计时就要显式用 `ROWS`。`LAG` 取的是上一行而不是“昨天”，日期有缺口时拿到的可能是上周的值，严格做环比需要补全日期维度，再把 `daily` 左连接上去。排名函数里，`RANK` 并列后跳号（1、1、3），`DENSE_RANK` 不跳号（1、1、2），`ROW_NUMBER` 必须搭配唯一的次级排序键，否则并列行的顺序不稳定；另外 `LAG(gmv, 1, 0)` 的第三个参数只是缺省值，不代表按自然日取前一天。
 
-在 5.7 里，累计和排名通常靠用户变量 `@sum := @sum + gmv` 或自连接实现。用户变量写法依赖读取顺序，优化器一旦改计划结果就可能错，8.0 也开始提示这种用法已废弃；自连接算累计是平方级复杂度，数据量一大就撑不住。迁移时把这类 SQL 改写成窗口函数，通常是最低风险、收益也最直接的一步。
+5.7 里这些需求通常靠用户变量 `@sum := @sum + gmv` 或自连接实现。用户变量写法依赖读取顺序，优化器一旦改执行计划结果就可能错，MySQL 8.0 也不推荐在查询表达式里给用户变量赋值；自连接算累计的复杂度是平方级，数据量一大就吃不住。迁移时把这部分改写成窗口函数，风险和收益都比较直接。
 
 ## 真正的降序索引
 
-5.7 里 `INDEX idx (created_at DESC)` 中的 `DESC` 只是语法兼容，实际仍按升序存储，优化器也当作普通升序索引；8.0 开始才真正支持按指定方向存储索引键。不过单列降序索引的价值没有想象中大：InnoDB 可以反向扫描升序索引来满足 `ORDER BY created_at DESC`，真正省掉排序的是混合方向的联合索引。
+5.7 里 `INDEX idx (created_at DESC)` 中的 `DESC` 只是解析时被接受，实际仍按升序存储；8.0 才真正按指定方向存键值。不过单列降序索引的价值没有想象中大：InnoDB 本来就能反向扫描升序索引来满足 `ORDER BY created_at DESC`，只是反向扫描存在额外开销；降序索引真正有用的是混合方向的联合索引，让一个索引同时匹配 `ORDER BY col1 ASC, col2 DESC`。
 
 ```sql
 ALTER TABLE orders
@@ -104,17 +111,23 @@ ORDER BY created_at DESC, id ASC
 LIMIT 20;
 ```
 
-`WHERE shop_id = 42` 等值命中第一列后，后面的 `created_at DESC, id ASC` 与索引顺序完全一致，可以顺序读取前 20 行就停，避免 `Using filesort`。如果查询改成 `ORDER BY created_at ASC, id ASC`，虽然可以反向扫描整个索引，但方向组合不匹配，优化器仍可能选择排序。用 `EXPLAIN` 看 `Extra` 里的 `Using filesort`，条件允许的话再用 8.0.18 之后的 `EXPLAIN ANALYZE` 对比实际扫描行数和耗时，比只看索引定义可靠。
+`WHERE shop_id = 42` 等值命中第一列之后，后面的 `created_at DESC, id ASC` 与索引顺序一致，可以顺序读前 20 行就停，避开 filesort。把排序改成 `ORDER BY created_at ASC, id ASC` 时，反向扫描会把 `id` 一起倒序，得到的是 `created_at ASC, id DESC`，方向组合仍然不匹配，优化器可能还是选择排序。`EXPLAIN FORMAT=TREE` 从 8.0.16 开始提供，索引被反向扫描时会带 `(reverse)` 标记；8.0.18 起可以用 `EXPLAIN ANALYZE` 对比实际扫描行数和耗时，比只看索引定义靠谱。还有两个容易忽略的限制：含降序列的二级索引不支持 InnoDB 的 change buffer，写入密集的表要评估写放大；这类索引也不用于无 `GROUP BY` 的 `MIN()`/`MAX()` 优化。
 
 ## 隐藏索引与上线切换
 
-8.0 支持把索引设为不可见：优化器默认忽略它，但索引本身仍在维护，写入开销不变。它的用途是做“删索引前的灰度”：先把可疑索引隐藏，观察几天慢查询和执行计划，确认没有回归再真正 `DROP INDEX`，比直接删除再紧急回滚安全得多。
+8.0 支持把索引设为不可见：优化器默认忽略它，但索引本身仍然随写入维护。用途是给“删索引”加一道灰度：先把可疑索引隐藏，观察几天慢查询和执行计划，确认没有回归再真正 `DROP INDEX`。要留意，隐藏不等于禁用约束，唯一索引即使不可见也照样阻止重复值；主键和没有显式主键时的隐式主键不能被隐藏；带索引提示指向隐藏索引的查询会直接报错，不要默认 `FORCE INDEX` 还能强行用到。
 
 ```sql
 ALTER TABLE orders ALTER INDEX idx_created_at INVISIBLE;
-SHOW INDEX FROM orders;
--- 需要对比统计信息时，只在当前会话让优化器重新使用隐藏索引
+SELECT INDEX_NAME, IS_VISIBLE
+FROM information_schema.statistics
+WHERE TABLE_SCHEMA = 'demo' AND TABLE_NAME = 'orders';
+
+-- 只在当前会话让优化器重新考虑隐藏索引
 SET SESSION optimizer_switch = 'use_invisible_indexes=on';
+-- 或者只对单条语句生效
+EXPLAIN SELECT /*+ SET_VAR(optimizer_switch = 'use_invisible_indexes=on') */ *
+FROM orders WHERE created_at >= '2021-08-01';
 ```
 
-要注意两点：隐藏索引依然占用磁盘和写入成本，不能当成长期优化手段；另外某些显式指定索引的写法与隐藏索引的组合行为要实测，别假设 `FORCE INDEX` 一定还能用。迁移期我们的原则是：新增索引走 `ALGORITHM=INPLACE, LOCK=NONE` 并在低峰执行，删除索引先隐藏至少一个完整业务周期。MySQL 8.0 的 CTE、窗口函数和降序索引解决的是“SQL 表达力”问题，而隐藏索引解决的是“变更安全”问题，前者让语句更清晰，后者让上线更可控，两边都值得在迁移计划里单独列一项。
+隐藏索引依然占磁盘空间和写入成本，不能当长期优化手段。上线流程里，新增二级索引尽量用 `ALGORITHM=INPLACE, LOCK=NONE` 在低峰执行，删除前先隐藏至少覆盖一个完整业务周期，并同时观察慢查询日志和执行计划变化；如果隐藏期间出现新的全表扫描或排序，立即设回 `VISIBLE`，这一步基本是元数据操作，成本远低于删掉再重建。判断一个索引能不能删，靠的是隐藏后的真实负载表现，而不是索引列长得像不像有用。
