@@ -81,7 +81,9 @@ widgets:
     author: edwardccc
     author_title: 软件开发者 / 技术写作者
     location: China
-    avatar: /img/avatar-oni.svg
+    avatar: /img/avatar-david-neon.jpg
+    # Avatar art: David Martinez, Cyberpunk: Edgerunners (Studio Trigger).
+    # Used for personal, non-commercial profile display.
     avatar_rounded: false
     gravatar: null
     follow_link: null

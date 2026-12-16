@@ -113,6 +113,12 @@ cp .env.example .env      # 填入 Cloudflare 凭据
 - Cloudflare Token 建议设置为短期有效，只授予 Pages 编辑权限，用完可撤销重建。
 - GitHub PAT 只用于本地推送/自动化配置，不要写进文件或提交历史。
 
+## 素材与许可
+
+- 头像：David Martinez，出自《Cyberpunk: Edgerunners》（Studio Trigger / Netflix / CD Projekt Red）。仅作个人博客头像使用，不主张版权；来源页：[AniYuki](https://aniyuki.com/david-martinez-avatar/)。
+- 字体：Oxanium、JetBrains Mono，SIL Open Font License。
+- 图标：Font Awesome Free，CC BY 4.0（图标）+ SIL OFL 1.1（字体）+ MIT（代码）。
+
 ## 常见问题
 
 - **页面没有更新？** 检查 GitHub Actions 最近一次运行是否成功。
