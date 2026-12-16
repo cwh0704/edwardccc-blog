@@ -36,8 +36,8 @@
   <text x="64" y="108" font-family="JetBrains Mono, ui-monospace, monospace" font-size="19" fill="#38bdf8" fill-opacity=".88" letter-spacing="6">EDWARDCCC / BACKEND</text>
   <circle cx="1108" cy="94" r="4" fill="#f472b6" fill-opacity=".8"/>
   <text x="1136" y="100" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#38bdf8" fill-opacity=".65" letter-spacing="3">SYS//ONLINE</text>
-  <text x="64" y="590" font-family="Oxanium, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="46" font-weight="700" fill="#ffffff" letter-spacing="1">深入 Spring 事务：传播行为与回滚规则</text>
-  <rect x="64" y="612" width="96" height="5" fill="#38bdf8"/>
-  <text x="64" y="640" font-family="JetBrains Mono, Microsoft YaHei, PingFang SC, monospace" font-size="17" fill="#ffffff" fill-opacity=".62" letter-spacing="1">后端开发  /  Spring · 事务</text>
+  <text x="64" y="500" font-family="Oxanium, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="68" font-weight="700" fill="#ffffff" letter-spacing="2">后端开发</text>
+  <rect x="64" y="526" width="96" height="5" fill="#38bdf8"/>
+  <text x="64" y="568" font-family="JetBrains Mono, Microsoft YaHei, PingFang SC, monospace" font-size="19" fill="#ffffff" fill-opacity=".66" letter-spacing="1">Spring · 事务</text>
   <text x="1136" y="620" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#38bdf8" fill-opacity=".55" letter-spacing="3">FIELD NOTES</text>
 </svg>

@@ -36,8 +36,8 @@
   <text x="64" y="108" font-family="JetBrains Mono, ui-monospace, monospace" font-size="19" fill="#a78bfa" fill-opacity=".88" letter-spacing="6">EDWARDCCC / AI ENGINEERING</text>
   <circle cx="1108" cy="94" r="4" fill="#34d399" fill-opacity=".8"/>
   <text x="1136" y="100" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#a78bfa" fill-opacity=".65" letter-spacing="3">SYS//ONLINE</text>
-  <text x="64" y="590" font-family="Oxanium, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="46" font-weight="700" fill="#ffffff" letter-spacing="1">RAG 评测：命中率、忠实度与端到端评估</text>
-  <rect x="64" y="612" width="96" height="5" fill="#a78bfa"/>
-  <text x="64" y="640" font-family="JetBrains Mono, Microsoft YaHei, PingFang SC, monospace" font-size="17" fill="#ffffff" fill-opacity=".62" letter-spacing="1">AI 工程  /  RAG · 评测</text>
+  <text x="64" y="500" font-family="Oxanium, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="68" font-weight="700" fill="#ffffff" letter-spacing="2">AI 工程</text>
+  <rect x="64" y="526" width="96" height="5" fill="#a78bfa"/>
+  <text x="64" y="568" font-family="JetBrains Mono, Microsoft YaHei, PingFang SC, monospace" font-size="19" fill="#ffffff" fill-opacity=".66" letter-spacing="1">RAG · 评测</text>
   <text x="1136" y="620" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#a78bfa" fill-opacity=".55" letter-spacing="3">FIELD NOTES</text>
 </svg>

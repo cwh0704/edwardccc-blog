@@ -36,8 +36,8 @@
   <text x="64" y="108" font-family="JetBrains Mono, ui-monospace, monospace" font-size="19" fill="#34d399" fill-opacity=".88" letter-spacing="6">EDWARDCCC / DATA &amp; STORAGE</text>
   <circle cx="1108" cy="94" r="4" fill="#22d3ee" fill-opacity=".8"/>
   <text x="1136" y="100" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#34d399" fill-opacity=".65" letter-spacing="3">SYS//ONLINE</text>
-  <text x="64" y="590" font-family="Oxanium, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="46" font-weight="700" fill="#ffffff" letter-spacing="1">Elasticsearch 入门：倒排索引与查询 DSL</text>
-  <rect x="64" y="612" width="96" height="5" fill="#34d399"/>
-  <text x="64" y="640" font-family="JetBrains Mono, Microsoft YaHei, PingFang SC, monospace" font-size="17" fill="#ffffff" fill-opacity=".62" letter-spacing="1">数据与存储  /  Elasticsearch · 搜索</text>
+  <text x="64" y="500" font-family="Oxanium, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="68" font-weight="700" fill="#ffffff" letter-spacing="2">数据与存储</text>
+  <rect x="64" y="526" width="96" height="5" fill="#34d399"/>
+  <text x="64" y="568" font-family="JetBrains Mono, Microsoft YaHei, PingFang SC, monospace" font-size="19" fill="#ffffff" fill-opacity=".66" letter-spacing="1">Elasticsearch · 搜索</text>
   <text x="1136" y="620" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#34d399" fill-opacity=".55" letter-spacing="3">FIELD NOTES</text>
 </svg>
