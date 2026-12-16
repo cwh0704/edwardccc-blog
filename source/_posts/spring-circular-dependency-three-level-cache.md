@@ -1,0 +1,90 @@
+---
+title: "Spring 循环依赖：三级缓存与代理"
+date: 2022-01-20 21:14:00
+description: "由 Spring Boot 2.6 启动时的循环依赖报错引出三级缓存源码，解释三个缓存 Map 的协作方式、AOP 提前代理的原因，以及无法解决的场景和改造建议。"
+categories:
+  - 后端开发
+tags:
+  - Spring
+  - 源码
+cover: /img/covers/spring-circular-dependency-three-level-cache.svg
+---
+
+把本地一个示例服务升到 Spring Boot 2.6 后，启动直接失败，日志提示两个 Service 之间形成了循环依赖。同样的代码在 2.5 版本上还能正常启动：`OrderService` 字段注入 `StockService`，`StockService` 又字段注入 `OrderService`。Spring Boot 2.6 默认禁止了循环引用，这个变化促使我把三级缓存和提前暴露代理的源码完整跟了一遍，也终于搞明白为什么“能解决”本身并不是好事。
+
+<!-- more -->
+
+## 三级缓存里分别放着什么
+
+循环依赖的解决发生在单例 Bean 的创建过程中，核心类 `DefaultSingletonBeanRegistry` 维护了三个 Map：
+
+- `singletonObjects`：一级缓存，已经完成实例化、属性填充和初始化的成品 Bean。
+- `earlySingletonObjects`：二级缓存，提前暴露出来的 Bean 引用，可能是原始对象，也可能是提前生成的代理对象。
+- `singletonFactories`：三级缓存，存的是 `ObjectFactory`，调用它才能拿到提前暴露的引用。
+
+创建 A 的过程大致是：`doGetBean` 发现没有成品 Bean，进入创建流程，先标记 A 正在创建；`createBeanInstance` 实例化 A 之后、`populateBean` 填充属性之前，Spring 会通过 `addSingletonFactory` 把 A 的 `ObjectFactory` 放进三级缓存；接着填充属性时发现需要 B，于是转去创建 B；B 填充属性时又需要 A，调用 `getSingleton("a")` 依次查一级、二级、三级缓存，在三级里命中工厂，执行后得到 A 的早期引用，把它升级到二级缓存并删除三级缓存项；B 拿到 A 引用后完成初始化进入一级缓存；A 继续填充 B、执行初始化，最后进入一级缓存并清理二级缓存。
+
+二级缓存的作用是避免同一个 Bean 每次被循环查询都重复调用工厂，保证拿到的是同一个对象引用。也就是说，如果不涉及代理，两级缓存其实就够了；第三级专门为 AOP 代理留了位置。
+
+## 为什么代理需要第三级缓存
+
+假设 A 上有 `@Transactional`，最终对外暴露的应该是代理对象。创建 A 的过程中，B 需要拿到 A 的引用，但此刻 A 还没执行到初始化后的 `postProcessAfterInitialization`，不知道最终会不会被某个后置处理器包装成代理。如果此时把原始 A 暴露给 B，等 A 初始化完成后 Spring 又生成了一个代理对象放进容器，就会同时存在两个“A”：容器里的 A 是代理，B 里持有的却是原始对象。B 调用 A 的方法时，事务、缓存、异步这些基于代理的增强全部失效，而且很难察觉。
+
+三级缓存里的 `ObjectFactory` 调的并不是简单的 `getEarlyBeanReference` 直返原始对象，而是把决策权交给了 `SmartInstantiationAwareBeanPostProcessor`。`AbstractAutoProxyCreator` 是其中最关键的一个，它的逻辑大致如下：
+
+```java
+// Spring 5.x 中 AbstractAutoProxyCreator 的核心逻辑（简化）
+private final Map<Object, Object> earlyProxyReferences = new ConcurrentHashMap<>();
+
+@Override
+public Object getEarlyBeanReference(Object bean, String beanName) {
+    Object cacheKey = getCacheKey(bean.getClass(), beanName);
+    this.earlyProxyReferences.put(cacheKey, bean);
+    return wrapIfNecessary(bean, beanName, cacheKey);
+}
+
+@Override
+public Object postProcessAfterInitialization(Object bean, String beanName) {
+    Object cacheKey = getCacheKey(bean.getClass(), beanName);
+    // 如果提前已经代理过，这里就不要再包一次
+    if (this.earlyProxyReferences.remove(cacheKey) != bean) {
+        return wrapIfNecessary(bean, beanName, cacheKey);
+    }
+    return bean;
+}
+```
+
+所以当循环依赖发生、三级缓存的工厂被触发时，`AbstractAutoProxyCreator` 会提前判断 A 是否需要代理，需要的话就在这里生成代理并记下 `earlyProxyReferences`；后续 `initializeBean` 走到 `postProcessAfterInitialization` 时发现已经提前代理过，直接返回同一个对象。这样 B 持有的早期引用和容器最终暴露的 Bean 是同一个代理，增强不会丢。
+
+## 哪些循环依赖解决不了
+
+三级缓存只能处理“单例 + 字段或 setter 注入”这一种路径。构造器注入时，创建 A 的实例必须先把 B 构造出来，B 构造又必须先构造 A，此时 A 连实例都没有，更没有可以提前暴露的引用，只能报错。原型（prototype）作用域的 Bean 不会被放进单例缓存，同样无法处理。`@DependsOn` 造成的顺序循环、`@Bean` 方法之间的构造循环，也绕不过这条限制。
+
+还有一类问题更隐蔽：A 依赖的是 B 的类类型，但 B 提前生成的是 JDK 动态代理，只实现了接口。字段注入时 Spring 按类型找不到匹配的候选对象，可能抛出 `BeanNotOfRequiredTypeException`；把注入声明改成接口类型，或者让代理走 CGLIB，才能解决。这也说明依赖抽象而不是具体类在 Spring 里不只是风格问题。
+
+Spring Boot 2.6 对循环引用的检测发生在 Bean 创建阶段，报错信息里会直接给出依赖链。想临时恢复旧行为，可以显式打开开关：
+
+```yaml
+spring:
+  main:
+    allow-circular-references: true
+```
+
+这个开关只是回到 2.5 的宽松策略，并没有改变底层限制，构造器循环照样报错，也不该长期依赖它。
+
+## 能解不等于该解
+
+排查完源码之后，我更倾向于把循环依赖当作设计信号，而不是配置问题。三个 Service 互相依赖，通常意味着某个职责放错了位置，抽出一个只依赖底层仓储的领域服务，或者把同步调用改成领域事件，依赖图就会变成单向。如果只是启动阶段需要延迟获取另一个 Bean，可以在注入点加 `@Lazy`：
+
+```java
+@Service
+public class OrderService {
+    private final StockService stockService;
+
+    public OrderService(@Lazy StockService stockService) {
+        this.stockService = stockService;
+    }
+}
+```
+
+`@Lazy` 会注入一个懒代理，真正调用方法时才去容器里解析目标 Bean，从而把启动时的实例化顺序错开。代价是循环关系仍然存在，只是被藏到了运行期，排查调用链时反而更绕。现在的做法是：新代码全部构造器注入加 `final` 字段，循环依赖在启动时尽早暴露；实在需要兼容遗留代码时，再评估拆模块或临时打开开关。理解三级缓存不是为了记住三个 Map 的名字，而是知道 Spring 为了“先有鸡还是先有蛋”做了哪些妥协，以及这些妥协的边界在哪里。

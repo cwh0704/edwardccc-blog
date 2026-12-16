@@ -5,7 +5,7 @@ layout: page
 cover: /img/cover-about.svg
 ---
 
-你好，我是 **edwardccc**，一名软件开发者。
+你好，我是 **edwardccc**，2017 年开始从事后端开发，目前专注于服务端架构、分布式系统与数据工程。
 
 我习惯把学过的东西写下来：一个方案为什么成立、一次踩坑如何定位、一个工具怎样真正融入工作流。博客是我整理思路的地方，也是留给未来自己的索引。
 
@@ -27,10 +27,12 @@ cover: /img/cover-about.svg
 
 ## 技术栈
 
-- **语言**：JavaScript / TypeScript、Python、Go
-- **前端**：React、Vue、Node.js
-- **工程**：Linux、Git、Docker、CI/CD
-- **写作**：Markdown、Hexo
+- **语言**：Java、Go、Python、SQL
+- **后端**：Spring Boot、Spring Cloud、MyBatis、Netty
+- **数据**：MySQL、Redis、Elasticsearch、OceanBase、ClickHouse
+- **大数据**：Hadoop、Spark、Flink、数据仓库
+- **云原生**：Docker、Kubernetes、Prometheus、OpenTelemetry
+- **AI 工程**：LLM 应用、RAG、Agent、vLLM、Spring AI
 
 ## 找到我
 

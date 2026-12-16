@@ -1,0 +1,96 @@
+---
+title: "大数据集群管理：CDH 架构与组件概览"
+date: 2021-10-13 12:27:00
+description: "梳理 CDH 6.x 的 Cloudera Manager 管理模型与高可用角色规划，介绍核心组件分工，并总结小文件、安全模式、队列容量、磁盘均衡和版本升级等运维问题。"
+categories:
+  - 大数据
+tags:
+  - CDH
+  - Hadoop
+cover: /img/covers/cdh-architecture-components.svg
+---
+
+第一次打开 Cloudera Manager 的页面，集群状态一片绿色，点几下鼠标就能装齐 HDFS、YARN、Hive 和 Spark，感觉大数据平台也不过如此。真正接管一套 CDH 集群之后才发现，麻烦的不是安装，而是 NameNode 堆内存告警、YARN 作业长时间停在 ACCEPTED、HBase 写入全压在一个 Region 上、磁盘使用率越跑越偏；还有一个典型困惑：明明在节点上改了配置文件，重启后却不生效——因为 CM 重新渲染配置时把手改的内容覆盖了。
+
+CDH 6.x 把一堆 Apache 组件打包成了一个可运维的发行版，理解了 Cloudera Manager 的管理方式、各组件在集群里的角色，以及几个高频故障点，日常运维会顺很多。
+
+<!-- more -->
+
+## Cloudera Manager 与集群部署模型
+
+Cloudera Manager 由 Server 和 Agent 两部分组成。Server 是 Web 控制台和配置管理中心，元数据存在独立的 PostgreSQL、MySQL 或 Oracle 里，对外还提供 REST API；每台机器上运行的 Agent 负责心跳上报、拉起和停止本机的服务角色、汇报磁盘和网络健康状态。软件通过 Parcel 分发：打包好的二进制文件解压到 `/opt/cloudera/parcels` 下按版本并存，激活时切换软链接，再对需要更新的角色做滚动重启。Parcel 不污染操作系统的软件包管理，也让升级和回退相对可控。
+
+配置修改也由 CM 统一管理。界面上保存更改后，配置先写入 CM 数据库，再点“部署客户端配置”下发到各主机，最后重启受影响角色才会生效。直接编辑 `/etc/hadoop/conf` 下的 XML，一方面会在下一次部署时被覆盖，另一方面 CM 会检测到配置过期并告警。临时验证可以手改，但最终一定要落到 CM 的配置项或者 Safety Valve 里，否则下次重启就“神秘失效”。
+
+示例集群通常这样划分：管理节点部署 CM Server 和元数据库；三台主节点上分布 NameNode 与 Standby NameNode、三个 JournalNode、三个 ZooKeeper、ResourceManager 主备、Hive Metastore 和 HBase Master；工作节点上运行 DataNode、NodeManager、RegionServer 和 Impala Daemon；另设客户端节点给提交作业的工程师使用。奇数个 JournalNode 和 ZooKeeper 是为了容忍少数节点故障，Worker 的数据盘一般做 JBOD，多块盘分别配置进 `dfs.datanode.data.dir`，靠 HDFS 多副本而不是硬件 RAID 来保证可靠性。
+
+```bash
+# 确认各高可用角色的主备状态
+hdfs haadmin -getServiceState nn1
+hdfs haadmin -getServiceState nn2
+yarn rmadmin -getServiceState rm1
+
+# 看容量与节点，检查损坏块和丢失块
+hdfs dfsadmin -report | head -n 30
+hdfs fsck / -list-corruptfileblocks
+yarn node -list -all
+```
+
+## 核心组件分工
+
+以 CDH 6.3 这一代为例，组件大致是 Hadoop 3.0、Hive 2.1、Spark 2.4、HBase 2.1、Kafka 2.2、Impala 3.x 这样的组合。HDFS 负责存储，数据按块切分复制多份，NameNode 只保存元数据并常驻内存，DataNode 存实际数据块；YARN 负责资源调度，ResourceManager 管全局资源，每个作业的 ApplicationMaster 向它申请 Container，NodeManager 在节点上启动和隔离容器。
+
+计算引擎的定位要分清：Hive 基于 Metastore 和 Tez 执行批处理 SQL，稳定适合离线 ETL；Spark 适合迭代计算和复杂的批处理逻辑，数据交换尽量走内存；Impala 是常驻的 MPP 查询服务，交互式分析延迟低，但查询占用内存大，复杂 Join 或内存不足时容易失败，而且不像 MapReduce/Spark 那样天然容错，不适合长跑的批处理。几者共用同一套 Hive Metastore 时要统一管理表结构和权限，避免各引擎元数据定义不一致。
+
+HBase 适合按 RowKey 做随机读写，底层依赖 HDFS 和 ZooKeeper，写入超过内存刷写到 HFile，定期合并与分裂 Region；RowKey 设计决定数据分布，单调递增的时间戳前缀会把写入集中到最后一个 Region 形成热点，通常要加盐、哈希前缀或反转。Kafka、Flume、Sqoop、Oozie、Hue、Solr 分别承担消息、日志采集、关系库导入导出、工作流编排、可视化访问和检索，它们让平台形成闭环，但每个组件都需要独立的容量和监控规划。
+
+## 资源与存储的常见问题
+
+HDFS 的典型问题是小文件。NameNode 的内存和文件、块的数量正相关，流式采集、频繁产生临时文件、Spark 输出分区过多都会制造大量小文件，表现为 NameNode 堆使用率只涨不降，GC 变长。解决不能只靠加大 NameNode 堆，更根本的是在写入端合并输出、按分区合理重排、对历史小文件定期做压缩合并任务。另一个高频问题是安全模式：NameNode 重启后要等 DataNode 汇报块信息、满足副本比例才自动退出，磁盘打满或节点不可达时可能一直卡在 safe mode。手动执行 `hdfs dfsadmin -safemode leave` 之前务必确认缺失块数量和 DataNode 状态，否则带病离开安全模式可能让上层以为数据可用。
+
+YARN 队列配置不当会让作业长时间停在 ACCEPTED。Capacity Scheduler 里每个队列有容量和最大容量，容量比例之和不能超过 100，还要关注单个用户资源上限和 ApplicationMaster 资源占比；如果并发作业很多，AM 占满配额而 Executor 申请不到资源，就会出现“作业已接受但没有 Executor”的窘境。下面是一份简化的队列划分示例，实际在 CM 中应通过 YARN 配置项或 Safety Valve 修改，而不是直接编辑被管理的 XML：
+
+```xml
+<configuration>
+  <property>
+    <name>yarn.scheduler.capacity.root.queues</name>
+    <value>etl,adhoc,default</value>
+  </property>
+  <property>
+    <name>yarn.scheduler.capacity.root.etl.capacity</name>
+    <value>60</value>
+  </property>
+  <property>
+    <name>yarn.scheduler.capacity.root.etl.maximum-capacity</name>
+    <value>80</value>
+  </property>
+  <property>
+    <name>yarn.scheduler.capacity.root.adhoc.capacity</name>
+    <value>30</value>
+  </property>
+  <property>
+    <name>yarn.scheduler.capacity.root.adhoc.maximum-capacity</name>
+    <value>100</value>
+  </property>
+  <property>
+    <name>yarn.scheduler.capacity.root.default.capacity</name>
+    <value>10</value>
+  </property>
+</configuration>
+```
+
+这样白天临时查询可以借用空闲的 ETL 额度，但 etl 队列本身仍保留 60% 的保底份额。磁盘不均衡则通常来自新节点加入后的数据写入策略和大量历史目录，需要定期在低峰运行 `hdfs balancer -threshold 5`，并限制带宽避免占用业务网络；如果总在个别节点写满，要检查 DataNode 的卷选择策略和是否配置了合理的保留空间。
+
+## 运维细节与选型边界
+
+操作系统层面有几个常被忽略的调优点：关闭透明大页、调低 `vm.swappiness`，避免 JVM 和大数据进程出现长 GC 停顿，确认所有节点 NTP 时间同步——ZooKeeper 会话、Kerberos 票据和 HBase 都对时钟偏差敏感。示例节点可以用下面的命令检查或设置：
+
+```bash
+cat /sys/kernel/mm/transparent_hugepage/enabled
+sysctl vm.swappiness
+chronyc tracking 2>/dev/null || ntpstat
+```
+
+如果集群启用了 Kerberos 和 Sentry，权限问题会在升级或新增服务时集中爆发：keytab 过期、服务主体配置漏项、Hive 与 Impala 的授权模型不同步都会导致作业失败。安全认证最好在集群搭建初期就规划好，比起上线后再补要省很多事；同时 Kerberos 要求严格的时间同步，这一点和前面的 NTP 检查是连在一起的。
+
+最后是版本与选型判断。CDH 6.3.2 是最后一个可免费使用的 CDH 版本，2021 年起 Cloudera 将后续更新和 CDP 转向订阅制，很多团队在 2021 年就开始评估未来迁移到 CDP、云上托管服务或者开源栈。CDH 6.3 自带的 Spark 仍是 2.4，而社区 3.x 已经普及，需要 Spark 3 的团队往往要在独立环境中管理运行时，并处理与 CM 下发配置的冲突。CDH 的优势在于组件齐、CM 统一管理省心，代价是版本迭代慢、与社区新特性有差距；做集群规划时把版本生命周期和退出成本也算进去，比只看安装是否方便更重要。

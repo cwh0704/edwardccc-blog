@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a0f24"/>
+      <stop offset="1" stop-color="#1e1b4b"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="82%" cy="18%" r="68%">
+      <stop offset="0" stop-color="#a78bfa" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="8%" cy="100%" r="62%">
+      <stop offset="0" stop-color="#34d399" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#34d399" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#02040a" stop-opacity=".72"/>
+      <stop offset=".58" stop-color="#02040a" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#02040a" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grid" width="38" height="38" patternUnits="userSpaceOnUse">
+      <path d="M38 0H0V38" fill="none" stroke="#a78bfa" stroke-opacity=".07" stroke-width="1"/>
+    </pattern>
+    <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="1" fill="#000" fill-opacity=".16"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="675" fill="url(#bg)"/>
+  <rect width="1200" height="675" fill="url(#glow)"/>
+  <rect width="1200" height="675" fill="url(#glow2)"/>
+  <rect width="1200" height="675" fill="url(#grid)"/>
+  <rect width="1200" height="675" fill="url(#shade)"/>
+  <g transform="translate(869 290) rotate(-2.0)" opacity="0.55"><line x1="-170" y1="-40" x2="-40" y2="-150" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="-170" y1="-40" x2="-40" y2="-75" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="-170" y1="-40" x2="-40" y2="0" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="-170" y1="-40" x2="-40" y2="75" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="-170" y1="-40" x2="-40" y2="150" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="-170" y1="40" x2="-40" y2="-150" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="-170" y1="40" x2="-40" y2="-75" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="-170" y1="40" x2="-40" y2="0" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="-170" y1="40" x2="-40" y2="75" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="-170" y1="40" x2="-40" y2="150" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="90" y1="-110" x2="200" y2="-60" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="90" y1="-110" x2="200" y2="20" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="90" y1="-35" x2="200" y2="-60" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="90" y1="-35" x2="200" y2="20" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="90" y1="40" x2="200" y2="-60" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="90" y1="40" x2="200" y2="20" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="90" y1="115" x2="200" y2="-60" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><line x1="90" y1="115" x2="200" y2="20" stroke="#a78bfa" stroke-opacity=".22" stroke-width="1.2"/><circle cx="-170" cy="-120" r="7" fill="#0c0a1f" stroke="#a78bfa" stroke-width="2.2"/><circle cx="-170" cy="-120" r="2.5" fill="#a78bfa"/><circle cx="-170" cy="-40" r="7" fill="#0c0a1f" stroke="#a78bfa" stroke-width="2.2"/><circle cx="-170" cy="-40" r="2.5" fill="#a78bfa"/><circle cx="-170" cy="40" r="7" fill="#0c0a1f" stroke="#a78bfa" stroke-width="2.2"/><circle cx="-170" cy="40" r="2.5" fill="#a78bfa"/><circle cx="-170" cy="120" r="7" fill="#0c0a1f" stroke="#a78bfa" stroke-width="2.2"/><circle cx="-170" cy="120" r="2.5" fill="#a78bfa"/><circle cx="-40" cy="-150" r="9" fill="#0c0a1f" stroke="#34d399" stroke-width="2.2"/><circle cx="-40" cy="-150" r="2.5" fill="#34d399"/><circle cx="-40" cy="-75" r="9" fill="#0c0a1f" stroke="#34d399" stroke-width="2.2"/><circle cx="-40" cy="-75" r="2.5" fill="#34d399"/><circle cx="-40" cy="0" r="9" fill="#0c0a1f" stroke="#34d399" stroke-width="2.2"/><circle cx="-40" cy="0" r="2.5" fill="#34d399"/><circle cx="-40" cy="75" r="9" fill="#0c0a1f" stroke="#34d399" stroke-width="2.2"/><circle cx="-40" cy="75" r="2.5" fill="#34d399"/><circle cx="-40" cy="150" r="9" fill="#0c0a1f" stroke="#34d399" stroke-width="2.2"/><circle cx="-40" cy="150" r="2.5" fill="#34d399"/><circle cx="90" cy="-110" r="9" fill="#0c0a1f" stroke="#34d399" stroke-width="2.2"/><circle cx="90" cy="-110" r="2.5" fill="#34d399"/><circle cx="90" cy="-35" r="9" fill="#0c0a1f" stroke="#34d399" stroke-width="2.2"/><circle cx="90" cy="-35" r="2.5" fill="#34d399"/><circle cx="90" cy="40" r="9" fill="#0c0a1f" stroke="#34d399" stroke-width="2.2"/><circle cx="90" cy="40" r="2.5" fill="#34d399"/><circle cx="90" cy="115" r="9" fill="#0c0a1f" stroke="#34d399" stroke-width="2.2"/><circle cx="90" cy="115" r="2.5" fill="#34d399"/><circle cx="200" cy="-60" r="7" fill="#0c0a1f" stroke="#a78bfa" stroke-width="2.2"/><circle cx="200" cy="-60" r="2.5" fill="#a78bfa"/><circle cx="200" cy="20" r="7" fill="#0c0a1f" stroke="#a78bfa" stroke-width="2.2"/><circle cx="200" cy="20" r="2.5" fill="#a78bfa"/><circle cx="200" cy="100" r="7" fill="#0c0a1f" stroke="#a78bfa" stroke-width="2.2"/><circle cx="200" cy="100" r="2.5" fill="#a78bfa"/><path d="M-225 -185 h440" stroke="#34d399" stroke-opacity=".45" stroke-width="1.5" stroke-dasharray="5 7"/></g>
+  <rect width="1200" height="675" fill="url(#scan)"/>
+  <path d="M28 68V28h40M1132 28h40v40M1172 607v40h-40M68 647H28v-40" fill="none" stroke="#a78bfa" stroke-opacity=".55" stroke-width="2"/>
+  <rect x="40" y="40" width="1120" height="595" fill="none" stroke="#a78bfa" stroke-opacity=".12"/>
+  <text x="64" y="108" font-family="JetBrains Mono, ui-monospace, monospace" font-size="19" fill="#a78bfa" fill-opacity=".88" letter-spacing="6">EDWARDCCC / AI ENGINEERING</text>
+  <circle cx="1108" cy="94" r="4" fill="#34d399" fill-opacity=".8"/>
+  <text x="1136" y="100" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#a78bfa" fill-opacity=".65" letter-spacing="3">SYS//ONLINE</text>
+  <text x="64" y="590" font-family="Oxanium, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="46" font-weight="700" fill="#ffffff" letter-spacing="1">大模型应用入门：从 Prompt 到 API</text>
+  <rect x="64" y="612" width="96" height="5" fill="#a78bfa"/>
+  <text x="64" y="640" font-family="JetBrains Mono, Microsoft YaHei, PingFang SC, monospace" font-size="17" fill="#ffffff" fill-opacity=".62" letter-spacing="1">AI 工程  /  LLM · Prompt</text>
+  <text x="1136" y="620" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#a78bfa" fill-opacity=".55" letter-spacing="3">FIELD NOTES</text>
+</svg>

@@ -79,7 +79,7 @@ widgets:
   - position: left
     type: profile
     author: edwardccc
-    author_title: 软件开发者 / 技术写作者
+    author_title: 后端工程师 / 技术写作者
     location: Amoy
     avatar: /img/avatar-david-neon.jpg
     # Avatar art: David Martinez, Cyberpunk: Edgerunners (Studio Trigger).
@@ -102,12 +102,14 @@ widgets:
     limit: 5
   - position: right
     type: archives
-    group_by: monthly
+    group_by: yearly
+    amount: 10
     order: -1
     show_count: true
   - position: right
     type: tags
-    order_by: name
+    order_by: -length
+    amount: 40
     show_count: true
 plugins:
   animejs: true
