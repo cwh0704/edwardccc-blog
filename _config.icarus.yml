@@ -97,20 +97,6 @@ widgets:
     type: categories
     order_by: length
     show_count: true
-  - position: right
-    type: recent_posts
-    limit: 5
-  - position: right
-    type: archives
-    group_by: yearly
-    amount: 10
-    order: -1
-    show_count: true
-  - position: right
-    type: tags
-    order_by: -length
-    amount: 40
-    show_count: true
 plugins:
   animejs: true
   back_to_top: true
