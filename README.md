@@ -1,102 +1,122 @@
-# DevLog
+# edwardccc
 
-一个开箱即用的个人技术博客，基于 **Hexo 8 + Butterfly 5** 构建，可免费托管在 **GitHub Pages**。
+个人技术博客：Hexo + Icarus Cyberpunk，纯静态、零服务器、可视化写作。
 
-- 纯静态站点：无服务器、无数据库、免备案
-- 内置本地搜索、RSS、深色模式、归档与标签
-- 全站资源本地化，不依赖第三方 CDN
-- 一条命令发布
+- 生产地址：<https://edwardccc.pages.dev>
+- 自定义域名：`https://edwardccc.is-a.dev`（is-a.dev PR [#65868](https://github.com/is-a-dev/register/pull/65868) 审核中）
+- 源码：<https://github.com/cwh0704/edwardccc-blog>
+- 可视化后台：<https://app.pagescms.org/>（Pages CMS，GitHub App）
 
-## 本地预览
+## 技术栈
+
+| 层 | 使用 |
+| --- | --- |
+| 生成 | Hexo 8.1 |
+| 主题 | Icarus 7.0.1，`cyberpunk` 变体 |
+| 托管 | Cloudflare Pages（免费） |
+| 构建 | GitHub Actions |
+| 写作 | Markdown + Pages CMS |
+| 搜索 | `hexo-generator-searchdb` 本地索引 |
+| 字体/图标 | 全站本地化，不依赖 CDN |
+
+## 本地开发
 
 ```bash
-npm install        # 首次
-npm run server     # 打开 http://localhost:4000
+npm install
+npm run server      # http://localhost:4000
+npm run build       # 生成 public/
 ```
 
-## 目录结构
+要求 Node.js 22+。
 
+## 目录
+
+```text
+.pages.yml                 Pages CMS 的可视化编辑配置
+.github/workflows/deploy.yml  GitHub Actions：构建 + 部署到 Cloudflare Pages
+_config.yml                站点配置（标题、URL、搜索、sitemap）
+_config.icarus.yml         主题配置（Cyberpunk、导航、组件、页脚）
+scripts/inject-custom.js   注入自定义 CSS / 本地搜索脚本
+source/_posts/             文章（Markdown）
+source/about/              关于页
+source/search/             本地搜索页
+source/css/custom.css      Icarus 定制样式
+source/js/local-search.js  本地搜索实现
+source/img/                Logo、头像、封面等 SVG
+source/fonts/              自托管 Oxanium + JetBrains Mono
+source/vendor/fontawesome/ 本地 Font Awesome
 ```
-source/
-├── _posts/             文章（Markdown）
-├── about/              关于页
-├── tags/               标签页
-└── img/                头像、横幅与封面图
-_config.yml             站点配置（标题、作者、URL）
-_config.butterfly.yml   主题配置（菜单、外观、搜索）
-publish.sh              一键发布脚本
-```
 
-## 改成你自己的站点
+## 写文章
 
-| 想改什么 | 改哪里 |
-| --- | --- |
-| 站点名称 / 副标题 / 作者 / 描述 | `_config.yml` 顶部 |
-| 头像 | 替换 `source/img/avatar.svg` |
-| 浏览器图标 | 替换 `source/img/favicon.svg` |
-| 首页横幅 | 替换 `source/img/banner.svg` |
-| 文章默认封面 | 替换 `source/img/cover-1.svg` 等，或调整 `_config.butterfly.yml` 的 `cover.default_cover` |
-| 导航菜单 | `_config.butterfly.yml` 的 `menu` |
-| 社交链接 / RSS | `_config.butterfly.yml` 的 `social` |
-| 关于页 | `source/about/index.md` |
-| 示例文章 | `source/_posts/` 下三个文件，可删可改 |
-| 评论（可选） | `_config.butterfly.yml` 的 `comments`，推荐 Giscus |
+### 方式一：浏览器后台（推荐）
 
-## 写一篇新文章
+1. 打开 <https://app.pagescms.org/>，用 GitHub 登录。
+2. 首次使用需安装 Pages CMS 的 GitHub App，并授权仓库 `cwh0704/edwardccc-blog`。
+3. 选择仓库 →「文章」→ 新建或编辑。
+4. 点击保存。Pages CMS 会把改动提交到 `main`，GitHub Actions 自动构建并部署。
+
+后台可以编辑标题、日期、分类、标签、摘要、封面和正文，也可以上传图片。所有内容仍然以 Markdown 存在 Git 仓库里。
+
+### 方式二：本地 Markdown
 
 ```bash
 npx hexo new post "文章标题"
+# 编辑 source/_posts/文章标题.md
+git add . && git commit -m "post: ..." && git push
 ```
 
-然后编辑 `source/_posts/` 下生成的 Markdown 文件，本地预览无误后发布。
+推送后等待 GitHub Actions 完成即可。
 
-## 发布到 GitHub Pages
+## 部署
 
-发布需要一个 GitHub 账号——这是唯一无法由工具代替的一步：账号必须属于你本人。
+架构：
 
-首次发布：
-
-```bash
-gh auth login     # 登录 GitHub，只需一次；未安装 gh 见 https://cli.github.com/
-./publish.sh
+```text
+Pages CMS / 本地 git push
+        │
+        ▼
+GitHub 仓库 cwh0704/edwardccc-blog (main)
+        │  GitHub Actions: npm ci → hexo generate
+        ▼
+Cloudflare Pages 项目 edwardccc
+        │
+        ├── https://edwardccc.pages.dev
+        └── https://edwardccc.is-a.dev (CNAME → pages.dev)
 ```
 
-脚本会自动完成：
+首次配置或 token 过期时，需要在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 中设置：
 
-1. 创建 `<你的用户名>.github.io` 仓库
-2. 推送源码到 `main` 分支
-3. 推送构建产物到 `gh-pages` 分支
-4. 启用 GitHub Pages 并等待构建
-5. 输出访问地址 `https://<你的用户名>.github.io`
+- `CLOUDFLARE_API_TOKEN`：Cloudflare API Token，权限至少包含 **Account → Cloudflare Pages → Edit**
+- `CLOUDFLARE_ACCOUNT_ID`：Cloudflare 账户 ID
 
-以后每次更新，只需再次运行 `./publish.sh`。
+然后手动运行一次 **Build and deploy** workflow，或推送任意提交。详细步骤见 [DEPLOY-CLOUDFLARE.md](DEPLOY-CLOUDFLARE.md)。
 
-> 安全说明：如果同名仓库已存在且不是本脚本创建的站点，脚本会停止，避免覆盖已有内容。
-
-## 部署方式 B：Cloudflare Pages + is-a.dev
-
-不想使用 `github.io` 时，可以改用 Cloudflare Pages 免费托管，并绑定免费域名 `*.is-a.dev`：
+本地手动部署（可选）：
 
 ```bash
-CUSTOM_DOMAIN=devlog.is-a.dev \
-CLOUDFLARE_API_TOKEN=... \
-CLOUDFLARE_ACCOUNT_ID=... \
+cp .env.example .env      # 填入 Cloudflare 凭据
 ./publish-cloudflare.sh
 ```
 
-完整步骤、分工和注意事项见 [DEPLOY-CLOUDFLARE.md](DEPLOY-CLOUDFLARE.md)。
+`.env` 已被 `.gitignore` 忽略，不要提交。
 
-## 可选：国内访问更稳
+## 自定义域名
 
-如果主要读者在国内，可以把同一个 GitHub 仓库连接到 Cloudflare Pages（免费）：
+`edwardccc.is-a.dev` 已向 is-a.dev 提交注册 PR。PR 合并后，DNS 的 CNAME 指向 `edwardccc.pages.dev`，Cloudflare 会自动签发 HTTPS。
 
-1. 注册 Cloudflare，进入 Workers & Pages → 创建 → 连接 Git 仓库
-2. 构建命令填 `npx hexo generate`，输出目录填 `public`
-3. 获得一个 `*.pages.dev` 免费地址，与 GitHub Pages 并存
+> is-a.dev 的服务条款明确禁止使用 AI 创建或修改注册 PR。该 PR 必须由账号本人提交和维护。
+
+## 安全
+
+- 仓库中不包含任何 API Token；`.env`、`.wrangler/`、`public/`、`node_modules/` 均已忽略。
+- Cloudflare Token 建议设置为短期有效，只授予 Pages 编辑权限，用完可撤销重建。
+- GitHub PAT 只用于本地推送/自动化配置，不要写进文件或提交历史。
 
 ## 常见问题
 
-- **没有域名可以用吗？** 可以。GitHub Pages 免费提供 `*.github.io` 子域名并自动启用 HTTPS。
-- **需要备案吗？** 使用 GitHub Pages / Cloudflare Pages 的默认域名不需要。
-- **想加评论？** 推荐 Giscus（基于 GitHub Discussions），在 `_config.butterfly.yml` 的 `comments` 中设置 `use: Giscus` 并填写仓库信息。
-- **想换主题？** 修改 `_config.yml` 的 `theme`；主题参数集中在 `_config.butterfly.yml`。
+- **页面没有更新？** 检查 GitHub Actions 最近一次运行是否成功。
+- **搜索没有结果？** 确认构建产物中存在 `public/search.xml`，并检查浏览器控制台。
+- **想改导航/侧边栏/页脚？** 编辑 `_config.icarus.yml`。
+- **想改视觉细节？** 编辑 `source/css/custom.css`；不要直接改 `node_modules`。
+- **想加评论？** Icarus 支持多种评论系统；在 `_config.icarus.yml` 增加 `comment` 配置即可。当前为了保持纯静态和零成本，未启用评论。

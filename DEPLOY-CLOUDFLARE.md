@@ -1,97 +1,127 @@
-# 部署到 Cloudflare Pages + is-a.dev
+# 部署：Cloudflare Pages + GitHub Actions + is-a.dev
 
-目标地址：`https://<前缀>.is-a.dev`（默认候选：`devlog.is-a.dev`）
+目标地址：
 
-架构：
+- 稳定地址：<https://edwardccc.pages.dev>
+- 自定义域名：<https://edwardccc.is-a.dev>（等待 is-a.dev PR 合并）
 
+## 架构
+
+```text
+GitHub 仓库 cwh0704/edwardccc-blog
+  │  push / Pages CMS 保存
+  ▼
+GitHub Actions
+  npm ci
+  npx hexo clean && npx hexo generate
+  npx wrangler pages deploy public
+  │
+  ▼
+Cloudflare Pages 项目 edwardccc
+  ├── edwardccc.pages.dev
+  └── edwardccc.is-a.dev  ──CNAME──►  edwardccc.pages.dev
 ```
-Hexo 构建产物 public/
-        │  wrangler 上传
-        ▼
-Cloudflare Pages 项目  ──►  <项目名>.pages.dev（免费 HTTPS）
-        ▲
-        │  自定义域名（通过 Cloudflare API 添加）
-        │
-is-a.dev 子域名  ──CNAME──►  <项目名>.pages.dev
+
+## 当前状态
+
+- Cloudflare Pages 项目 `edwardccc` 已存在，之前部署的是 Solitude 版本。
+- 新版本（Icarus Cyberpunk）的源码在 GitHub `main`。
+- GitHub Actions 工作流：`.github/workflows/deploy.yml`。
+- 自动部署需要两个 GitHub Actions secrets：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`。
+- is-a.dev PR [#65868](https://github.com/is-a-dev/register/pull/65868) 由账号本人提交，CI 已通过，等待维护者审核。
+
+## 一次性配置 GitHub Actions
+
+### 1. 创建 Cloudflare API Token
+
+Cloudflare Dashboard → **My Profile → API Tokens → Create Token**：
+
+- 使用模板 **Edit Cloudflare Workers** 也可以，但更小权限更好：
+- 自定义 Token，权限选择：
+  - **Account → Cloudflare Pages → Edit**
+- Account Resources 选择你的账户。
+- 设置较短的有效期（例如 30 天），到期后重新创建。
+
+复制生成的 Token（只显示一次）。
+
+### 2. 找到 Account ID
+
+Cloudflare Dashboard → 任意域名/Workers & Pages 概览页右侧，或 URL 中的 32 位十六进制字符串。
+
+### 3. 写入 GitHub Secrets
+
+GitHub 仓库 → **Settings → Secrets and variables → Actions → New repository secret**：
+
+| Name | Value |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | 上一步的 Token |
+| `CLOUDFLARE_ACCOUNT_ID` | 你的 Account ID |
+
+### 4. 触发部署
+
+两种方式：
+
+- 推送任意提交到 `main`；或
+- GitHub → **Actions → Build and deploy → Run workflow**。
+
+首次运行会安装依赖、构建并上传 `public/`。成功后：
+
+- <https://edwardccc.pages.dev> 会切换到新版本；
+- 自定义域名仍绑定在同一个 Pages 项目上，不需要重新添加。
+
+## 可视化后台：Pages CMS
+
+Pages CMS 是 MIT 开源的 Git-based CMS，托管版免费。它不存内容，所有保存都是对 GitHub 仓库的 commit。
+
+1. 打开 <https://app.pagescms.org/>，用 GitHub 登录。
+2. 安装/授权 Pages CMS GitHub App，选择仓库 `cwh0704/edwardccc-blog`。
+3. 进入项目，左侧会出现：
+   - **文章**：管理 `source/_posts/`
+   - **关于页**：管理 `source/about/index.md`
+   - 媒体库：管理 `source/img/`
+4. 修改后点击保存。Pages CMS 提交到 `main`，GitHub Actions 自动发布。
+
+配置文件是仓库根目录的 `.pages.yml`。它只描述哪些文件可编辑、字段是什么，不参与构建。
+
+## 自定义域名（is-a.dev）
+
+注册 PR 合并后，is-a.dev 会自动创建：
+
+```text
+edwardccc.is-a.dev  CNAME  edwardccc.pages.dev
 ```
 
-## 分工：哪些必须由你本人完成
+Cloudflare 会自动完成域名验证并签发 HTTPS，无需手动操作。
 
-1. **注册/登录 Cloudflare**（邮箱注册即可，不需要信用卡），并创建一个短期 API Token。
-2. **提交 is-a.dev 的 PR**：is-a.dev 服务条款第 6 条明确禁止使用 AI（包括 Claude Code）创建 PR，违者可能被关闭 PR、限制账号。因此这一步只能你本人操作。请使用官方模板、自己写一句 PR 描述，不要生成批量/模板化申请。
-3. **拥有一个 GitHub 账号**（is-a.dev 必须用个人 GitHub 账号注册，组织账号不行）。
-4. **确认子域名前缀**（默认 `devlog`）。
+### 重要：不要用 AI 操作 is-a.dev PR
 
-其余（构建、创建 Pages 项目、上传、添加自定义域名、等待状态、验证）都由代理完成。
+is-a.dev 的服务条款明确禁止使用 AI（包括 Claude Code）创建 PR，否则可能关闭 PR、限制账号。当前 PR 由账号本人提交；如果维护者要求修改，请用你自己的话回复。
 
-## 第一步：Cloudflare 账号与 Token
+PR：<https://github.com/is-a-dev/register/pull/65868>
 
-1. 打开 https://dash.cloudflare.com 注册并登录（邮箱验证，无需信用卡）。
-2. 在浏览器地址栏或 Workers & Pages 页面找到 **Account ID**（形如 `023e105f...`），复制备用。
-3. 右上角头像 → **My Profile → API Tokens → Create Token → Create Custom Token**：
-   - Permissions：`Account` → `Cloudflare Pages` → **Edit**
-   - 可选：`Account` → `Account Settings` → **Read**
-   - Account Resources：Include → 你的账号
-   - TTL：建议 1 天（部署完成后立即撤销）
-   - Create Token，复制一次性显示的 Token
-4. 把 **Token** 和 **Account ID** 发给代理（仅用于本次部署，完成后到同一页面 Revoke）。
+## 本地手动部署（备用）
 
-## 第二步：代理部署并添加自定义域名
-
-代理执行（Token 通过环境变量传入，不写入仓库）：
+如果 GitHub Actions 不可用，可以在本地直接上传：
 
 ```bash
-CUSTOM_DOMAIN=devlog.is-a.dev \
-CLOUDFLARE_API_TOKEN=... \
-CLOUDFLARE_ACCOUNT_ID=... \
+cp .env.example .env
+# 编辑 .env，填入 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID
 ./publish-cloudflare.sh
 ```
 
 脚本会：
 
-1. 创建（或复用）Cloudflare Pages 项目（若 `devlog` 被占用会自动改用 `devlog-pages`）
-2. 构建并上传 `public/`
-3. 输出 `https://<项目名>.pages.dev`
-4. 通过 Cloudflare API 添加 `devlog.is-a.dev`（is-a.dev 在 Public Suffix List 中，**Cloudflare 控制台无法添加，必须走 API**）
-5. 输出 is-a.dev 需要的 CNAME 目标：`<项目名>.pages.dev`
+1. 校验 Token；
+2. 复用 `edwardccc` 项目（不存在则创建）；
+3. 构建；
+4. 用 Wrangler 上传 `public/`；
+5. 如果设置了 `CUSTOM_DOMAIN`，尝试绑定并查询状态。
 
-## 第三步：你提交 is-a.dev PR
+`.env` 已被忽略，不要提交。
 
-**请勿使用 AI 生成/提交这个 PR。** 按官方指南操作：
+## 安全建议
 
-- 官方 Cloudflare Pages + is-a.dev 指南：https://docs.is-a.dev/guides/cloudflare-pages/
-- 注册仓库：https://github.com/is-a-dev/register
-
-步骤概要：
-
-1. Fork `is-a-dev/register`。
-2. 在 `domains/` 下新建 `<前缀>.json`，按官方示例填写：
-   - `owner.username`：你的 GitHub 用户名
-   - `records.CNAME`：脚本输出的 `<项目名>.pages.dev`
-3. 提交 commit，向 `is-a-dev/register` 的 `main` 分支发起 Pull Request。
-4. PR 描述用你自己的话简单说明：这是个人技术博客，托管在 Cloudflare Pages。保持简洁、真实，不要复制 AI 生成的模板。
-5. 关注 PR，按维护者要求修改；合并后 DNS 几分钟内生效。
-
-## 第四步：验证
-
-PR 合并后，代理会轮询并验证：
-
-- DNS：`devlog.is-a.dev` 能解析到 Cloudflare Pages
-- HTTPS：证书签发成功
-- 页面：首页、文章页、搜索、RSS 正常
-
-最终地址：`https://devlog.is-a.dev`
-
-## is-a.dev 规则要点（务必遵守）
-
-- 仅限个人、非商业、与软件开发相关的项目；**与开发无关的生活博客会被拒绝**。本站是技术博客，符合要求。
-- 必须使用个人 GitHub 账号；组织账号不能注册。
-- 审核通常 1~3 天，可能要求修改；不保证永久保留，运营方可随时收回。
-- 免费域名不要绑定重要邮箱、支付或账号找回；它只是门面，不是长期资产。
-- 官方明确禁止 AI 创建 PR；使用官方模板 + 自己的描述最稳妥。
-
-## 安全提示
-
-- Token 只给 `Cloudflare Pages: Edit` 权限，设置最短有效期，部署完成后立即 Revoke。
-- Token 放在环境变量或本机 `.env`（已加入 `.gitignore`），不要提交到 Git。
-- 如果 `devlog.is-a.dev` 的 PR 被拒或前缀被占用，换一个前缀即可，Cloudflare Pages 的 `pages.dev` 地址不受影响。
+- Cloudflare Token 只授予 **Cloudflare Pages: Edit**，不要使用 Global API Key。
+- 设置有效期，过期后重新创建并更新 GitHub Secret。
+- GitHub PAT 不要写进仓库；如果曾经出现在聊天/日志中，用完请撤销。
+- 仓库是 Public，代码和文章都公开；不要把私人笔记或密钥放进 `source/`。

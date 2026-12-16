@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#04121a"/>
+      <stop offset="1" stop-color="#00313d"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="78%" cy="20%" r="70%">
+      <stop offset="0" stop-color="#00f0ff" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#00f0ff" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="38" height="38" patternUnits="userSpaceOnUse">
+      <path d="M38 0H0V38" fill="none" stroke="#00f0ff" stroke-opacity=".07" stroke-width="1"/>
+    </pattern>
+    <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="1" fill="#000" fill-opacity=".16"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="675" fill="url(#bg)"/>
+  <rect width="1200" height="675" fill="url(#glow)"/>
+  <rect width="1200" height="675" fill="url(#grid)"/>
+  <rect width="1200" height="675" fill="url(#scan)"/>
+  <path d="M28 68V28h40M1132 28h40v40M1172 607v40h-40M68 647H28v-40" fill="none" stroke="#00f0ff" stroke-opacity=".55" stroke-width="2"/>
+  <rect x="40" y="40" width="1120" height="595" fill="none" stroke="#00f0ff" stroke-opacity=".12"/>
+  <circle cx="960" cy="250" r="150" fill="none" stroke="#00f0ff" stroke-opacity=".35" stroke-width="2"/>
+  <circle cx="960" cy="250" r="105" fill="none" stroke="#00f0ff" stroke-opacity=".16" stroke-width="1.5"/>
+  <path d="M1028 318l74 74" stroke="#00f0ff" stroke-opacity=".45" stroke-width="10" stroke-linecap="round"/>
+  <text x="64" y="108" font-family="JetBrains Mono, ui-monospace, monospace" font-size="20" fill="#00f0ff" fill-opacity=".85" letter-spacing="6">EDWARDCCC / SYSTEM</text>
+  <text x="64" y="522" font-family="Oxanium, ui-monospace, monospace" font-size="58" font-weight="700" fill="#ffffff" letter-spacing="3">SEARCH INDEX</text>
+  <rect x="64" y="558" width="96" height="5" fill="#00f0ff"/>
+  <text x="64" y="598" font-family="JetBrains Mono, ui-monospace, monospace" font-size="18" fill="#ffffff" fill-opacity=".55" letter-spacing="4">QUERY // LOCAL ONLY</text>
+  <text x="1136" y="620" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#00f0ff" fill-opacity=".7" letter-spacing="3">SYS//ONLINE</text>
+</svg>

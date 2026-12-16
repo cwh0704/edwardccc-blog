@@ -7,8 +7,8 @@
 #   CLOUDFLARE_ACCOUNT_ID  Cloudflare 账户 ID
 #
 # 可选环境变量：
-#   CUSTOM_DOMAIN=devlog.is-a.dev   要绑定的域名
-#   CF_PAGES_PROJECT=devlog-pages   指定 Pages 项目名（默认由域名前缀推导）
+#   CUSTOM_DOMAIN=edwardccc.is-a.dev   要绑定的域名
+#   CF_PAGES_PROJECT=edwardccc         指定 Pages 项目名（默认由域名前缀推导）
 #
 # 说明：
 #   is-a.dev 在 Public Suffix List 中，Cloudflare 控制台无法直接添加
@@ -77,7 +77,7 @@ fi
 
 # ---------- 决定 Pages 项目名 ----------
 BASE="${CUSTOM_DOMAIN%%.*}"
-[ -n "${BASE}" ] || BASE="devlog"
+[ -n "${BASE}" ] || BASE="edwardccc"
 BASE="$(printf '%s' "${BASE}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g; s/--*/-/g; s/^-//; s/-$//')"
 [ -n "${PROJECT}" ] || PROJECT="${BASE}"
 

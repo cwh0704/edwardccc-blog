@@ -7,3 +7,6 @@ public/
 .deploy*/
 _multiconfig.yml
 .env
+.env.*
+!.env.example
+.wrangler/

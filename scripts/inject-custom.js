@@ -1,0 +1,29 @@
+/* Inject the custom stylesheet, the local search script, and a canonical link
+ * for generated index pages that Icarus leaves without one.
+ * Icarus has no custom CSS option, so this is done in an after-render hook.
+ */
+'use strict';
+
+hexo.extend.filter.register('after_render:html', function (html, data) {
+  if (!html || html.indexOf('</head>') === -1) return html;
+
+  const root = (this.config.root || '/').replace(/\/?$/, '/');
+  const css = `<link rel="stylesheet" href="${root}css/custom.css">`;
+  const js = `<script defer src="${root}js/local-search.js"></script>`;
+
+  if (html.indexOf('/css/custom.css') === -1) {
+    html = html.replace('</head>', css + '\n</head>');
+  }
+
+  if (!/rel="canonical"/.test(html) && data && data.path) {
+    const siteUrl = (this.config.url || '').replace(/\/$/, '');
+    const path = String(data.path).replace(/^\/+/, '').replace(/index\.html$/, '');
+    const canonical = siteUrl + '/' + path;
+    html = html.replace('</head>', `<link rel="canonical" href="${canonical}">\n</head>`);
+  }
+
+  if (html.indexOf('/js/local-search.js') === -1) {
+    html = html.replace('</body>', js + '\n</body>');
+  }
+  return html;
+});

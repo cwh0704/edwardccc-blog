@@ -1,1 +1,0 @@
-This site is built with Hexo + Butterfly and deployed by publish.sh.

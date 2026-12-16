@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#05060f"/>
+      <stop offset=".55" stop-color="#071a2a"/>
+      <stop offset="1" stop-color="#2a0722"/>
+    </linearGradient>
+    <radialGradient id="cyan" cx="20%" cy="10%" r="65%">
+      <stop offset="0" stop-color="#02d7f2" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#02d7f2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="pink" cx="90%" cy="85%" r="65%">
+      <stop offset="0" stop-color="#ff2e97" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#ff2e97" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#02d7f2" stroke-opacity=".06" stroke-width="1"/>
+    </pattern>
+    <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="1" fill="#000" fill-opacity=".18"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#cyan)"/>
+  <rect width="1200" height="630" fill="url(#pink)"/>
+  <rect width="1200" height="630" fill="url(#grid)"/>
+  <rect width="1200" height="630" fill="url(#scan)"/>
+  <path d="M30 74V30h44M1126 30h44v44M1170 556v44h-44M74 600H30v-44" fill="none" stroke="#02d7f2" stroke-opacity=".6" stroke-width="2"/>
+  <rect x="46" y="46" width="1108" height="538" fill="none" stroke="#02d7f2" stroke-opacity=".13"/>
+  <circle cx="1020" cy="135" r="86" fill="none" stroke="#ff2e97" stroke-opacity=".4" stroke-width="2"/>
+  <circle cx="1020" cy="135" r="52" fill="none" stroke="#02d7f2" stroke-opacity=".35" stroke-width="2"/>
+  <circle cx="1020" cy="135" r="9" fill="#fcee09"/>
+  <text x="84" y="126" font-family="JetBrains Mono, monospace" font-size="18" fill="#02d7f2" letter-spacing="7">EDWARDCCC / FIELD NOTES</text>
+  <text x="84" y="330" font-family="Oxanium, sans-serif" font-size="112" font-weight="700" fill="#ffffff" letter-spacing="4">EDWARDCCC</text>
+  <rect x="86" y="372" width="128" height="7" fill="#02d7f2"/>
+  <text x="86" y="438" font-family="Oxanium, sans-serif" font-size="34" fill="#c3c8e6" letter-spacing="3">ENGINEER / WRITER</text>
+  <text x="86" y="500" font-family="JetBrains Mono, monospace" font-size="19" fill="#7f82ad" letter-spacing="2">记录技术，沉淀思考。</text>
+  <text x="1114" y="552" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="16" fill="#02d7f2" letter-spacing="3">edwardccc.is-a.dev</text>
+  <text x="84" y="552" font-family="JetBrains Mono, monospace" font-size="14" fill="#ff2e97" opacity=".8" letter-spacing="3">SYS//ONLINE</text>
+</svg>

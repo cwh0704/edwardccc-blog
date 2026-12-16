@@ -1,0 +1,157 @@
+version: 7.0.0
+variant: cyberpunk
+appearance: dark
+logo: /img/logo-cyber.svg
+logo_dark: /img/logo-cyber.svg
+head:
+  favicon: /img/favicon-cyber.svg
+  manifest:
+    name: edwardccc
+    short_name: edwardccc
+    start_url: /
+    theme_color: "#05060a"
+    background_color: "#07060f"
+    display: standalone
+    icons:
+      - src: /img/logo-cyber.svg
+        sizes: any
+        type: image/svg+xml
+  open_graph:
+    title: null
+    type: null
+    url: null
+    image: /img/og-cyber.jpg
+    site_name: null
+    author: null
+    description: null
+    twitter_card: null
+    twitter_id: null
+    twitter_site: null
+    google_plus: null
+    fb_admins: null
+    fb_app_id: null
+  structured_data:
+    title: null
+    description: null
+    url: null
+    author: null
+    publisher: null
+    publisher_logo: null
+    image: /img/og-cyber.jpg
+  meta:
+    - name=theme-color;content=#05060a
+  rss: /atom.xml
+navbar:
+  sticky: true
+  menu:
+    首页: /
+    归档: /archives
+    分类: /categories
+    标签: /tags
+    关于: /about
+    搜索: /search
+  links:
+    管理:
+      icon: fas fa-lock
+      url: https://app.pagescms.org
+footer:
+  copyright: © 2026 edwardccc
+  links: {}
+article:
+  highlight:
+    theme: atom-one-dark
+    dark_theme: atom-one-dark
+    clipboard: true
+    fold: unfolded
+    fold_preview: 0
+  readtime: true
+  update_time: true
+  outdated_notice:
+    enable: false
+    days: 365
+donates: []
+sidebar:
+  left:
+    sticky: true
+  right:
+    sticky: true
+widgets:
+  - position: left
+    type: profile
+    author: edwardccc
+    author_title: 软件开发者 / 技术写作者
+    location: China
+    avatar: /img/avatar-cyber.svg
+    avatar_rounded: false
+    gravatar: null
+    follow_link: null
+    social_links: {}
+  - position: left
+    type: toc
+    index: true
+    collapsed: false
+    depth: 3
+  - position: left
+    type: categories
+    order_by: length
+    show_count: true
+  - position: right
+    type: recent_posts
+    limit: 5
+  - position: right
+    type: archives
+    group_by: monthly
+    order: -1
+    show_count: true
+  - position: right
+    type: tags
+    order_by: name
+    show_count: true
+plugins:
+  animejs: true
+  back_to_top: true
+  baidu_analytics:
+    tracking_id: null
+  bing_webmaster:
+    tracking_id: null
+  busuanzi: false
+  cnzz:
+    id: null
+    web_id: null
+  gallery: true
+  google_analytics:
+    tracking_id: null
+  hotjar:
+    site_id: null
+  katex: false
+  mathjax: false
+  matomo:
+    url: null
+    site_id: null
+    disable_cookies: false
+  outdated_browser: false
+  pjax: true
+  prefetch: true
+  progressbar: true
+  statcounter:
+    project: null
+    security: null
+  twitter_conversion_tracking:
+    pixel_id: null
+  umami:
+    website_id: null
+    script_url: https://cloud.umami.is/script.js
+    domains: null
+  waline_pageview: false
+providers:
+  cdn: jsdelivr
+  cdn_overrides:
+    jquery: /vendor/${package}@${version}/${filename}
+    clipboard: /vendor/${package}@${version}/${filename}
+    highlight.js: /vendor/${package}@${version}/${filename}
+    justified-gallery: /vendor/${package}@${version}/${filename}
+    lightgallery: /vendor/${package}@${version}/${filename}
+    pace-js: /vendor/${package}@${version}/${filename}
+  fontcdn: /css/fonts.css
+  iconcdn: /vendor/fontawesome/css/all.min.css
+toc: true

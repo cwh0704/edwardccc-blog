@@ -1,0 +1,77 @@
+# Pages CMS 配置：https://pagescms.org/docs/configuration/
+# 在 GitHub 上安装 Pages CMS GitHub App 后，打开 https://app.pagescms.org/
+media:
+  input: source/img
+  output: /img
+
+content:
+  - name: posts
+    label: 文章
+    type: collection
+    path: source/_posts
+    filename: '{primary}.md'
+    create:
+      label: 写新文章
+    view:
+      fields: [title, date, categories]
+      primary: title
+      default:
+        sort: date
+        order: desc
+    fields:
+      - name: title
+        label: 标题
+        type: string
+        required: true
+      - name: date
+        label: 发布时间
+        type: date
+        required: true
+        options:
+          time: true
+          format: yyyy-MM-dd HH:mm:ss
+      - name: updated
+        label: 更新时间（可选）
+        type: date
+        options:
+          time: true
+          format: yyyy-MM-dd HH:mm:ss
+      - name: categories
+        label: 分类
+        type: string
+        list: true
+        required: true
+        options:
+          min: 1
+      - name: tags
+        label: 标签
+        type: string
+        list: true
+      - name: description
+        label: 摘要
+        type: text
+        description: 显示在搜索结果和社交分享中。
+      - name: cover
+        label: 封面
+        type: image
+        description: 从 source/img 选择，或直接上传新图片。
+      - name: body
+        label: 正文
+        type: rich-text
+        required: true
+
+  - name: about
+    label: 关于页
+    type: file
+    path: source/about/index.md
+    fields:
+      - name: title
+        label: 页面标题
+        type: string
+      - name: body
+        label: 正文
+        type: rich-text
+
+settings:
+  content:
+    merge: true

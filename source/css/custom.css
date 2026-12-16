@@ -1,0 +1,350 @@
+/* ============================================================
+   edwardccc · Icarus Cyberpunk 定制层
+   只做增量修饰，不改主题核心结构
+   ============================================================ */
+
+:root {
+  --ec-cyan: #02d7f2;
+  --ec-pink: #ff2e97;
+  --ec-yellow: #fcee09;
+  --ec-ink: #c3c8e6;
+  --ec-muted: #7f82ad;
+  --ec-line: rgba(2, 215, 242, 0.18);
+  --ec-panel: rgba(13, 12, 29, 0.72);
+}
+
+::selection {
+  background: rgba(2, 215, 242, 0.28);
+  color: #ffffff;
+}
+
+html {
+  scrollbar-color: #2c2a4d #07060f;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: #07060f;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2c2a4d;
+  border: 2px solid #07060f;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ec-cyan);
+}
+
+/* ---------- 导航 ---------- */
+
+.navbar-main .navbar-item img,
+.footer-logo img {
+  filter: drop-shadow(0 0 8px rgba(2, 215, 242, 0.35));
+}
+
+.navbar-main .navbar-start .navbar-item {
+  letter-spacing: 0.06em;
+}
+
+/* ---------- 文章卡片 ---------- */
+
+#main .card-image .image.is-7by3 {
+  overflow: hidden;
+  background: #07060f;
+}
+
+#main .card-image .image.is-7by3 img {
+  transition: transform 0.65s cubic-bezier(0.2, 0.7, 0.3, 1);
+  will-change: transform;
+}
+
+#main .card:hover .card-image .image.is-7by3 img {
+  transform: scale(1.025);
+}
+
+.article .content {
+  line-height: 1.85;
+}
+
+.article .content > p:first-child {
+  color: #dde2ff;
+}
+
+.article .content h2 {
+  margin-top: 2.4rem;
+}
+
+.article .content h3 {
+  margin-top: 1.9rem;
+}
+
+.article .content ul li,
+.article .content ol li {
+  margin-bottom: 0.35rem;
+}
+
+.article .content img {
+  border: 1px solid var(--ec-line);
+}
+
+.article .content blockquote {
+  color: #cfd3ef;
+}
+
+.article-more {
+  margin-top: 1.1rem;
+  letter-spacing: 0.1em;
+}
+
+.article-meta {
+  letter-spacing: 0.08em;
+}
+
+/* ---------- 页脚：只保留自己的版权行 ---------- */
+
+.footer {
+  padding: 2rem 1.5rem 2.6rem;
+  border-top: 1px solid rgba(2, 215, 242, 0.12);
+}
+
+/* Icarus 固定输出的 “© 年 作者 Powered by Hexo & Icarus” */
+.footer .level-start > p.is-size-7:first-of-type {
+  display: none !important;
+}
+
+.footer .level-start > p.is-size-7:last-of-type {
+  margin-top: 0.55rem;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  color: var(--ec-muted);
+  text-transform: uppercase;
+}
+
+/* ---------- 本地搜索 ---------- */
+
+.local-search {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.search-terminal {
+  border: 1px solid rgba(2, 215, 242, 0.32);
+  background:
+    linear-gradient(180deg, rgba(2, 215, 242, 0.055), transparent 42%),
+    rgba(5, 8, 18, 0.88);
+  box-shadow:
+    0 0 0 1px rgba(2, 215, 242, 0.05) inset,
+    0 18px 50px rgba(0, 0, 0, 0.35),
+    0 0 30px rgba(2, 215, 242, 0.06);
+}
+
+.search-terminal-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.62rem 0.85rem;
+  border-bottom: 1px solid rgba(2, 215, 242, 0.16);
+  background: rgba(2, 215, 242, 0.045);
+}
+
+.search-terminal-bar .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.dot-red { background: #ff003c; box-shadow: 0 0 8px rgba(255, 0, 60, 0.55); }
+.dot-yellow { background: var(--ec-yellow); box-shadow: 0 0 8px rgba(252, 238, 9, 0.45); }
+.dot-green { background: #00ff41; box-shadow: 0 0 8px rgba(0, 255, 65, 0.45); }
+
+.search-terminal-title {
+  margin-left: 0.55rem;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  color: var(--ec-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 1rem 0.85rem;
+}
+
+.search-field > i {
+  color: var(--ec-cyan);
+  font-size: 0.95rem;
+  flex: 0 0 auto;
+}
+
+.search-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #ffffff;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.98rem;
+  box-shadow: none;
+}
+
+.search-field input::placeholder {
+  color: rgba(195, 200, 230, 0.45);
+}
+
+.search-field input::-webkit-search-cancel-button {
+  filter: invert(1) opacity(0.5);
+}
+
+.search-field kbd {
+  flex: 0 0 auto;
+  padding: 0.12rem 0.45rem;
+  border: 1px solid rgba(2, 215, 242, 0.3);
+  border-bottom-width: 2px;
+  background: rgba(2, 215, 242, 0.06);
+  color: var(--ec-cyan);
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.68rem;
+  line-height: 1.4;
+}
+
+.search-hint {
+  margin: 0;
+  padding: 0 1rem 0.9rem;
+  color: var(--ec-muted);
+  font-size: 0.72rem;
+  line-height: 1.6;
+}
+
+.search-status {
+  margin: 1rem 0 0.65rem;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  color: var(--ec-muted);
+}
+
+.search-results {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.search-result {
+  display: block;
+  padding: 0.95rem 1.05rem;
+  border: 1px solid rgba(2, 215, 242, 0.16);
+  background: rgba(13, 12, 29, 0.62);
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+
+.search-result:hover {
+  border-color: rgba(2, 215, 242, 0.65);
+  background: rgba(2, 215, 242, 0.055);
+  transform: translateX(3px);
+}
+
+.search-result-title {
+  margin: 0 0 0.3rem;
+  color: #f3f5ff;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.search-result-snippet {
+  margin: 0 0 0.45rem;
+  color: #9a9cc2;
+  font-size: 0.8rem;
+  line-height: 1.7;
+}
+
+.search-result-url {
+  display: block;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.64rem;
+  letter-spacing: 0.04em;
+  color: rgba(2, 215, 242, 0.62);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.local-search mark {
+  padding: 0 0.08em;
+  background: rgba(252, 238, 9, 0.18);
+  color: var(--ec-yellow);
+}
+
+/* ---------- 关于页 ---------- */
+
+.article .content > p:first-child {
+  font-size: 1.04rem;
+}
+
+.article .content blockquote {
+  margin: 1.6rem 0;
+  padding: 0.9rem 1.2rem;
+  border-left: 3px solid var(--ec-yellow);
+  background: rgba(180, 92, 255, 0.08);
+}
+
+.article .content blockquote p {
+  margin: 0;
+}
+
+/* ---------- 归档 / 分类 / 标签 ---------- */
+
+.timeline .timeline-item .timeline-marker.is-image.is-primary {
+  border-color: var(--ec-cyan);
+}
+
+.menu-list .tag,
+.tag:not(body) {
+  letter-spacing: 0.02em;
+}
+
+/* ---------- 移动端 ---------- */
+
+@media screen and (max-width: 768px) {
+  .footer {
+    padding: 1.6rem 1.1rem 2.1rem;
+  }
+
+  .search-field {
+    gap: 0.6rem;
+    padding: 0.85rem;
+  }
+
+  .search-field kbd,
+  .search-terminal-title {
+    display: none;
+  }
+
+  .search-field input {
+    font-size: 0.9rem;
+  }
+
+  .search-hint {
+    padding: 0 0.85rem 0.8rem;
+    font-size: 0.68rem;
+  }
+
+  .article .content {
+    font-size: 0.94rem;
+  }
+
+  .article-meta {
+    letter-spacing: 0.04em;
+  }
+}
