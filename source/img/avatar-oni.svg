@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Cyberpunk neon oni mask avatar">
+  <defs>
+    <radialGradient id="bg" cx="38%" cy="28%" r="78%">
+      <stop offset="0" stop-color="#0b2331"/>
+      <stop offset=".48" stop-color="#0a0a18"/>
+      <stop offset="1" stop-color="#190617"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="50%" cy="42%" r="55%">
+      <stop offset="0" stop-color="#02d7f2" stop-opacity=".22"/>
+      <stop offset=".7" stop-color="#02d7f2" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#02d7f2" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mask" x1="0" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#1a2036"/>
+      <stop offset=".5" stop-color="#0c0e1e"/>
+      <stop offset="1" stop-color="#1d1029"/>
+    </linearGradient>
+    <linearGradient id="horn" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#0c0d1c"/>
+      <stop offset="1" stop-color="#2a2552"/>
+    </linearGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fcee09"/>
+      <stop offset=".32" stop-color="#02d7f2"/>
+      <stop offset=".78" stop-color="#8bfbff"/>
+      <stop offset="1" stop-color="#02d7f2"/>
+    </linearGradient>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M28 0H0V28" fill="none" stroke="#02d7f2" stroke-opacity=".06" stroke-width="1"/>
+    </pattern>
+    <pattern id="scan" width="5" height="5" patternUnits="userSpaceOnUse">
+      <rect width="5" height="1.5" fill="#000" fill-opacity=".2"/>
+    </pattern>
+    <clipPath id="circle"><circle cx="256" cy="256" r="252"/></clipPath>
+    <filter id="bloom" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#circle)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <rect width="512" height="512" fill="url(#grid)"/>
+    <rect width="512" height="512" fill="url(#halo)"/>
+    <circle cx="256" cy="256" r="250" fill="none" stroke="#02d7f2" stroke-opacity=".22" stroke-width="2"/>
+    <circle cx="256" cy="256" r="236" fill="none" stroke="#02d7f2" stroke-opacity=".18" stroke-width="2" stroke-dasharray="4 16"/>
+    <path d="M256 12v18M256 482v18M12 256h18M482 256h18" stroke="#ff2e97" stroke-opacity=".55" stroke-width="3"/>
+
+    <!-- halo behind the head -->
+    <circle cx="256" cy="250" r="196" fill="none" stroke="#02d7f2" stroke-opacity=".1" stroke-width="1.5"/>
+    <path d="M100 346c28 58 86 96 156 96s128-38 156-96" fill="none" stroke="#ff2e97" stroke-opacity=".2" stroke-width="2"/>
+
+    <!-- bust -->
+    <path d="M-20 512c18-92 92-142 176-162l100-20 100 20c84 20 158 70 176 162z" fill="#070812" stroke="#02d7f2" stroke-opacity=".28" stroke-width="2"/>
+    <path d="M40 512c16-62 64-104 126-124M472 512c-16-62-64-104-126-124" fill="none" stroke="#ff2e97" stroke-opacity=".28" stroke-width="2"/>
+    <path d="M124 462l38 18M388 462l-38 18" stroke="#fcee09" stroke-opacity=".45" stroke-width="3"/>
+
+    <!-- neck -->
+    <path d="M216 374h80l12 84h-104z" fill="#0a0b17" stroke="#02d7f2" stroke-opacity=".35" stroke-width="2"/>
+    <path d="M228 400h56M224 420h64" stroke="#02d7f2" stroke-opacity=".3" stroke-width="2"/>
+
+    <!-- horns -->
+    <path d="M178 168L92 52l-22 22 54 122z" fill="url(#horn)" stroke="#fcee09" stroke-opacity=".9" stroke-width="3"/>
+    <path d="M99 75l48 88" stroke="#fcee09" stroke-opacity=".55" stroke-width="2"/>
+    <path d="M334 168l86-116 22 22-54 122z" fill="url(#horn)" stroke="#fcee09" stroke-opacity=".9" stroke-width="3"/>
+    <path d="M413 75l-48 88" stroke="#fcee09" stroke-opacity=".55" stroke-width="2"/>
+    <circle cx="77" cy="60" r="5" fill="#ff2e97" filter="url(#soft)"/>
+    <circle cx="435" cy="60" r="5" fill="#02d7f2" filter="url(#soft)"/>
+
+    <!-- mask -->
+    <path d="M256 74l82 30 30 96-20 116-52 58-40 16-40-16-52-58-20-116 30-96z" fill="url(#mask)" stroke="#02d7f2" stroke-opacity=".8" stroke-width="3"/>
+    <path d="M256 74l82 30 30 96-20 116-52 58-40 16V74z" fill="#ffffff" fill-opacity=".018"/>
+
+    <!-- forehead plate -->
+    <path d="M182 146l74-34 74 34-12 44H194z" fill="#090a16" stroke="#02d7f2" stroke-opacity=".4" stroke-width="2"/>
+    <path d="M198 160h116" stroke="#ff2e97" stroke-opacity=".7" stroke-width="3"/>
+    <path d="M256 114v42" stroke="#02d7f2" stroke-opacity=".65" stroke-width="2"/>
+    <circle cx="256" cy="164" r="5" fill="#fcee09" filter="url(#soft)"/>
+
+    <!-- brow -->
+    <path d="M150 214l106-16 106 16-14 30-92-14-92 14z" fill="#070812" stroke="#02d7f2" stroke-opacity=".35" stroke-width="2"/>
+
+    <!-- eyes -->
+    <g filter="url(#bloom)">
+      <path d="M158 252l68 14-8 28-62-14z" fill="url(#visor)"/>
+      <path d="M354 252l-68 14 8 28 62-14z" fill="url(#visor)"/>
+    </g>
+    <path d="M170 258l36 8-3 10-33-7z" fill="#f4feff" opacity=".9"/>
+    <path d="M342 258l-36 8 3 10 33-7z" fill="#f4feff" opacity=".9"/>
+    <path d="M256 264v62" stroke="#02d7f2" stroke-opacity=".45" stroke-width="2"/>
+    <path d="M248 280l8-7 8 7-8 12z" fill="#ff2e97" filter="url(#soft)"/>
+
+    <!-- cheeks and circuits -->
+    <g fill="none" stroke="#ff2e97" stroke-opacity=".7" stroke-width="2">
+      <path d="M158 310l-14 44 28 30"/>
+      <path d="M354 310l14 44-28 30"/>
+      <path d="M166 320h24M346 320h-24"/>
+    </g>
+    <g fill="#02d7f2" fill-opacity=".9">
+      <circle cx="146" cy="354" r="4"/>
+      <circle cx="366" cy="354" r="4"/>
+    </g>
+    <g fill="none" stroke="#02d7f2" stroke-opacity=".4" stroke-width="2">
+      <path d="M182 192h-18l-12 18M330 192h18l12 18"/>
+      <path d="M196 342h120"/>
+    </g>
+
+    <!-- mouth grille -->
+    <path d="M196 344l60 16 60-16-18 54-42 26-42-26z" fill="#080913" stroke="#fcee09" stroke-opacity=".55" stroke-width="2"/>
+    <g stroke="#fcee09" stroke-opacity=".65" stroke-width="4">
+      <path d="M216 356v44M236 361v48M276 361v48M296 356v44"/>
+    </g>
+    <path d="M205 350l51 13 51-13" stroke="#ff2e97" stroke-opacity=".55" stroke-width="2" fill="none"/>
+
+    <!-- ear modules -->
+    <g>
+      <circle cx="140" cy="288" r="26" fill="#0a0b17" stroke="#02d7f2" stroke-opacity=".6" stroke-width="3"/>
+      <circle cx="140" cy="288" r="12" fill="none" stroke="#fcee09" stroke-opacity=".7" stroke-width="2"/>
+      <circle cx="140" cy="288" r="4" fill="#ff2e97"/>
+      <circle cx="372" cy="288" r="26" fill="#0a0b17" stroke="#02d7f2" stroke-opacity=".6" stroke-width="3"/>
+      <circle cx="372" cy="288" r="12" fill="none" stroke="#fcee09" stroke-opacity=".7" stroke-width="2"/>
+      <circle cx="372" cy="288" r="4" fill="#ff2e97"/>
+    </g>
+
+    <!-- cables -->
+    <g fill="none" stroke-linecap="round">
+      <path d="M142 314c-26 34-30 68-14 98" stroke="#ff2e97" stroke-opacity=".55" stroke-width="4"/>
+      <path d="M370 314c26 34 30 68 14 98" stroke="#02d7f2" stroke-opacity=".55" stroke-width="4"/>
+      <path d="M150 326c-12 26-12 48-4 68" stroke="#fcee09" stroke-opacity=".4" stroke-width="2"/>
+      <path d="M362 326c12 26 12 48 4 68" stroke="#fcee09" stroke-opacity=".4" stroke-width="2"/>
+    </g>
+
+    <!-- small unit mark -->
+    <text x="256" y="146" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" letter-spacing="4" fill="#02d7f2" fill-opacity=".55">UNIT 07</text>
+    <rect width="512" height="512" fill="url(#scan)"/>
+  </g>
+</svg>
