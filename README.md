@@ -2,7 +2,7 @@
 
 个人技术博客：Hexo + Icarus Cyberpunk，纯静态、零服务器、可视化写作。
 
-- 生产地址：<https://edwardccc.pages.dev>
+- 生产地址：<https://edwardccc.pages.dev>（Icarus Cyberpunk 版已上线）
 - 自定义域名：`https://edwardccc.is-a.dev`（is-a.dev PR [#65868](https://github.com/is-a-dev/register/pull/65868) 审核中）
 - 源码：<https://github.com/cwh0704/edwardccc-blog>
 - 可视化后台：<https://app.pagescms.org/>（Pages CMS，GitHub App）

@@ -24,11 +24,11 @@ Cloudflare Pages 项目 edwardccc
 
 ## 当前状态（2026-12-16）
 
-- 新版本（Icarus Cyberpunk）源码已推送到 GitHub `main`。
-- GitHub Actions 工作流 `.github/workflows/deploy.yml` 已能成功构建；部署步骤暂时跳过，因为还缺有效的 `CLOUDFLARE_API_TOKEN`。
-- Cloudflare Pages 项目 `edwardccc` 已存在，`https://edwardccc.pages.dev` 目前仍是旧版 Solitude 页面，首次成功部署后会切换。
-- GitHub Actions secrets 中 `CLOUDFLARE_ACCOUNT_ID` 已配置；`CLOUDFLARE_API_TOKEN` 需要重新创建（之前的 Token 已失效）。
-- is-a.dev PR [#65868](https://github.com/is-a-dev/register/pull/65868) 由账号本人提交，CI 已通过，等待维护者审核。
+- Icarus Cyberpunk 新版本已部署到生产：<https://edwardccc.pages.dev>。
+- GitHub Actions 自动构建 + 部署已跑通；`main` 分支每次提交都会发布。
+- 用于部署的 Cloudflare Token 已收窄为 **Pages Read + Pages Write**，只对当前账户生效；已写入 GitHub Actions secret `CLOUDFLARE_API_TOKEN`。
+- 自定义域名 `edwardccc.is-a.dev` 仍是 `pending`，原因是 is-a.dev 的 CNAME 尚未生效；PR [#65868](https://github.com/is-a-dev/register/pull/65868) 由账号本人提交，CI 已通过，等待维护者审核。
+- Pages CMS 的 GitHub App 还需要账号本人安装一次（见下文）。
 
 ## 一次性配置 GitHub Actions
 
