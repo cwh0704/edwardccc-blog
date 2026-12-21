@@ -1,7 +1,7 @@
 ---
 title: "Flink CDC 入门：MySQL 到数仓的实时同步"
 date: 2023-09-21 12:31:00
-description: "从 MySQL 二进制日志配置、Flink CDC 到下游 Kafka 写入，说明全量与增量快照的衔接原理，并总结表结构演化、检查点恢复与位点过期等故障场景。"
+description: "从 MySQL 二进制日志配置、Flink CDC 到下游 Kafka 写入，说明全量与增量快照的衔接原理，并整理表结构演化、检查点恢复与位点过期等故障场景。"
 categories:
   - 大数据
 tags:
@@ -12,11 +12,11 @@ cover: /img/covers/flink-cdc-mysql-warehouse.svg
 
 在 Flink CDC 2.x 之前，MySQL 到数仓的实时同步常见方案是 Canal 订阅 binlog 写 Kafka，再用 Flink 消费 Kafka 并补全字段。链路长、组件多，全量初始化还要另起一套同步工具。Flink CDC 2.x 把全量快照和增量 binlog 合并成一个 Source，用一个作业就能完成“先全量、再增量”的同步，部署和状态管理简单了不少。
 
-实际跑起来时，问题往往集中在几处：连接 MySQL 报权限不足、全量阶段内存打满、上游加列导致作业失败。这些大多能追到对 CDC Source 内部机制的理解不到位。下面以 Flink 1.17 搭配 Flink CDC 2.4 为例梳理配置、原理和恢复策略；2.3 及更早版本还不支持 Flink 1.17，升级前先核对版本矩阵。
+实际跑起来时，问题往往集中在几处：连接 MySQL 报权限不足、全量阶段内存打满、上游加列导致作业失败。这些大多能追到对 CDC Source 内部机制的理解不到位。这里以 Flink 1.17 搭配 Flink CDC 2.4 为例梳理配置、原理和恢复策略；2.3 及更早版本还不支持 Flink 1.17，升级前先核对版本矩阵。
 
 <!-- more -->
 
-## MySQL 侧准备
+## MySQL 侧的 binlog 与账号配置
 
 Flink CDC 读取 MySQL 依赖 binlog，而且必须能拿到每一行变更前后的完整镜像。MySQL 侧至少有几个条件：开启 binlog，`binlog_format` 设为 `ROW`，`binlog_row_image` 设为 `FULL`（它是默认值，但被改过就会导致更新、删除事件缺列）；要支持主从切换，开启 GTID，即 `gtid_mode=ON` 和 `enforce_gtid_consistency=ON`，从从库读取时还要 `log_slave_updates=ON`，保证从库也把同步来的变更写进自己的 binlog；binlog 保留时间要覆盖作业可能的最长停机时间。同步账号需要 SELECT 读取快照、SHOW DATABASES 查看库表，以及 REPLICATION SLAVE 和 REPLICATION CLIENT 读取 binlog；关闭增量快照退回旧机制时才需要 RELOAD。Flink CDC 2.x 默认启用增量快照（`scan.incremental.snapshot.enabled=true`），快照阶段不加全局读锁。
 
@@ -35,7 +35,7 @@ SHOW VARIABLES WHERE Variable_name IN
 
 MySQL 8 默认认证插件是 `caching_sha2_password`，JDBC 驱动在没有 SSL 时可能报公钥相关的握手错误。处理方式有三种：给连接启用 SSL；在 Flink DDL 里通过 `'jdbc.properties.allowPublicKeyRetrieval' = 'true'`（必要时配合 `'jdbc.properties.useSSL' = 'false'`）让驱动获取公钥；或者在测试环境把账号认证方式改成兼容旧驱动的插件。生产环境优先走 TLS，不要为了省事长期关闭 SSL 并放开公钥获取。排查这类问题时，日志里的异常提到 handshake，真正原因却在认证插件。
 
-## 全量与增量是怎么衔接的
+## 全量快照与增量 binlog 的衔接
 
 Flink CDC 2.x 的无锁快照（incremental snapshot）不是简单地把表 `SELECT *` 一遍再切 binlog。它按主键把表切成若干 chunk，`scan.incremental.snapshot.chunk.size` 控制每个 chunk 的行数，默认 8096。每个 chunk 的读取按“偏移信号”算法进行：先记录当前 binlog 位点作为 LOW，执行 `SELECT * FROM t WHERE id > chunk_low AND id <= chunk_high` 读出快照数据并缓冲，再记录一个 HIGH 位点，接着读取 LOW 到 HIGH 之间的 binlog 事件，按主键 upsert 进缓冲的数据，最后把这一块的结果发给下游。所有 chunk 读完后，Source 切换到单个 binlog reader，从已记录的位点继续消费增量。这样既不锁表，也保证快照数据和增量变更的全局一致。
 
@@ -103,13 +103,17 @@ Flink SQL 里的表结构在 `CREATE TABLE` 时就固定了。Flink CDC 2.x 的 
 
 故障恢复主要看 checkpoint 里的状态和 binlog 是否还在。作业停机时间超过 `binlog_expire_logs_seconds`，重启时请求的位点已被清理，就会报错或无法从原位置继续。监控上除了看作业是否存活，还要看 checkpoint 时长、checkpoint 失败次数，以及 Source 的 `currentFetchEventTimeLag` 指标（从数据库提交到进入 Source 的时间差）来判断位点延迟。
 
-还有几个容易忽略的边界：
+还有几类情况容易出现误判。
 
-- **没有主键的表**：增量快照默认按主键切分 chunk。2.4 开始支持无主键表，但必须用 `scan.incremental.snapshot.chunk.key-column` 指定一个非空列作为切分键，否则增量快照会失败，只能关闭 `scan.incremental.snapshot.enabled` 退回旧快照机制。如果切分列本身会被更新，语义会退化为 at-least-once，下游需要按主键幂等处理；核心同步链路仍应尽量要求主键。
-- **大事务与大表**：单个大事务可能让 binlog 缓冲膨胀；全量阶段的 chunk size 和 `scan.snapshot.fetch.size` 过大同样会增加单次拉取的内存。全量 OOM 时先减小 chunk size、fetch size 并检查并行度，而不是先加 TaskManager 内存。
-- **`scan.startup.mode` 的误用**：首次全量用默认的 `initial`；如果只想接增量，用 `latest-offset`，但这意味着之前的数据全部跳过。还要注意从 savepoint/checkpoint 恢复时启动模式不再生效，以状态中的位点为准。
-- **主库切换**：MySQL 主从切换后，如果新主的 GTID 集合与位点不能衔接，CDC 可能无法继续。开启 GTID、为集群配置 VIP 或 DNS 入口，并准备从 savepoint 重启和切换演练的预案；读从库时确认 `log_slave_updates` 已开启。
-- **账号与连接**：给连接池和重试留出余量，`connect.max-retries`、`connection.pool.size` 这类参数在源库抖动时的作用也要测试。
+没有主键的表要单独处理。增量快照默认按主键切分 chunk，2.4 开始支持无主键表，必须用 `scan.incremental.snapshot.chunk.key-column` 指定一个非空列作为切分键，否则增量快照会失败，只能关闭 `scan.incremental.snapshot.enabled` 退回旧快照机制。如果切分列本身会被更新，语义会退化为 at-least-once，下游需要按主键幂等处理；核心同步链路仍应尽量要求主键。
+
+大事务和大表要先评估内存。单个大事务可能让 binlog 缓冲膨胀；全量阶段的 chunk size 和 `scan.snapshot.fetch.size` 过大同样会增加单次拉取的内存。全量 OOM 时先减小 chunk size、fetch size 并检查并行度，不要先加 TaskManager 内存。
+
+`scan.startup.mode` 也容易用错。首次全量用默认的 `initial`；如果只想接增量，用 `latest-offset`，但之前的数据会全部跳过。还要注意从 savepoint/checkpoint 恢复时启动模式不再生效，以状态中的位点为准。
+
+主库切换前要有预案。MySQL 主从切换后，如果新主的 GTID 集合与位点不能衔接，CDC 可能无法继续。开启 GTID、为集群配置 VIP 或 DNS 入口，并准备从 savepoint 重启和切换演练的预案；读从库时确认 `log_slave_updates` 已开启。
+
+账号与连接相关的参数也要提前测试。`connect.max-retries`、`connection.pool.size` 这类参数在源库抖动时会起什么作用，需要通过演练确认，连接池和重试都要留出余量。
 
 Flink CDC 把 CDC 链路的门槛降低了很多，但“全量 + 增量”的状态比单纯消费 binlog 更复杂。把 MySQL 权限和位点保留、checkpoint 间隔、schema 变更流程这三件事定清楚，再用监控盯住位点延迟，基本就能稳定跑起来。
 

@@ -1,7 +1,7 @@
 ---
 title: "流批一体实践：Flink + Paimon + StarRocks"
 date: 2026-07-07 22:42:00
-description: "用 Paimon 统一流批存储、Flink 做增量计算、StarRocks 做查询服务。比较 Lambda 与 Kappa 的取舍，给出 Flink SQL 写入与 StarRocks 外部 Catalog、物化视图示例，并讨论小文件、回补与一致性边界。"
+description: "用 Paimon 统一流批存储、Flink 做增量计算、StarRocks 做查询服务。比较 Lambda 与 Kappa 的取舍，给出 Flink SQL 写入与 StarRocks 外部 Catalog、物化视图示例，以及小文件、回补与一致性的限制。"
 categories:
   - 大数据
 tags:
@@ -14,7 +14,7 @@ cover: /img/covers/stream-batch-unified-flink-paimon-starrocks.svg
 
 <!-- more -->
 
-## 为什么中间层选 Paimon
+## Paimon 作为统一中间层
 
 Paimon 是基于 LSM 树的湖存储格式，主键表天然支持更新和删除，能从 MySQL binlog 这类 CDC 流持续合并；同一张表既能被 Flink 流读，也能被批作业全量读，还能生成 changelog 给下游。它正好替代“实时链路写 Kafka 和 ClickHouse、离线链路写 Hive”的双份存储，而且在有状态更新和回补上省事得多。代价是它并不是消息队列：大量下游任务高频流读同一张表会产生读放大，更新和去重也依赖 compaction 维护。
 
@@ -85,13 +85,17 @@ GROUP BY tenant_id, date_trunc('day', updated_at);
 
 使用 IAM 用户密钥时把 `use_instance_profile` 设为 `false` 并补上 access key 与 secret key；MinIO 这类 S3 兼容存储还要开启 path style 访问。外部表物化视图的查询改写需要显式开启，并且只支持定时或手动刷新；Paimon 表如果是分区表，StarRocks 可以按分区识别变更做增量刷新，前提是物化视图的分区键包含在基表分区里，否则每次都是全量刷新。示例里的 Paimon 表没有分区，生产上通常按天分区并在主键里带上分区键，再让物化视图按 `dt` 分区。还要明确新鲜度预期：Paimon 流写入的可见性受 Flink checkpoint 间隔影响，StarRocks 物化视图又是异步刷新，端到端延迟往往是分钟级；业务要求秒级且高并发时，热点聚合结果通常还是由 Flink 直接写 StarRocks 主键表更合适，Paimon 负责明细与回补。StarRocks 的 Flink 连接器可以基于 checkpoint 做事务性写入，具体语义取决于版本和配置，主键幂等可以兜底一部分重复。
 
-## 落地时的坑与取舍
+## 小文件、回补与一致性限制
 
-- **小文件与 compaction**：流写入会产生大量小文件，bucket 太少会成为写入瓶颈，太多又增加小文件。Paimon 靠异步 compaction 合并，必须监控 compaction 积压，必要时单独提交 compaction 作业，或者用 Flink 1.19 及以上版本的 ``CALL sys.compact(`table` => 'dwd.dwd_orders');`` 手动触发，否则查询会越来越慢。
-- **回补与在线任务切换**：批读快照回补后切回流读取，最好让流任务从同一快照启动，例如设置 `scan.mode = 'from-snapshot'` 和 `scan.snapshot-id`，或使用 `from-snapshot-full` 先读全量快照再继续追增量；Flink 侧从 savepoint 恢复，避免重复或漏算。
-- **Schema 演进**：加列通常可行，改名、改类型和改分区键限制更多；下游消费方和 StarRocks 外部 Catalog 会缓存元数据，变更后要刷新元数据缓存并验证默认值、可空性。
-- **Exactly-once 的边界**：Paimon 与 Flink checkpoint 绑定提供两阶段提交，写入 Paimon 本身可以做到精确一次；外部系统如 StarRocks 是否端到端一致取决于 sink 实现和主键幂等，不能默认成立；上游 MySQL CDC 还要留意 binlog 保留时间和位点恢复。
-- **成本**：保留多天快照和 changelog 会显著增加存储，按需设置 `snapshot.time-retained` 和分区过期；把 Paimon 当消息队列让很多任务高频流读也要评估读放大和对象存储请求费用。
+小文件与 compaction 是流写入最先遇到的问题。bucket 太少会成为写入瓶颈，太多又增加小文件。Paimon 靠异步 compaction 合并，必须监控 compaction 积压，必要时单独提交 compaction 作业，或者用 Flink 1.19 及以上版本的 ``CALL sys.compact(`table` => 'dwd.dwd_orders');`` 手动触发，否则查询会越来越慢。
+
+回补和在线任务切换要衔接好。批读快照回补后切回流读取，最好让流任务从同一快照启动，例如设置 `scan.mode = 'from-snapshot'` 和 `scan.snapshot-id`，或使用 `from-snapshot-full` 先读全量快照再继续追增量；Flink 侧从 savepoint 恢复，避免重复或漏算。
+
+Schema 演进方面，加列通常可行，改名、改类型和改分区键限制更多；下游消费方和 StarRocks 外部 Catalog 会缓存元数据，变更后要刷新元数据缓存并验证默认值、可空性。
+
+Exactly-once 也有适用边界。Paimon 与 Flink checkpoint 绑定提供两阶段提交，写入 Paimon 本身可以做到精确一次；外部系统如 StarRocks 是否端到端一致取决于 sink 实现和主键幂等，不能默认成立；上游 MySQL CDC 还要留意 binlog 保留时间和位点恢复。
+
+成本上，保留多天快照和 changelog 会显著增加存储，按需设置 `snapshot.time-retained` 和分区过期；把 Paimon 当消息队列让很多任务高频流读，也要评估读放大和对象存储请求费用。
 
 流批一体不是让一个组件包打天下：Kafka 继续做低延迟总线，Paimon 承担可更新的事实存储和快照回补，Flink 承担统一计算语义，StarRocks 承担服务化查询。按延迟和成本把数据分到合适的一层，比强行让所有链路走同一引擎更稳。
 

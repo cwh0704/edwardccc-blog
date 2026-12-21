@@ -102,13 +102,15 @@ KafkaSink<String> sink = KafkaSink.<String>builder()
 
 数据库 Sink 往往不具备分布式事务，比如 MySQL/ClickHouse 的 JDBC 写入无法加入 Flink 的两阶段提交。这时更务实的选择是"至少一次 + 幂等写"：用业务唯一键做 upsert，或用版本号让重复写入覆盖为同一结果。写入带自增主键的日志表则无法靠幂等消除重复，必须明确接受 at-least-once，或者在查询侧按事件 id 去重。另一个常被忽略的点是 Sink 的事务状态要能随 Checkpoint 恢复，像 Redis、ES 的批量写如果没有按事件 id 去重，恢复后重放同样会产生重复数据。
 
-## 常见坑点
+## 恢复、发版与失败阈值
 
-- **事务超时与悬挂事务**：Kafka 事务的 `transaction.timeout.ms` 不能大于 broker 限制，Checkpoint 间隔太长或作业卡住会导致事务超时；恢复时还要确保同一 subtask 使用相同的 transactional id，让旧生产者被 fence 掉。
-- **并行度变化**：Savepoint 恢复时修改并行度会触发 Operator State 重分布，Keyed State 按 key group 迁移；两阶段提交的 Sink 需要关心事务 id 与 subtask 索引的对应关系，发版前在预发验证恢复。
-- **Checkpoint 很大但恢复很慢**：观察 Checkpoint 大小、耗时与失败原因；RocksDB 开启增量 Checkpoint、本地恢复（`state.backend.local-recovery: true`）可以减少全量拉取，但本地恢复只覆盖 keyed state，还要预留本地磁盘，节点丢失时仍会退回到远端快照。
-- **外部副作用不可回滚**：发短信、调第三方支付这类操作不在 Checkpoint 管辖范围内，Exactly-Once 只描述 Flink 状态与数据的一致性，业务效果需要靠幂等键和补偿机制保证。
-- **Checkpoint 失败阈值别调太大**：`setTolerableCheckpointFailureNumber` 给临时抖动留余量，但设置过高会让作业在状态长期无法持久化时继续跑，一旦再遇到 TaskManager 故障就会从很早的快照回放；失败次数和告警要一起配置。
+事务超时和悬挂事务是最常见的故障源。Kafka 事务的 `transaction.timeout.ms` 不能大于 broker 的限制，Checkpoint 间隔太长或作业卡住都会让事务超时；恢复时还要保证同一 subtask 使用相同的 transactional id，旧生产者才会被 fence 掉。
+
+发版时改并行度也要小心。Savepoint 恢复时修改并行度会触发 Operator State 重分布，Keyed State 按 key group 迁移；两阶段提交的 Sink 依赖事务 id 与 subtask 索引的对应关系，发版前先在预发环境走一遍恢复。
+
+Checkpoint 很大但恢复很慢时，先看 Checkpoint 大小、耗时和失败原因。RocksDB 开启增量 Checkpoint、本地恢复（`state.backend.local-recovery: true`）能减少全量拉取，不过本地恢复只覆盖 keyed state，还要预留本地磁盘，节点丢失时仍会退回远端快照。
+
+还有两件容易漏掉的事。发短信、调第三方支付这类外部副作用不在 Checkpoint 管辖范围内，Exactly-Once 只描述 Flink 状态与数据的一致性，业务效果要靠幂等键和补偿机制保证。`setTolerableCheckpointFailureNumber` 给临时抖动留了余量，设得太高却会让作业在状态长期无法持久化时继续跑，之后遇到 TaskManager 故障就会从很早的快照回放，失败次数和告警要一起配。
 
 ## 参考文档
 

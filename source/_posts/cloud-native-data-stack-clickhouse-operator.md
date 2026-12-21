@@ -1,7 +1,7 @@
 ---
 title: "云原生数据栈：Kubernetes Operator 管理 ClickHouse"
 date: 2026-06-23 20:19:00
-description: "用 Altinity ClickHouse Operator 部署集群：CHI/CHK 资源、分片副本与 Keeper 配置、副本一致性、监控升级和备份，以及有状态工作负载的常见坑点。"
+description: "用 Altinity ClickHouse Operator 部署集群：CHI/CHK 资源、分片副本与 Keeper 配置、副本一致性、监控升级和备份，以及在 Kubernetes 上运维有状态负载的注意点。"
 categories:
   - 大数据
 tags:
@@ -10,15 +10,15 @@ tags:
 cover: /img/covers/cloud-native-data-stack-clickhouse-operator.svg
 ---
 
-把 ClickHouse 交给 Kubernetes Operator 管理，省掉的是创建 StatefulSet、生成配置、维护副本关系这类重复工作；换来的是新的状态问题：PVC 谁保留、滚动重启先动哪个副本、Keeper 失去多数派时集群会怎样。下面结合一个简化示例集群，说明 ClickHouse Operator 的配置方式和生产上更值得关注的边界。
+把 ClickHouse 交给 Kubernetes Operator 管理，省掉的是创建 StatefulSet、生成配置、维护副本关系这类重复工作；换来的是新的状态问题：PVC 谁保留、滚动重启先动哪个副本、Keeper 失去多数派时集群会怎样。用一个简化示例集群说明 ClickHouse Operator 的配置方式，以及生产上更该关注哪些状态问题。
 
 <!-- more -->
 
-## Operator 到底替你做了什么
+## Operator 管理的自定义资源
 
-Altinity ClickHouse Operator 主要通过自定义资源描述集群：`ClickHouseInstallation`（缩写 CHI）描述 ClickHouse 集群，`ClickHouseKeeperInstallation`（缩写 CHK）描述 Keeper 集群，另外还有 Operator 配置和模板资源。控制器把 CHI 里的分片数、副本数、模板和存储声明翻译成 StatefulSet、Service、ConfigMap 和 PVC，并生成 `remote_servers` 配置。它的价值在于把分片副本拓扑和 Kubernetes 对象对齐，并在 Pod 变化时持续调和。
+Altinity ClickHouse Operator 主要通过自定义资源描述集群：`ClickHouseInstallation`（缩写 CHI）描述 ClickHouse 集群，`ClickHouseKeeperInstallation`（缩写 CHK）描述 Keeper 集群，另外还有 Operator 配置和模板资源。控制器把 CHI 里的分片数、副本数、模板和存储声明翻译成 StatefulSet、Service、ConfigMap 和 PVC，并生成 `remote_servers` 配置。它把分片副本拓扑和 Kubernetes 对象对齐，并在 Pod 变化时持续调和。
 
-Operator 生成的对象不要手改，下次调谐可能被覆盖；所有变更都改自定义资源并用 Git 管理。下面示例包含一个三节点 Keeper 和一个两分片两副本的 ClickHouse 集群，存储模板显式设置 `reclaimPolicy: Retain`，避免删除资源时把数据一起清掉：
+Operator 生成的对象不要手改，下次调谐可能被覆盖；所有变更都改自定义资源并用 Git 管理。示例包含一个三节点 Keeper 和一个两分片两副本的 ClickHouse 集群，存储模板显式设置 `reclaimPolicy: Retain`，避免删除资源时把数据一起清掉：
 
 ```yaml
 apiVersion: clickhouse-keeper.altinity.com/v1
@@ -157,13 +157,17 @@ SETTINGS base_backup = S3(
 
 复制表在备份时会由副本协调，同一份 part 只存一次。也可以用 clickhouse-backup 这类工具做按 part 的增量、去重和跨存储迁移。无论用哪种方式，都要定期做恢复演练，并把 Keeper 元数据和集群配置一起纳入备份范围。
 
-## 有状态工作负载的边界
+## 有状态负载的运维约束
 
-- **删除资源不等于释放历史**：删掉 CHI 是否清理 PVC 取决于 `reclaimPolicy` 和模板配置，默认的 `Retain` 更安全，但会留下需要人工清理的 PVC；误删前先确认备份和保留策略。
-- **资源限制要给足内存**：ClickHouse 会用大量内存做聚合、排序、Merge 和缓存，limit 过低会被 OOM kill，副本反复重启后还可能触发数据修复；CPU limit 过低会造成限流，内存配额要和 `max_memory_usage` 等查询级设置一起规划。
-- **增加分片不会自动重分布**：新增 shard 后新数据会写过去，历史数据需要手动 reshard 或按分区迁移，分片数量和分片键要提前规划。
-- **Keeper 要奇数且跨故障域**：三节点是最低可用配置，节点与 ClickHouse 混部时要防止资源争抢导致心跳超时；Keeper 对磁盘 fsync 延迟敏感，尽量用本地 SSD 并和其他重负载隔离。
-- **Operator 与 ClickHouse 版本组合**：升级前先在测试集群验证 CRD 默认值、生成配置和探针变化，避免生成配置不兼容或滚动重启策略改变。
+删掉 CHI 是否清理 PVC 取决于 `reclaimPolicy` 和模板配置。默认的 `Retain` 更安全，但会留下需要人工清理的 PVC；误删前先确认备份和保留策略。
+
+资源限制要给足内存。ClickHouse 会用大量内存做聚合、排序、Merge 和缓存，limit 过低会被 OOM kill，副本反复重启后还可能触发数据修复；CPU limit 过低会造成限流，内存配额要和 `max_memory_usage` 等查询级设置一起规划。
+
+增加分片不会自动重分布。新增 shard 后新数据会写过去，历史数据需要手动 reshard 或按分区迁移，分片数量和分片键要提前规划。
+
+Keeper 要奇数节点且跨故障域部署。三节点是最低可用配置，节点与 ClickHouse 混部时要防止资源争抢导致心跳超时；Keeper 对磁盘 fsync 延迟敏感，尽量用本地 SSD 并和其他重负载隔离。
+
+Operator 与 ClickHouse 的版本组合也要先验证。升级前在测试集群确认 CRD 默认值、生成配置和探针变化，避免生成配置不兼容或滚动重启策略改变。
 
 Operator 能显著降低部署成本，但它不是数据库运维的替代品。备份演练、容量规划、故障切换和 schema 迁移仍然要按有状态系统的标准来做，只是载体从虚拟机变成了 Kubernetes；团队如果已经在 Kubernetes 上标准化运维、能承担 CRD 生命周期，它才划算，否则托管服务仍可能是更省心的选择。
 

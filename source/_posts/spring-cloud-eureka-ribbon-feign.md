@@ -1,7 +1,7 @@
 ---
 title: "Spring Cloud 微服务入门：Eureka、Ribbon 与 Feign"
 date: 2019-02-16 15:55:00
-description: "用 Eureka、Ribbon 和 Feign 搭建基础微服务调用链，解释注册续约与感知延迟、自我保护、客户端负载均衡以及超时重试的配置边界，并总结实际使用中的常见坑点。"
+description: "用 Eureka、Ribbon 和 Feign 搭建基础微服务调用链，解释注册续约与感知延迟、自我保护、客户端负载均衡以及超时重试的配置边界，并列出实际使用中容易误判的地方。"
 categories:
   - 架构与分布式
 tags:
@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/spring-cloud-eureka-ribbon-feign.svg
 ---
 
-服务拆开之后，调用方遇到的第一个问题不是拆分边界，而是地址。订单服务调库存服务，本地开发写 `127.0.0.1:8081`，测试环境改测试机 IP，上线再改一遍，扩容后还要手动加实例。注册中心要解决的就是让调用方用服务名找到当前所有可用实例，把地址从配置里拿出来。
+服务拆开之后，调用方先碰到的是地址问题。订单服务调库存服务，本地开发写 `127.0.0.1:8081`，测试环境改测试机 IP，上线再改一遍，扩容后还要手动加实例。注册中心要解决的是让调用方用服务名找到当前所有可用实例，把地址从配置里拿出来。
 
 <!-- more -->
 
@@ -47,9 +47,9 @@ eureka:
 
 把心跳和过期时间调小可以缩短感知延迟，代价是网络轻微抖动就可能误剔除实例，要结合内网稳定性权衡。而且 Eureka 的自我保护机制默认按每实例每 30 秒一次心跳来估算期望值：如果改了客户端心跳间隔，却忘了同步调整 `eureka.server.expected-client-renewal-interval-seconds`，自我保护的计算就会失真。
 
-自我保护本身看的是最近一分钟收到的心跳数：低于“注册实例数 × 2 × 0.85”这个阈值时，服务端认为更可能是自己网络出了问题而不是大批实例同时挂了，于是停止剔除租约，控制台会显示红色警告，阈值每 15 分钟重新计算一次。即便没进入自我保护，单次清理任务最多也只剔除注册表约 15% 的实例，避免一次误清空。排障时要记住它只负责保护，不保证列表里的实例都健康，调用方仍需重试和熔断。
+自我保护本身看的是最近一分钟收到的心跳数：低于“注册实例数 × 2 × 0.85”这个阈值时，服务端判断更可能是自己网络出了问题，而非大批实例同时挂了，于是停止剔除租约，控制台会显示红色警告，阈值每 15 分钟重新计算一次。即便没进入自我保护，单次清理任务最多也只剔除注册表约 15% 的实例，避免一次误清空。排障时要清楚它只负责保护，不保证列表里的实例都健康，调用方仍需重试和熔断。
 
-和 ZooKeeper、Consul 相比，Eureka 明确选择 AP：节点间异步复制，允许短时间注册表不一致。服务发现的核心诉求是“还能找到可用实例”，而不是每个节点看到完全一样的列表。2018 年 Netflix 宣布 Eureka 2.0 开源分支不再继续，1.x 仍在维护，Finchley / Greenwich 里它依然是默认选择。
+和 ZooKeeper、Consul 相比，Eureka 明确选择 AP：节点间异步复制，允许短时间注册表不一致。服务发现要保证的是“还能找到可用实例”，并不要求每个节点看到完全一样的列表。2018 年 Netflix 宣布 Eureka 2.0 开源分支不再继续，1.x 仍在维护，Finchley / Greenwich 里它依然是默认选择。
 
 ## Ribbon：客户端负载均衡
 
@@ -73,8 +73,8 @@ String resp = restTemplate.getForObject(
 
 - Ribbon 的客户端上下文是懒加载的，第一次调用某个服务名要创建上下文、拉取实例列表，首个请求会明显偏慢。可以打开 `ribbon.eager-load.enabled=true` 并列出 `ribbon.eager-load.clients` 预热。
 - Spring Cloud 里 Ribbon 的默认连接超时和读取超时都是 1000 ms，重试默认 `MaxAutoRetries=0`、`MaxAutoRetriesNextServer=1`，也就是最多换一台实例再试一次。
-- `OkToRetryOnAllOperations` 默认为 `false`：GET 请求会在读超时等错误上重试，非 GET 请求只在连接建立失败这类情况下会重试。也就是说 POST 并非绝对不会被重试，非幂等接口要么显式缩小重试范围，要么用业务幂等号兜底。
-- Netflix 已经把 Ribbon 转入维护状态，社区后续的替代方向是 Spring Cloud LoadBalancer；在 Greenwich 时代 Ribbon 仍是默认实现，排查问题时别把它当成神秘黑盒。
+- `OkToRetryOnAllOperations` 默认为 `false`：GET 请求会在读超时等错误上重试，非 GET 请求只在连接建立失败这类情况下重试。POST 并非绝对不会被重试，非幂等接口要么显式缩小重试范围，要么用业务幂等号兜底。
+- Netflix 已经把 Ribbon 转入维护状态，社区后续的替代方向是 Spring Cloud LoadBalancer；在 Greenwich 时代 Ribbon 仍是默认实现，排查问题时先看它实际加载的规则和配置。
 
 ## Feign：声明式 HTTP 调用
 
@@ -109,15 +109,15 @@ public class InventoryFallbackFactory implements FallbackFactory<InventoryClient
 
 排查请求问题时可以打开 Feign 日志，但有三个条件：Feign 默认的 `Logger.Level` 是 `NONE`，要配置成 `BASIC`、`HEADERS` 或 `FULL`；对应接口的 logger 级别必须设为 `DEBUG`，例如 `logging.level.com.example.client.InventoryClient=DEBUG`；属性方式可以写 `feign.client.config.default.loggerLevel: full`。`FULL` 会打印请求体和响应体，流量大时日志量很可观，只在排障时临时开启。
 
-## 超时、重试与选型边界
+## 超时与重试怎么配
 
-- **超时要统一规划**：Feign 默认的 `Request.Options` 是连接 10 秒、读取 60 秒，这个配置在调用 Ribbon 时会作为 `configOverride` 传进去，容易和 Ribbon 自己的 1 秒超时打架，出现“配了 Ribbon 超时却不生效”的现象。比较稳妥的做法是显式配置 `feign.client.config.<name>.connectTimeout` 和 `readTimeout`，并记住 Feign 自身的重试器默认不重试，重试主要来自 Ribbon。
-- **多层超时从外到内递减**：如果启用了 Hystrix，其命令超时默认 1000 ms，应当覆盖 Ribbon 的最大尝试时间（连接超时 + 读取超时 + 重试预算），否则内层还在重试，外层已经熔断；没有 Hystrix 时也要保证网关超时大于服务调用超时。
-- **注册表缓存导致调不到新实例**：新扩容的实例要等调用方刷新本地实例列表后才会收到流量，压测或扩容前最好提前预热，并确认健康检查通过。
-- **注册中心不是配置中心**：不要往 Eureka 元数据里塞业务动态配置，它的缓存和刷新机制都不适合。
-- **没有服务端负载均衡**：每个调用方都持有一份注册表，服务规模很大时内存和连接数会上升，小规模系统则比引入集中式代理简单。
+超时最容易出问题的地方在于 Feign 和 Ribbon 两套配置会叠加。Feign 默认的 `Request.Options` 是连接 10 秒、读取 60 秒，调用 Ribbon 时会作为 `configOverride` 传进去，容易和 Ribbon 自己的 1 秒超时打架，出现“配了 Ribbon 超时却不生效”的现象。比较稳妥的做法是显式配置 `feign.client.config.<name>.connectTimeout` 和 `readTimeout`。Feign 自身的重试器默认不重试，重试主要来自 Ribbon。
 
-注册中心、负载均衡、声明式调用各司其职，但每加一层都带来超时、重试、缓存、降级的边界。上线前在测试环境把这些边界逐个验证清楚，比在线上升级版本后慢慢试错要省事得多。
+如果启用了 Hystrix，其命令超时默认 1000 ms，应当覆盖 Ribbon 的最大尝试时间（连接超时 + 读取超时 + 重试预算），否则内层还在重试，外层已经熔断。没有 Hystrix 时，也要保证网关超时大于服务调用超时。多层超时从外到内递减，顺序别反。
+
+注册表缓存也会带来延迟：新扩容的实例要等调用方刷新本地实例列表后才收到流量，压测或扩容前最好提前预热，并确认健康检查通过。Eureka 元数据不适合塞业务动态配置，它的缓存和刷新机制都不适合这个用途。每个调用方都持有一份注册表，服务规模很大时内存和连接数会上升；小规模系统这样比引入集中式代理简单。
+
+注册中心、负载均衡和声明式调用各管一层，每加一层就多一组超时、重试、缓存和降级的取舍。上线前在测试环境把这些边界逐个验证清楚，比在线上升级版本后慢慢试错省事得多。
 
 ## 参考文档
 

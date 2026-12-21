@@ -18,7 +18,7 @@ cover: /img/covers/kubernetes-pod-deployment-service.svg
 
 Pod 是调度和部署的最小单位，里面可以有一个或多个共享网络命名空间和存储卷的容器，同一个 Pod 内的容器通过 `localhost` 互访。Pod 本身是易逝的：节点故障、滚动更新或手动删除都会让它消失，重建后 IP 也会变，所以裸 Pod 很少直接创建，通常交给 Deployment 这样的控制器管理。
 
-Deployment 通过 ReplicaSet 间接管理 Pod，由 ReplicaSet 保证副本数。修改 Pod 模板会生成新的 ReplicaSet，旧的保留下来用于回滚，数量受 `revisionHistoryLimit` 控制（默认 10）。`selector` 用来匹配 Pod 标签，`spec.selector` 在 Deployment 创建后不可变，要改只能删掉重建。下面是一个最小可用的 Deployment 和配套 Service：
+Deployment 通过 ReplicaSet 间接管理 Pod，由 ReplicaSet 保证副本数。修改 Pod 模板会生成新的 ReplicaSet，旧的保留下来用于回滚，数量受 `revisionHistoryLimit` 控制（默认 10）。`selector` 用来匹配 Pod 标签，`spec.selector` 在 Deployment 创建后不可变，要改只能删掉重建。一个最小的 Deployment 和配套 Service 可以这样写：
 
 ```yaml
 apiVersion: apps/v1
@@ -73,7 +73,7 @@ spec:
 
 这里 `maxUnavailable: 0` 配合 `maxSurge: 1`，滚动更新时会先多起一个新 Pod，等它 Ready 并满足 `minReadySeconds` 后再下线旧 Pod，全程容量不降，代价是发布期间会多占资源。前提是 Pod 真的能被判定为就绪，否则发布要么卡在 `rollout status`，要么把流量打给还没启动完的实例。发布过程由 `progressDeadlineSeconds`（默认 600 秒）兜底，超时会标记失败但不会自动回滚，需要人工执行 `kubectl rollout undo`。
 
-## Service 与标签选择器：为什么连不上
+## Service 与标签选择器
 
 Service 提供稳定的虚拟 IP 和 DNS 名称，底层由 kube-proxy 在每个节点上写 iptables 或 IPVS 规则，把访问 ClusterIP 的连接转发到后端 Pod。后端列表是同一命名空间下标签匹配且 `Ready` 的 Pod，存在 Endpoints 对象里。所以排查“连不上”按这个顺序看：标签是否匹配、是否在同一个命名空间、端口名或端口号是否对上、Pod 是否 Ready，以及集群是否启用了 NetworkPolicy 限制访问。
 
@@ -96,7 +96,7 @@ kubectl rollout history deployment/demo-web
 kubectl rollout undo deployment/demo-web --to-revision=2
 ```
 
-`port` 是 Service 暴露的端口，`targetPort` 是 Pod 容器监听的端口，后者可以写端口号，也可以写容器 `containerPort` 的名字，写混就会不通；如果后端进程只监听 `127.0.0.1`，即使端口对，转发过来也连不上，容器内服务必须监听 `0.0.0.0`。另外 Pod 重启后 IP 会变，直接拿 Pod IP 做配置一定会出问题；同类 Pod 之间的访问通过 Service 或 Headless Service 的 DNS 名，完整域名是 `<service>.<namespace>.svc.cluster.local`。如果 Service 和 Endpoints 都正常仍然不通，可以在节点上检查 kube-proxy 规则或抓包，也可以用一个临时 Pod 直接访问 Pod IP，排除 Service 转发层的问题。
+`port` 是 Service 暴露的端口，`targetPort` 是 Pod 容器监听的端口，后者可以写端口号，也可以写容器 `containerPort` 的名字，写混就会不通；如果后端进程只监听 `127.0.0.1`，即使端口对，转发过来也连不上，容器内服务必须监听 `0.0.0.0`。另外 Pod 重启后 IP 会变，直接拿 Pod IP 做配置迟早会出问题；同类 Pod 之间的访问通过 Service 或 Headless Service 的 DNS 名，完整域名是 `<service>.<namespace>.svc.cluster.local`。如果 Service 和 Endpoints 都正常仍然不通，可以在节点上检查 kube-proxy 规则或抓包，也可以用一个临时 Pod 直接访问 Pod IP，排除 Service 转发层的问题。
 
 ## 探针：区分“活着”和“能接流量”
 
@@ -112,11 +112,11 @@ kubectl rollout undo deployment/demo-web --to-revision=2
 
 Java 应用尤其要注意容器内存感知。8u191 之前的 JDK 8 不读取 cgroup 限制，仍按宿主机内存计算默认最大堆，容器很容易被 OOM 杀掉；8u191 起默认启用容器感知，默认最大堆是容器 limit 的 25%，可以显式设 `-Xmx` 或 `-XX:MaxRAMPercentage=75.0`，同时保证堆加元空间、线程栈、直接内存等不超过 limit。2020 年前后不少基础镜像仍停留在旧版本 8u，不确定时显式写 `-Xmx` 最保险。
 
-## 排查路径与判断标准
+## Events 与常用排查命令
 
-每次遇到异常，先 `kubectl describe pod` 看 Events，大多数问题事件里已经写明了原因，比如镜像拉取失败、探针失败、调度资源不足或 OOMKilled；`kubectl logs -p` 看上一次崩溃前的日志，`kubectl top pod` 看当前用量（依赖 metrics-server），`kubectl get pod -o wide` 看节点与 IP。入门阶段把“控制器维持期望状态、Service 靠标签选后端、探针管流量与重启、resources 管调度与隔离”这四条吃透，再看 Ingress、ConfigMap/Secret 和 Helm 会顺畅很多。
+每次遇到异常，先 `kubectl describe pod` 看 Events，大多数问题事件里已经写明了原因，比如镜像拉取失败、探针失败、调度资源不足或 OOMKilled；`kubectl logs -p` 看上一次崩溃前的日志，`kubectl top pod` 看当前用量（依赖 metrics-server），`kubectl get pod -o wide` 看节点与 IP。入门阶段把控制器维持期望状态、Service 按标签选后端、探针管流量与重启、resources 管调度与隔离这四条吃透，再看 Ingress、ConfigMap/Secret 和 Helm 会顺畅很多。
 
-资源规划上，先给核心服务设置合理的 requests，再决定要不要设 limits；Java 服务按 limit 倒推 JVM 参数；探针只检查进程自身健康；Service 的标签选择器写进发布模板并做检查。把这些固定下来，比出事后再翻资料快得多。
+资源规划上，先给核心服务设好 requests，再决定要不要设 limits；Java 服务的堆大小按 limit 倒推，探针只检查进程自身状态；Service 的标签选择器写进发布模板并做检查。把这些固定下来，比出事后再翻资料快得多。
 
 ## 参考文档
 

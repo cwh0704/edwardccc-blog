@@ -10,15 +10,15 @@ tags:
 cover: /img/covers/spring-boot-3-jakarta-migration.svg
 ---
 
-把服务从 Spring Boot 2.x 升到 3.0，改 parent 版本号只是开始：编译器往往先报 `package javax.servlet does not exist`，包名改完，启动阶段还容易卡在 Spring Security 6、Hibernate 6 或自动配置注册上。迁移的工作量大头通常不在业务代码，而在依赖兼容、配置项和框架默认行为的变化。
+把服务从 Spring Boot 2.x 升到 3.0，改 parent 版本号只是开始：编译器往往先报 `package javax.servlet does not exist`，包名改完，启动阶段还容易卡在 Spring Security 6、Hibernate 6 或自动配置注册上。迁移的工作量主要落在依赖兼容、配置项和框架默认行为上，业务代码改动相对有限。
 
 <!-- more -->
 
-## 升级前先算边界：Java 17 与依赖生态
+## 升级前先确认 Java 17 与依赖版本
 
 Spring Boot 3.0 的最低 Java 版本是 17，底层一起升上来的还有 Spring Framework 6、Tomcat 10.1（Servlet 6.0）、Hibernate 6、Spring Security 6 和 Micrometer 1.10。如果服务还跑在 Java 8 或 11 上，先把运行环境升到 17 并跑完测试。从 2.x 直接跳到 3.0 风险较大，更稳的路径是先升到最新 2.7.x，清理废弃 API 和编译警告；Spring Security 可以先单独升到 5.8，再按迁移指引进入 6.0。
 
-第三方依赖要逐个确认支持情况：Spring Cloud 需要用与 Boot 3 匹配的 2022.0.x 版本；接口文档从 Springfox 换到 springdoc-openapi 2.x，Springfox 没有跟进 jakarta 命名空间；MyBatis、连接池、缓存客户端等 starter 也要换到对应版本，能用 BOM 管理的尽量由 BOM 对齐。Lombok、MapStruct、QueryDSL 这类注解处理器同样要升级到支持 JDK 17 的版本。JDBC 驱动改得不多，它依赖的是 JDK 自带的 `java.sql`，和 Servlet 命名空间没有关系。
+依赖这块要逐个确认支持情况：Spring Cloud 需要用与 Boot 3 匹配的 2022.0.x 版本；接口文档从 Springfox 换到 springdoc-openapi 2.x，Springfox 没有跟进 jakarta 命名空间；MyBatis、连接池、缓存客户端等 starter 也要换到对应版本，能用 BOM 管理的尽量由 BOM 对齐。Lombok、MapStruct、QueryDSL 这类注解处理器同样要升级到支持 JDK 17 的版本。JDBC 驱动改得不多，它依赖的是 JDK 自带的 `java.sql`，和 Servlet 命名空间没有关系。
 
 ```xml
 <parent>
@@ -51,7 +51,7 @@ grep -rn '^import javax\.' src/main/java | sort -u
 grep -rl 'javax\.servlet' src/main/java | xargs sed -i 's/javax\.servlet/jakarta.servlet/g'
 ```
 
-除了 Java 源码，还要检查 `web.xml`、校验配置文件、自定义注解处理器和代码生成模板。`javax.xml.bind` 这类不在 JDK 11+ 里的包要单独确认来源，别误当成 JDK API 改掉。依赖树里如果还残留引用 `javax.servlet` 的旧 jar，运行时可能出现 `NoClassDefFoundError` 或 `ClassCastException`，用 `mvn dependency:tree` 逐个排掉。下面是一个改完包名后的过滤器，业务逻辑没变：
+除了 Java 源码，还要检查 `web.xml`、校验配置文件、自定义注解处理器和代码生成模板。`javax.xml.bind` 这类不在 JDK 11+ 里的包要单独确认来源，别误当成 JDK API 改掉。依赖树里如果还残留引用 `javax.servlet` 的旧 jar，运行时可能出现 `NoClassDefFoundError` 或 `ClassCastException`，用 `mvn dependency:tree` 逐个排掉。改完包名后的过滤器大致是这样，业务逻辑没变：
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -72,7 +72,7 @@ public class TraceFilter extends OncePerRequestFilter {
 }
 ```
 
-## 配置与框架行为的变化
+## 自动配置、路径匹配与 Security 6
 
 - 自动配置注册方式：`META-INF/spring.factories` 里的 `EnableAutoConfiguration` 条目改为 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`，每行写一个自动配置类全限定名。2.7 已经引入新方式并兼容旧方式，3.0 移除了旧方式，维护内部 starter 的项目这里必改；同时兼容 2.x 和 3.x 的库可以在两边都列一份，2.7 会去重。新自动配置类推荐加 `@AutoConfiguration`，用它的 `before`/`after` 属性声明顺序。
 - 路径匹配：Spring MVC 默认使用 PathPatternParser，尾斜杠匹配默认关闭，同时依赖 `/orders` 和 `/orders/` 的老接口升级后会 404，需要显式兼容或修改调用方；也可以用 `PathMatchConfigurer#setUseTrailingSlashMatch(true)` 临时恢复旧行为，但长期还是统一路由更清晰。静态资源路径规则也顺手检查一遍。
@@ -119,9 +119,9 @@ management:
 
 回归测试至少要覆盖：登录与鉴权链路（Security 6 最容易漏）、分页与日期序列化、统一异常返回格式（开启 `problemdetails` 后响应结构可能变化）、定时任务与异步线程池、健康检查与监控指标、错误页和 forward 场景。升级前可以把新旧版本并行跑一份流量或做影子比对，重点看错误率、延迟和数据库访问行为差异；回滚方案提前准备，别等出问题再临时想。
 
-若考虑 GraalVM 原生镜像，Boot 3 的 AOT 支持确实是亮点，但它需要 GraalVM 22.3 及以上以及第三方库提供可达性元数据或反射配置；2023 年初并不是所有依赖都能无痛支持，业务服务不必把它作为升级前置目标。
+若考虑 GraalVM 原生镜像，Boot 3 的 AOT 支持比较完整，但需要 GraalVM 22.3 及以上，第三方库也要提供可达性元数据或反射配置；2023 年初并非所有依赖都能直接支持，业务服务不必把它作为升级前置目标。
 
-迁移的工作量大头不在业务代码，而在依赖兼容、安全配置和框架细节。按顺序推进能少踩不少坑：先把 Java 升到 17、Boot 升到 2.7 并清掉废弃 API；再处理 javax import、自动配置文件和 Security 配置；然后用全量集成测试覆盖鉴权、路径匹配、异常格式和监控指标；最后灰度上线并准备好回滚。
+迁移的大部分改动集中在依赖兼容、安全配置和框架细节上。按顺序推进能少返工：先把 Java 升到 17、Boot 升到 2.7 并清掉废弃 API；再处理 javax import、自动配置文件和 Security 配置；然后补齐鉴权、路径匹配、异常格式和监控指标的集成测试；最后灰度上线并准备好回滚。
 
 ## 参考文档
 

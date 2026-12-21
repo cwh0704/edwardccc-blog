@@ -31,7 +31,7 @@ rdbchecksum yes
 rdb-save-incremental-fsync yes
 ```
 
-默认的三条 `save` 规则只在满足条件时触发快照，两次快照之间的数据全在内存里，宕机就丢；而且触发时机取决于修改次数，实际丢失窗口经常远大于直觉里的那个秒数。`stop-writes-on-bgsave-error yes` 表示后台保存失败时拒绝写入，好处是问题不会被掩盖，坏处是磁盘满或权限错误会直接让写入方报错，需要配合监控。
+默认的三条 `save` 规则只在满足条件时触发快照，两次快照之间的数据全在内存里，宕机就丢；触发时机取决于修改次数，实际丢失窗口经常远大于直觉里的那个秒数。`stop-writes-on-bgsave-error yes` 表示后台保存失败时拒绝写入，好处是问题不会被掩盖，坏处是磁盘满或权限错误会直接让写入方报错，需要配合监控。
 
 RDB 的优点是文件紧凑、适合做备份和主从全量同步，加载时直接按格式读入内存，比重放 AOF 命令快得多。`rdb-save-incremental-fsync yes` 会让子进程每写出约 32 MB 就 fsync 一次，避免最后一次性刷盘造成明显延迟尖刺。
 
@@ -61,7 +61,7 @@ Redis 4.0 引入了混合持久化（`aof-use-rdb-preamble`，4.0 默认关闭�
 aof-use-rdb-preamble yes
 ```
 
-代价是混合格式的 AOF 不再是可直接阅读的纯文本命令历史，Redis 4.0 之前的版本也无法加载。需要降级时，先关闭 `aof-use-rdb-preamble` 并执行一次 `BGREWRITEAOF` 生成纯 AOF，或者用工具转换。AOF 尾部如果写了一半进程崩溃，`aof-load-truncated yes` 会在启动时自动截断不完整的最后一条命令，这意味着尾部记录会丢失；也可以手动用 `redis-check-aof --fix` 修复。
+代价是混合格式的 AOF 不再是可直接阅读的纯文本命令历史，Redis 4.0 之前的版本也无法加载。需要降级时，先关闭 `aof-use-rdb-preamble` 并执行一次 `BGREWRITEAOF` 生成纯 AOF，或者用工具转换。AOF 尾部如果写了一半进程崩溃，`aof-load-truncated yes` 会在启动时自动截断不完整的最后一条命令，尾部那条未写完的记录会丢失；也可以手动用 `redis-check-aof --fix` 修复。
 
 ## 持久化不等于数据安全
 
@@ -69,9 +69,9 @@ aof-use-rdb-preamble yes
 
 主从模式下 Redis 复制是异步的：主节点写完内存就返回客户端，数据还没到从节点时主节点宕机，切换到从节点就可能丢掉这部分写入。`WAIT numreplicas timeout` 可以同步等待指定数量的从节点确认，缩小丢失窗口，但不改变持久化本身的性质；`min-replicas-to-write` 和 `min-replicas-max-lag` 可以在从节点太少或落后太多时直接拒绝写入，避免主节点独自写入后整体丢失。另一个常见误区是主从都开了持久化就万无一失：如果主从同时断电，两份文件都可能落后于最后一次写入。
 
-## 观察与排查
+## 用 INFO persistence 看状态
 
-`INFO persistence` 里的几个指标足够判断持久化是否健康：
+`INFO persistence` 里几个指标就能大致判断持久化是否健康：
 
 - `rdb_last_bgsave_status`、`aof_last_bgrewrite_status`、`aof_last_write_status` 是否为 `ok`。
 - `rdb_last_bgsave_time_sec`、`aof_rewrite_in_progress`、`aof_rewrite_scheduled` 看保存是否卡住。

@@ -18,7 +18,7 @@ cover: /img/covers/ebpf-bpftrace-network-troubleshooting.svg
 
 bpftrace 是 eBPF 的前端工具，脚本在运行时被编译成 BPF 字节码交给内核执行，事件触发时在虚拟机里运行并更新 BPF map，用户态再定期把 map 内容打印出来。整个过程不需要安装内核模块，也不需要目标进程配合。相比每次都把事件发到用户态，先在核内用 map 做计数和直方图聚合，能把高频事件的性能开销压下来。
 
-常用挂载点有两类。tracepoint 是内核预先埋好的观测点，字段和格式属于相对稳定的接口，例如 `tcp:tcp_retransmit_skb`、`sock:inet_sock_set_state`、`syscalls:sys_enter_connect`；可以用 `bpftrace -lv 'tracepoint:sock:inet_sock_set_state'` 查看字段。kprobe 能挂到几乎任意内核函数入口和返回处，灵活但更依赖内核内部实现：函数可能被内联、改名，结构体字段在不同内核版本也可能变化。下面脚本里读取 `struct sock` 的地址字段需要内核开启 BTF（`/sys/kernel/btf/vmlinux` 存在）；老内核没有 BTF 时要换用 tracepoint 字段，或者用内核头文件编译、退回更粗的观测粒度。上线前最好在目标内核版本的测试机上先试跑，并确认内核是否提供对应的 tracepoint，较新内核上 `tcp:tcp_retransmit_skb` 直接带 `saddr`、`daddr`、`sport`、`dport`、`state` 字段，比 kprobe 读结构体稳。
+常用挂载点有两类。tracepoint 是内核预先埋好的观测点，字段和格式属于相对稳定的接口，例如 `tcp:tcp_retransmit_skb`、`sock:inet_sock_set_state`、`syscalls:sys_enter_connect`；可以用 `bpftrace -lv 'tracepoint:sock:inet_sock_set_state'` 查看字段。kprobe 能挂到几乎任意内核函数入口和返回处，灵活但更依赖内核内部实现：函数可能被内联、改名，结构体字段在不同内核版本也可能变化。脚本里读取 `struct sock` 的地址字段需要内核开启 BTF（`/sys/kernel/btf/vmlinux` 存在）；老内核没有 BTF 时要换用 tracepoint 字段，或者用内核头文件编译、退回更粗的观测粒度。上线前最好在目标内核版本的测试机上先试跑，并确认内核是否提供对应的 tracepoint，较新内核上 `tcp:tcp_retransmit_skb` 直接带 `saddr`、`daddr`、`sport`、`dport`、`state` 字段，比 kprobe 读结构体稳。
 
 ## 几个马上能用的观测脚本
 
@@ -82,7 +82,7 @@ tracepoint:sock:inet_sock_set_state /(args->newstate == 1 || args->newstate == 7
 '
 ```
 
-第三个脚本观察发送路径阻塞。如果对端接收窗口很小、本机发送缓冲区满，`tcp_sendmsg` 会睡眠等待，耗时分布的长尾能反映网络背压。这个 kprobe 触发频率很高，务必加进程过滤或只开短时间：
+再看发送路径阻塞。如果对端接收窗口很小、本机发送缓冲区满，`tcp_sendmsg` 会睡眠等待，耗时分布的长尾能反映网络背压。这个 kprobe 触发频率很高，要加进程过滤或只开短时间：
 
 ```bash
 sudo timeout 30 bpftrace -e '
@@ -107,7 +107,7 @@ cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntr
 
 ## 一条常见的排查路径
 
-假设现象是某些服务互调偶尔变慢，我会按这个顺序缩小范围：
+假设现象是某些服务互调偶尔变慢，排查时一般按这个顺序缩小范围：
 
 1. 先看建连耗时直方图。如果 `sys_exit_connect` 出现明显的秒级长尾，同时 `connect_fail` 里有 ETIMEDOUT，再用 `inet_sock_set_state` 的握手分布确认卡在 SYN 阶段；如果失败以 ECONNREFUSED 为主，优先查对端进程是否存活、端口和探活配置。
 2. 对比重传 map：重传只集中在某几个远端 IP，还是所有远端都有。只集中在个别节点，更像对方主机、安全组或链路上有问题；所有远端都重传，要查本机网卡、虚拟化网络或宿主机。看 `ss -ti` 的单连接重传和 RTT 可以辅助判断。
@@ -117,7 +117,7 @@ cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntr
 
 这套方法的作用是快速把范围从“网络慢”收敛到一个具体阶段和一组对象，之后再用 tcpdump 抓特定地址的包、看交换机或云网络指标，效率比盲目抓包高得多。bpftrace 统计不到 DNS 解析耗时，也不覆盖用户态协议，如果 `connect` 之前有域名解析，应用日志或 `ss` 里看到的目标地址能帮助你排除这部分干扰。
 
-## 边界、权限与开销
+## 权限限制与运行时开销
 
 最重要的限制是权限和内核环境。加载 BPF 程序需要 `CAP_BPF`、`CAP_PERFMON` 或 root（旧内核仍依赖 `CAP_SYS_ADMIN`），部分内核开启了 lockdown 或 SELinux 限制后会直接拒绝；容器里运行还需要访问宿主机的内核视图，通常要共享 PID 命名空间、挂载 tracefs 和 `/sys/kernel/btf/vmlinux` 并授予相应 capability，生产环境不要为了排查随手给业务容器 `privileged`。内核版本差异也要提前考虑：没有 BTF 时结构体访问会编译失败，旧内核可能缺少某些 tracepoint；`kprobe` 依赖的内核函数在小版本更新后可能被内联，脚本报找不到符号时优先找对应的 tracepoint 替代。
 

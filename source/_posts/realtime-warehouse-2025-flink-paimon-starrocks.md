@@ -14,7 +14,7 @@ cover: /img/covers/realtime-warehouse-2025-flink-paimon-starrocks.svg
 
 <!-- more -->
 
-## 架构：一份数据，分层计算，统一服务
+## 整条链路怎么分层
 
 整体链路可以概括为：MySQL 业务库通过 Flink CDC 以全量加增量的方式同步到对象存储上的 Paimon ODS 层；Flink 作业从 ODS 消费变更，清洗、维表关联后写入 DWD 明细表，再按主题聚合出 DWS 汇总表；查询侧用 StarRocks 的 Paimon External Catalog 直接查询湖上表，或者把高频访问的 DWS 指标同步到 StarRocks 本地主键表里做加速。
 
@@ -24,7 +24,7 @@ cover: /img/covers/realtime-warehouse-2025-flink-paimon-starrocks.svg
 
 ## Flink CDC 与回撤语义
 
-Flink CDC 3.x 提供了 YAML 形式的整库同步 pipeline，配置好源库连接、目标 Paimon 仓库和路由规则就能跑，比起以前手写 DataStream 作业省了不少代码。一个简化示例如下：
+Flink CDC 3.x 提供了 YAML 形式的整库同步 pipeline，配置好源库连接、目标 Paimon 仓库和路由规则就能跑，比起以前手写 DataStream 作业省了不少代码。简化后的 pipeline 配置：
 
 ```yaml
 source:
@@ -55,9 +55,9 @@ pipeline:
   parallelism: 4
 ```
 
-这里的 `route` 是顶层配置，不放在 `pipeline` 下面；Paimon sink 的仓库地址通过 `catalog.properties.*` 传入。目标 Paimon 表可以提前按主键和分区建好，也可以让 pipeline 根据源表结构自动建表，并通过 `schema.change.behavior` 控制 schema 演进行为，具体默认值随版本而异；生产里倾向于提前建表并固定参数，避免隐式 schema 变化带来意外。Flink CDC 会先做一致性快照读，再切换 binlog 增量，全程依赖 Flink checkpoint 恢复。需要注意，Flink CDC 的 Paimon pipeline connector 文档写的是 at-least-once 加主键表幂等写入，并不是严格的端到端 exactly-once；如果对一致性要求更高，可以对比 Flink SQL 的 Paimon connector 或带两阶段提交的写入方式，并在自己的版本上验证故障恢复行为。checkpoint 间隔决定了数据可见延迟，也影响小文件数量。
+这里的 `route` 是顶层配置，不放在 `pipeline` 下面；Paimon sink 的仓库地址通过 `catalog.properties.*` 传入。目标 Paimon 表可以提前按主键和分区建好，也可以让 pipeline 根据源表结构自动建表，并通过 `schema.change.behavior` 控制 schema 演进行为，具体默认值随版本而异；生产里倾向于提前建表并固定参数，避免隐式 schema 变化带来意外。Flink CDC 会先做一致性快照读，再切换 binlog 增量，全程依赖 Flink checkpoint 恢复。Flink CDC 的 Paimon pipeline connector 文档写的是 at-least-once 加主键表幂等写入，并不是严格的端到端 exactly-once；如果对一致性要求更高，可以对比 Flink SQL 的 Paimon connector 或带两阶段提交的写入方式，并在自己的版本上验证故障恢复行为。checkpoint 间隔决定了数据可见延迟，也影响小文件数量。
 
-这里必须理解变更语义。MySQL binlog 里的更新在 Flink 中是回撤流：`+I` 插入、`-U` 更新前、`+U` 更新后、`-D` 删除。Paimon 主键表会把同一主键的变更按顺序合并成最新状态，DWD 写入主键表时不需要自己拼回撤逻辑；但如果下游是 append-only 的汇总表，就必须显式处理 `-U/-D`，否则旧值会残留在聚合结果里。比如订单从“已支付”改为“已退款”，按状态分组的计数如果不支持更新，两组数字都会错。DWD 表的主键必须包含分区字段，否则会走跨分区更新，DDL 也和普通 Hive 表不同：
+变更语义是这条链路上最容易弄错的地方。MySQL binlog 里的更新在 Flink 中是回撤流：`+I` 插入、`-U` 更新前、`+U` 更新后、`-D` 删除。Paimon 主键表会把同一主键的变更按顺序合并成最新状态，DWD 写入主键表时不需要自己拼回撤逻辑；但如果下游是 append-only 的汇总表，就必须显式处理 `-U/-D`，否则旧值会残留在聚合结果里。比如订单从“已支付”改为“已退款”，按状态分组的计数如果不支持更新，两组数字都会错。DWD 表的主键必须包含分区字段，否则会走跨分区更新，DDL 也和普通 Hive 表不同：
 
 ```sql
 CREATE TABLE dwd.dwd_orders (
@@ -81,7 +81,7 @@ WITH (
 
 ## StarRocks：湖上查询与本地加速
 
-StarRocks 适合做面向 BI 和高并发的查询层。通过 External Catalog 可以直接查 Paimon 表，下面是一个连接兼容 S3 的 MinIO 风格存储的示例，实际认证和 endpoint 配置按环境替换：
+StarRocks 适合做面向 BI 和高并发的查询层。通过 External Catalog 可以直接查 Paimon 表，连接兼容 S3 的 MinIO 风格存储时，External Catalog 可以这样建，认证和 endpoint 按环境替换：
 
 ```sql
 CREATE EXTERNAL CATALOG paimon_catalog
@@ -106,11 +106,11 @@ GROUP BY dt;
 
 Paimon catalog 在 StarRocks 里主要定位于查询，能否写入取决于版本，而且和本地表不是一回事。直查湖上有几个优点：没有双写一致性问题，明细和汇总同源，回溯历史分区方便。但每次查询都要经过元数据解析、对象存储读取和解压，对高并发、低延迟的看板不够友好。所以一般按访问模式分层：明细排查、临时分析、低频报表直接查 Paimon；高频核心指标同步到 StarRocks 的主键表，并建好分区、前缀索引和本地物化视图。也可以把维度表和热点分区缓存到本地磁盘，减少重复读取对象存储。较新的 StarRocks 3.x 版本已经支持为部分湖格式建异步物化视图，但支持范围和刷新行为随版本差异较大，采用前需要在自己用的版本上验证，保守做法仍然是落在本地表上做加速。
 
-如果选择同步到 StarRocks，必须面对一致性问题：Flink 写入 Paimon 和写入 StarRocks 是两套 sink，除非显式保证事务对齐，否则故障恢复时可能一边成功一边失败。使用 Flink StarRocks Connector 时，`sink.semantic` 默认是 `at-least-once`，要获得 exactly-once 需要设为 `exactly-once` 并配合 checkpoint；该模式下数据只在 checkpoint 时刷写，延迟会受到 checkpoint 间隔影响，连接器 1.2.8 之后建议配置唯一的 `sink.label-prefix` 以便清理残留事务，还要注意 PREPARED 事务超时和 label 保留时间要覆盖作业停机时长。无论如何都要做好分区级对账。若团队没有强低延迟需求，直接查 Paimon、减少一条双写链路，往往更省心。
+如果选择同步到 StarRocks，还要处理一致性问题：Flink 写入 Paimon 和写入 StarRocks 是两套 sink，除非显式保证事务对齐，否则故障恢复时可能一边成功一边失败。使用 Flink StarRocks Connector 时，`sink.semantic` 默认是 `at-least-once`，要获得 exactly-once 需要设为 `exactly-once` 并配合 checkpoint；该模式下数据只在 checkpoint 时刷写，延迟会受到 checkpoint 间隔影响，连接器 1.2.8 之后建议配置唯一的 `sink.label-prefix` 以便清理残留事务，还要注意 PREPARED 事务超时和 label 保留时间要覆盖作业停机时长。无论如何都要做好分区级对账。若团队没有强低延迟需求，直接查 Paimon、减少一条双写链路，往往更省心。
 
-## 踩坑与运维要点
+## 小文件、快照与 Schema 演进
 
-小文件和 compaction 是第一位的运维问题。高频 checkpoint 写入 Paimon 会产生大量小文件，后台 compaction 跟不上时查询和写入都会变慢，需要根据吞吐调整写入缓冲和 checkpoint 间隔，并监控待合并文件数和 compaction 耗时。Paimon 的 LSM 还要关注写放大，分区过多或桶数过多都会放大 compaction 成本，桶数不要照抄模板，按数据量和并发写入量估算。
+小文件和 compaction 是首先要盯的运维问题。高频 checkpoint 写入 Paimon 会产生大量小文件，后台 compaction 跟不上时查询和写入都会变慢，需要根据吞吐调整写入缓冲和 checkpoint 间隔，并监控待合并文件数和 compaction 耗时。Paimon 的 LSM 还要关注写放大，分区过多或桶数过多都会放大 compaction 成本，桶数不要照抄模板，按数据量和并发写入量估算。
 
 快照过期与回溯也需要平衡。`snapshot.time-retained` 设置过短，想回到几天前状态时发现快照已经没了；设得太长又会让存储和元数据膨胀，按业务回溯要求取平衡。binlog 保留时间同样关键：大表全量快照可能持续数小时，MySQL 的 binlog 保留时长短于快照耗时，CDC 作业中断后就无法从断点续传，启动前要核对 binlog 过期配置。
 

@@ -1,7 +1,7 @@
 ---
 title: "Spark on Kubernetes：提交作业与资源隔离"
 date: 2023-07-22 14:49:00
-description: "从提交链路剖析 Kubernetes 上 Spark 任务的账号授权、容器模板、资源配额与动态分配，并总结权限、数据重算和镜像方面的实践坑点。"
+description: "从提交链路剖析 Kubernetes 上 Spark 任务的账号授权、容器模板、资源配额与动态分配，并整理权限、数据重算和镜像方面的常见问题。"
 categories:
   - 大数据
 tags:
@@ -12,7 +12,7 @@ cover: /img/covers/spark-on-kubernetes-submit.svg
 
 把 Spark 批任务从 YARN 迁到 Kubernetes，最先撞上的往往是一串权限错误：driver Pod 已经起来了，日志里却反复刷 `pods is forbidden: User "system:serviceaccount:data-batch:default" cannot create resource "pods"`。作业代码和参数都没动，变化在于调度方式：YARN 里 ApplicationMaster 向 ResourceManager 申请容器，而在 Kubernetes 上，driver 要直接调用 kube-apiserver 创建 executor Pod。
 
-这也决定了排查顺序：先看 RBAC 和镜像，再看调度与配额，最后才轮到 Spark 参数。下面按这条链路把提交过程和资源隔离讲清楚，环境是 Spark 3.4 搭配 Kubernetes 1.27 左右的集群。
+这也决定了排查顺序：先看 RBAC 和镜像，再看调度与配额，最后才轮到 Spark 参数。这里顺着这条链路把提交过程和资源隔离讲一遍，环境是 Spark 3.4 搭配 Kubernetes 1.27 左右的集群。
 
 <!-- more -->
 
@@ -73,7 +73,7 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-这里用 Role 而不是 ClusterRole，是因为批处理作业只应该看到自己的 namespace。除了 executor Pod，Spark 3.x 还会用到 Service 和 ConfigMap：driver 侧需要 headless Service，应用配置和 Pod 模板会被放进带应用名和哈希、以 `driver-conf-map`、`executor-conf-map` 或 `podspec-conf-map` 等后缀命名的 ConfigMap，所以 `services`、`configmaps` 的创建、查询、更新和删除也要给。漏掉 ConfigMap 权限时，提交阶段可能看起来正常，但 executor 起不来或 driver 日志里报 403。
+这里用 Role 限制在单个 namespace，不用 ClusterRole，因为批处理作业只应该看到自己的 namespace。除了 executor Pod，Spark 3.x 还会用到 Service 和 ConfigMap：driver 侧需要 headless Service，应用配置和 Pod 模板会被放进带应用名和哈希、以 `driver-conf-map`、`executor-conf-map` 或 `podspec-conf-map` 等后缀命名的 ConfigMap，所以 `services`、`configmaps` 的创建、查询、更新和删除也要给。漏掉 ConfigMap 权限时，提交阶段可能看起来正常，但 executor 起不来或 driver 日志里报 403。
 
 ## 用 Pod 模板收紧执行环境
 
@@ -114,7 +114,7 @@ spec:
 
 ## 资源隔离与动态分配
 
-在 Kubernetes 上做队列隔离，靠的是组合拳：namespace 划分团队或业务线，ResourceQuota 限制总量，LimitRange 给默认规格，PriorityClass 让在线服务优先于批任务。比如限制批处理命名空间最多用 32 核、128Gi 内存和 40 个 Pod。为什么还要限制 Pod 数？因为 Spark 默认一次性申请全部 executor，配额不够时会出现一半 executor 在跑、另一半一直 Pending 的状态，作业看起来启动了，实际卡在 stage 上。
+在 Kubernetes 上做队列隔离，靠的是组合拳：namespace 划分团队或业务线，ResourceQuota 限制总量，LimitRange 给默认规格，PriorityClass 让在线服务优先于批任务。比如限制批处理命名空间最多用 32 核、128Gi 内存和 40 个 Pod。限制 Pod 数同样有原因：Spark 默认一次性申请全部 executor，配额不够时会出现一半 executor 在跑、另一半一直 Pending 的状态，作业看起来启动了，实际卡在 stage 上。
 
 ```yaml
 apiVersion: v1
@@ -133,7 +133,7 @@ spec:
 
 注意配额里的 request 和 limit 要按 Spark 实际提交的值算：`spark.executor.memory=4g` 加上 10% overhead，每个 executor 实际申请约 4.4Gi 内存；配额也要把 driver Pod 和一次性 Pod 算进去。如果配额里写了 `limits.cpu` 或 `limits.memory`，namespace 里的每个容器都必须显式带对应 limit，或者由 LimitRange 提供默认值，否则 Pod 创建会被拒绝。Spark 会自动给 executor 加内存 limit，但 CPU limit 默认不设，所以要配合 `spark.kubernetes.executor.limit.cores` 或 LimitRange 使用。
 
-动态分配在 K8s 上有一个和 YARN 不同的地方：YARN 有常驻的 NodeManager External Shuffle Service，executor 退出后 shuffle 文件仍可被读取；K8s 模式下没有这个服务，shuffle 数据躺在 executor 的本地卷里。Spark 3.x 通过 shuffle tracking 解决这个问题，driver 会追踪每个 executor 上还有多少活跃的 shuffle 数据，只要数据还被依赖，就不会缩容掉这个 executor。开启方式如下：
+动态分配在 K8s 上有一个和 YARN 不同的地方：YARN 有常驻的 NodeManager External Shuffle Service，executor 退出后 shuffle 文件仍可被读取；K8s 模式下没有这个服务，shuffle 数据躺在 executor 的本地卷里。Spark 3.x 通过 shuffle tracking 解决这个问题，driver 会追踪每个 executor 上还有多少活跃的 shuffle 数据，只要数据还被依赖，就不会缩容掉这个 executor。需要至少设置这几个参数：
 
 ```properties
 spark.dynamicAllocation.enabled=true
@@ -145,13 +145,17 @@ spark.dynamicAllocation.executorIdleTimeout=60s
 
 `spark.dynamicAllocation.shuffleTracking.timeout` 默认不做超时回收（`Long.MAX_VALUE`），如果某些长尾作业长期占用 executor，可以显式设一个上限。`maxExecutors` 要和 ResourceQuota 以及节点容量对得上。理论上动态分配能省钱，但 K8s 拉镜像、起 JVM、注册到 driver 都要时间，缩容再扩容的抖动对小作业反而更慢。短作业（几分钟内结束）直接关掉动态分配，按固定实例数跑；跑几十分钟以上的作业再开，并把 `minExecutors` 留一点余量。
 
-## 踩过的坑与边界
+## 常见故障与排查顺序
 
-- **executor 一直 Pending**：先 `kubectl describe pod` 看 Events。常见原因依次是配额不足、节点亲和/容忍度不匹配、imagePullSecrets 缺失、PVC 挂载失败，以及配额要求了 `limits.cpu` 但 Pod 没带 CPU limit。Spark driver 日志里通常只有一句等待 executor 超时，详细信息必须去 K8s 事件里找。
-- **client 模式下 driver 连不上 API Server**：本地提交方便调试，但要注意本地网络和 kubeconfig、证书，以及 driver 退出后 executor 可能残留。client 模式用的是 `spark.kubernetes.authenticate.serviceAccountName`，不要照搬 cluster 模式的 driver 配置。生产环境用 cluster 模式。
-- **shuffle 数据丢导致重算**：如果 executor 被节点驱逐或手动删除，开着动态分配且未开启 shuffle tracking 时，stage 会重新计算甚至失败。日志里出现 `FetchFailedException` 时不要只怀疑网络，也要看那个 executor 是否已经被缩掉。
-- **日志与历史**：driver Pod 的日志用 `kubectl logs` 查看，作业结束后 Pod 会停在 Completed 状态直到被清理。建议开启 `spark.eventLog.enabled` 把事件写到持久存储，再部署 History Server，否则事后只能靠监控猜。
-- **大镜像的冷启动**：把依赖打进镜像解决了分发问题，但镜像越大，节点首次拉取越慢，自动扩容时延迟明显。基础镜像尽量精简，依赖仓库用内网镜像缓存，节点池可以考虑预拉基础镜像。
+executor 长时间 Pending 时，先 `kubectl describe pod` 看 Events。常见原因依次是配额不足、节点亲和/容忍度不匹配、imagePullSecrets 缺失、PVC 挂载失败，以及配额要求了 `limits.cpu` 但 Pod 没带 CPU limit。Spark driver 日志里通常只有一句等待 executor 超时，详细信息必须去 K8s 事件里找。
+
+client 模式下 driver 连不上 API Server 也常见。本地提交方便调试，但要注意本地网络和 kubeconfig、证书，以及 driver 退出后 executor 可能残留；client 模式用的是 `spark.kubernetes.authenticate.serviceAccountName`，不要照搬 cluster 模式的 driver 配置。生产环境用 cluster 模式。
+
+executor 被节点驱逐或手动删除时，如果开着动态分配且未开启 shuffle tracking，stage 会重新计算甚至失败。日志里出现 `FetchFailedException` 时不要只怀疑网络，也要看那个 executor 是否已经被缩掉。
+
+driver Pod 的日志用 `kubectl logs` 查看，作业结束后 Pod 会停在 Completed 状态直到被清理。建议开启 `spark.eventLog.enabled` 把事件写到持久存储，再部署 History Server，否则事后只能靠监控猜。
+
+把依赖打进镜像解决了分发问题，但镜像越大，节点首次拉取越慢，自动扩容时延迟越明显。基础镜像尽量精简，依赖仓库用内网镜像缓存，节点池可以考虑预拉基础镜像。
 
 Spark on Kubernetes 的资源隔离粒度是 Pod，不是 YARN 的队列，灵活但更依赖提交方自觉。把 ServiceAccount、模板和配额做成标准脚手架，再让作业填参数，比每个团队各自写一套 `spark-submit` 要稳得多。
 

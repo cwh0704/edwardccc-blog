@@ -39,7 +39,7 @@ MapReduce 的数据流可以概括为“分片、映射、洗牌、归约”。�
 
 map 输出先写进内存环形缓冲区（默认约 100MB，可用 `mapreduce.task.io.sort.mb` 调整），达到阈值（`mapreduce.map.sort.spill.percent` 默认 0.80）后按 key 排序并溢写到本地磁盘，溢写前可以执行 Combiner 做本地预聚合，再按照 Partitioner 分给对应的 reduce。所有溢写文件最后合并成一个按分区和 key 有序的文件。reduce 端通过 HTTP 从各个 map 任务拉取属于自己分区的数据（pull 模型），归并排序后将相同 key 的值交给一次 `reduce` 调用。理解 shuffle 就能明白：MapReduce 的性能瓶颈通常不在 map 或 reduce 函数本身，而在数据量、序列化、磁盘溢写和网络传输。
 
-下面是最小的 WordCount 核心类，TokenizerMapper 按空白切词，IntSumReducer 累加计数：
+最小的 WordCount 核心类不长，TokenizerMapper 按空白切词，IntSumReducer 累加计数：
 
 ```java
 public class WordCount {
@@ -92,7 +92,7 @@ System.exit(job.waitForCompletion(true) ? 0 : 1);
 
 老版本默认 reduce 数是 1，所有数据汇到一个 reduce 不仅慢还容易内存吃紧，作业里最好显式设置；如果只需要清洗过滤、不需要聚合，把 reduce 设为 0 走 map-only 作业，可以完全跳过 shuffle。
 
-## 小文件、数据倾斜与常见的坑
+## 小文件与数据倾斜的处理
 
 **小文件问题**在 HDFS 和 MapReduce 两个层面都存在：HDFS 里每个文件都占 NameNode 元数据和至少一个块；MapReduce 里每个小文件至少拉起一个 map 任务，任务启动和 JVM 开销远大于处理这几 KB 数据本身。解决办法是在上游合并（日志按时间窗口滚成大文件），或者使用 `CombineFileInputFormat` 把多个小文件合成一个 split，也可以用 SequenceFile、HAR 归档。能合并源头数据就别等查询时再补救。
 
@@ -104,9 +104,9 @@ System.exit(job.waitForCompletion(true) ? 0 : 1);
 - **对象复用**。Hadoop 在 map 和 reduce 中会复用传入的 key/value 对象以降低分配开销。如果把 `value` 或 key 存进集合稍后统一处理，必须拷贝一个新对象，否则集合里全是最后一条数据。
 - **shuffle 的磁盘与压缩**。map 输出溢写到本地磁盘，磁盘满了或 IO 慢会直接拖垮作业；`mapreduce.map.output.compress=true` 可以压缩 shuffle 数据，再配合 `mapreduce.map.output.compress.codec` 指定编解码器，用 CPU 换网络和磁盘，压缩率高的场景收益明显。
 - **推测执行**。`mapreduce.map.speculative` 默认开启，慢节点上的任务会被复制到其他节点执行，缓解长尾；但对有外部副作用的操作要确保幂等，否则同一条记录可能被处理两次。
-- **fetch 失败**。日志里反复出现 fetch failure，通常不是单个 reduce 的问题，而是某个 map 节点磁盘或网络异常导致输出取不到，框架重跑 map 后依然失败时要检查节点健康和本地磁盘空间。
+- **fetch 失败**。日志里反复出现 fetch failure，多半不是单个 reduce 的问题，源头通常在某个 map 节点的磁盘或网络异常，输出取不到；框架重跑 map 后依然失败时要检查节点健康和本地磁盘空间。
 
-到了 2020 年，日常的分析查询大多通过 Hive 或 Spark 提交到 YARN，直接手写 MapReduce 作业的场景已经不多，但 split 怎么切、shuffle 怎么排序落盘、reduce 为什么会拖尾，这些机制在更高层引擎里只是被封装了，并没有消失。先把 HDFS 和 MapReduce 的模型跑通，再排查上层作业慢或倾斜时，心里会有一张清晰的数据流图。
+到了 2020 年，日常的分析查询大多通过 Hive 这类上层引擎提交到 YARN，直接手写 MapReduce 作业的场景已经不多，但 split 怎么切、shuffle 怎么排序落盘、reduce 为什么会拖尾，这些机制在更高层引擎里只是被封装了，并没有消失。先把 HDFS 和 MapReduce 的模型跑通，再排查上层作业慢或倾斜时，心里会有一张清晰的数据流图。
 
 ## 参考文档
 

@@ -1,7 +1,7 @@
 ---
 title: "ClickHouse 查询优化：索引、分区与物化视图"
 date: 2021-04-24 20:16:00
-description: "从按订单号点查却扫完整个分区的慢查询出发，分析 ClickHouse 稀疏主键索引与跳数索引的适用边界，讲清分区裁剪、PREWHERE、物化视图配合 AggregatingMergeTree 的用法和排查清单。"
+description: "从按订单号点查却扫完整个分区的慢查询出发，分析 ClickHouse 稀疏主键索引与跳数索引的适用边界，讲清分区裁剪、PREWHERE、物化视图配合 AggregatingMergeTree 的用法和排查步骤。"
 categories:
   - 大数据
 tags:
@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/clickhouse-query-optimization.svg
 ---
 
-在 ClickHouse 上按订单号查一条明细，有时要几秒甚至更久，而那个月的数据量并不夸张。看 `system.query_log` 里的 `read_rows` 会发现它接近整月行数：`order_no` 不在排序键里，查询只能把分区里的每个 granule 都扫一遍。ClickHouse 的主键索引是稀疏索引，不是 MySQL 那种对任意列都能用的 B+Tree，优化思路必须换一套。
+在 ClickHouse 上按订单号查一条明细，有时要几秒甚至更久，而那个月的数据量并不夸张。看 `system.query_log` 里的 `read_rows` 会发现它接近整月行数：`order_no` 不在排序键里，查询只能把分区里的每个 granule 都扫一遍。ClickHouse 的主键索引是稀疏索引，和 MySQL 那种对任意列都能用的 B+Tree 不是一回事，优化思路也要换一套。
 
 <!-- more -->
 
@@ -72,13 +72,13 @@ ALTER TABLE events
 ALTER TABLE events MATERIALIZE INDEX idx_order_no;
 ```
 
-跳数索引只能把扫描范围从整个分区缩小到若干 granule，不会变成真正的点查；高选择性的等值查询如果不在排序键中，与其加索引，不如评估是否值得调整排序键，或者为点查单独建一张以该列为主键的表。`GRANULARITY` 越大，索引文件越小，但每次能跳过的范围越粗；索引本身也占磁盘和内存，写入与合并时还要额外计算，不要给低选择性列堆索引。另外，`ADD INDEX` 只影响之后新写入的数据，历史数据必须执行 `MATERIALIZE INDEX` 才会生效。
+跳数索引只能把扫描范围从整个分区缩小到若干 granule，不会变成真正的点查；高选择性的等值查询如果不在排序键中，加索引能起作用，但更值得考虑的是调整排序键，或者为点查单独建一张以该列为主键的表。`GRANULARITY` 越大，索引文件越小，但每次能跳过的范围越粗；索引本身也占磁盘和内存，写入与合并时还要额外计算，不要给低选择性列堆索引。另外，`ADD INDEX` 只影响之后新写入的数据，历史数据必须执行 `MATERIALIZE INDEX` 才会生效。
 
 ## PREWHERE 与物化视图
 
-`PREWHERE` 是 ClickHouse 特有的过滤优化：先只读取过滤条件用到的列并筛掉不满足的行，再读取后续需要的列。对于过滤性强、过滤列占比小的查询，能显著减少读取量。`optimize_move_to_prewhere` 默认开启，优化器会自动把 WHERE 中合适的条件下推为 PREWHERE；带 `FINAL`、复杂表达式或特定版本下自动下推可能失效，可以手工写 PREWHERE 把高选择性、代价低的条件下移，但不要在 PREWHERE 和 WHERE 里重复写同一个条件。
+`PREWHERE` 是 ClickHouse 特有的过滤优化：先只读取过滤条件用到的列并筛掉不满足的行，再读取后续需要的列。对于过滤性强、过滤列占比小的查询，能明显减少读取量。`optimize_move_to_prewhere` 默认开启，优化器会自动把 WHERE 中合适的条件下推为 PREWHERE；带 `FINAL`、复杂表达式或特定版本下自动下推可能失效，可以手工写 PREWHERE 把高选择性、代价低的条件下移，但不要在 PREWHERE 和 WHERE 里重复写同一个条件。
 
-真正改变查询模式的是物化视图。ClickHouse 的物化视图不是定时刷新，而是插入触发器：源表有新 block 写入时，对这批数据执行 MV 的 SELECT，并把结果写入目标表。配合 `AggregatingMergeTree` 和 `-State / -Merge` 组合器，可以把明细表的聚合结果实时维护出来：
+物化视图改变的是查询模式本身。ClickHouse 的物化视图不做定时刷新，它是个插入触发器：源表有新 block 写入时，对这批数据执行 MV 的 SELECT，并把结果写入目标表。配合 `AggregatingMergeTree` 和 `-State / -Merge` 组合器，可以把明细表的聚合结果实时维护出来：
 
 ```sql
 CREATE TABLE gmv_by_shop_day (
@@ -105,9 +105,9 @@ WHERE event_date = '2021-04-23'
 GROUP BY event_date, shop_id;
 ```
 
-使用时要注意几点：物化视图只对创建之后的新写入生效，历史数据需要单独跑一次 `INSERT SELECT` 回填；虽然 `CREATE MATERIALIZED VIEW ... POPULATE` 可以顺带导入存量数据，但导入期间的并发写入可能被漏掉，大表回填一般用独立的 `INSERT SELECT` 或直接写目标表。源表的更新或删除不会自动反映到物化视图，重算需要重建；带 JOIN 的物化视图只由主表（JOIN 左侧的表）的写入触发，维表更新不会联动，这和传统数仓里“定期刷新物化视图”的心智完全不同。此外，每个插入 block 都会同时写源表和 MV 目标表，物化视图多了会增加写入放大，只给确实高频的聚合建。
+使用时要注意几点：物化视图只对创建之后的新写入生效，历史数据需要单独跑一次 `INSERT SELECT` 回填；虽然 `CREATE MATERIALIZED VIEW ... POPULATE` 可以顺带导入存量数据，但导入期间的并发写入可能被漏掉，大表回填一般用独立的 `INSERT SELECT` 或直接写目标表。源表的更新或删除不会自动反映到物化视图，重算需要重建；带 JOIN 的物化视图只由主表（JOIN 左侧的表）的写入触发，维表更新不会联动，这和传统数仓里“定期刷新物化视图”的做法完全不同。此外，每个插入 block 都会同时写源表和 MV 目标表，物化视图多了会增加写入放大，只给确实高频的聚合建。
 
-## 慢 SQL 排查清单
+## 慢查询的排查顺序
 
 1. 看 `system.query_log` 的 `read_rows / result_rows`、`read_bytes` 和耗时，确认是否是扫描放大；必要时先 `SYSTEM FLUSH LOGS`。
 2. 检查分区键条件是否出现在 WHERE 中，能否被优化器映射到分区范围；优先写成分区列上的直接范围比较。
@@ -117,7 +117,7 @@ GROUP BY event_date, shop_id;
 6. 检查小 part 数量：`system.parts` 里 active part 过多时，合并压力和查询开销都会上升，排查写入方式是否过于零碎。
 7. 分布式场景下确认过滤条件能下推到各分片，跨分片聚合和去重尽量放在预聚合表里做，避免 `uniqExact` 这类操作在发起节点汇总海量中间结果。
 
-优化的顺序其实和读取路径一致：先让查询只读必要的分区和列，再让过滤尽早生效，最后才用跳数索引和物化视图去补足特定查询模式。
+优化的顺序和读取路径一致：先让查询只读必要的分区和列，再让过滤尽早生效，跳数索引和物化视图放在后面，专门补足特定查询模式。
 
 ## 参考文档
 

@@ -22,9 +22,9 @@ cover: /img/covers/rust-tokio-task-cancellation.svg
 
 ## JoinHandle、abort 与 JoinSet
 
-`spawn` 返回 `JoinHandle<T>`，`.await` 它得到 `Result<T, JoinError>`。如果在任务 panic 时有人 await 这个句柄，panic 会被运行时抓住并包装成 `JoinError` 返回，可以用 `is_panic()` 和 `into_panic()` 拿到载荷；如果句柄已经被丢弃，panic 虽然仍可能被 panic hook 打印，但返回值彻底丢失。更关键的是，丢弃 `JoinHandle` 只是解除“等待关系”，任务会继续在后台运行，也就是常说的 detach。
+`spawn` 返回 `JoinHandle<T>`，`.await` 它得到 `Result<T, JoinError>`。如果在任务 panic 时有人 await 这个句柄，panic 会被运行时抓住并包装成 `JoinError` 返回，可以用 `is_panic()` 和 `into_panic()` 拿到载荷；如果句柄已经被丢弃，panic 虽然仍可能被 panic hook 打印，但返回值彻底丢失。更常见的情况是，丢弃 `JoinHandle` 只是解除“等待关系”，任务会继续在后台运行，也就是常说的 detach。
 
-要取消任务得调用 `handle.abort()`。但 abort 不是抢占式的：它只是把任务标记为待取消，任务必须运行到下一个 `.await` 点、被运行时 poll 时才会真正 drop 对应的 Future。一段只做计算的同步循环，哪怕 loop 里一次 await 都没有，abort 也拿它没办法；阻塞线程池里的 `spawn_blocking` 一旦开始执行，abort 完全无效，如果任务还没开始跑则可能被拦下。await 一个被 abort 的句柄通常会得到 `Err(JoinError)`，用 `is_cancelled()` 判断；如果任务在取消生效前已经正常跑完，也可能返回 `Ok`。在同一任务里调用 `abort` 后不会立刻生效，必须让出执行权或等待句柄才能观察到取消完成。
+要取消任务得调用 `handle.abort()`。但 abort 不是抢占式的：它只是把任务标记为待取消，任务得运行到下一个 `.await` 点、被运行时 poll 时才会真正 drop 对应的 Future。一段只做计算的同步循环，哪怕 loop 里一次 await 都没有，abort 也拿它没办法；阻塞线程池里的 `spawn_blocking` 一旦开始执行，abort 完全无效，如果任务还没开始跑则可能被拦下。await 一个被 abort 的句柄通常会得到 `Err(JoinError)`，用 `is_cancelled()` 判断；如果任务在取消生效前已经正常跑完，也可能返回 `Ok`。在同一任务里调用 `abort` 后不会立刻生效，必须让出执行权或等待句柄才能观察到取消完成。
 
 批量任务用 `JoinSet` 比手动收集 `Vec<JoinHandle>` 更省心：它负责管理一组任务，`join_next` 逐个取回结果，返回顺序是完成顺序而不是 spawn 顺序；`JoinSet` 被 drop 时会 abort 所有尚未完成的任务，不会像散落的 `JoinHandle` 那样悄悄泄漏。`join_next` 本身是取消安全的，放进 `select!` 里也不会丢任务。注意 timeout 应该包住 Future 本身或用来等待 `join_next`，不要写成 `timeout(dur, tokio::spawn(fut))`，那样超时只取消了对句柄的等待，里面的任务还在跑。
 
@@ -71,7 +71,7 @@ async fn main() {
 
 ## select! 与取消安全
 
-`tokio::select!` 同时轮询多个分支，哪个先就绪就执行哪个分支，其余分支对应的 Future 会在 select 结束时被 drop。协程里“取消”本质上就是丢弃 Future，所以 select 天然是一个取消点：你必须在每个分支上保证，Future 在任意 await 点被丢掉时不会丢失已经发生的状态。这就是取消安全（cancel safety）。
+`tokio::select!` 同时轮询多个分支，哪个先就绪就执行哪个分支，其余分支对应的 Future 会在 select 结束时被 drop。协程里的“取消”落到实现上就是丢弃 Future，所以 select 天然是一个取消点：你必须在每个分支上保证，Future 在任意 await 点被丢掉时不会丢失已经发生的状态。这种性质叫作取消安全（cancel safety）。
 
 一般来说，只做一次 poll、未就绪就没有副作用的 Future 是取消安全的，例如 `mpsc::Receiver::recv()`、`tokio::time::sleep`、`watch::Receiver::changed()`、`TcpListener::accept()`，以及单次 `AsyncReadExt::read()` 和 `AsyncWriteExt::write()`。而 `read_exact`、`read_to_end`、`BufReader::read_line`、`write_all` 这类需要多次 poll 才完成的 Future 不是取消安全的：取消时已经读走或写出的那部分数据不会回滚。在 select 里放 `read_line`，另一分支触发后可能吞掉半行数据，下一次读就从半截开始。
 
@@ -109,11 +109,11 @@ async fn proxy(
 }
 ```
 
-即使 select 的分支都取消安全，也要记住外层调用者可能随时 drop 整个 `proxy` Future，包括执行到分支体里 `write_all(...).await` 的那一刻。关键写入如果中途被取消会留下半截状态，要么把写入放进独立任务并在外层用取消信号优雅退出，要么保证协议允许重试或连接断开后对端能自愈。`select!` 默认随机选择就绪分支以避免饥饿，需要固定优先级时加 `biased;`，但要注意排在前面的分支可能让后面的分支长期得不到执行。也可以在分支上加 `if` 条件做禁用，配合 `else` 分支处理所有分支都不可用的情况。
+即使 select 的分支都取消安全，也要考虑外层调用者可能随时 drop 整个 `proxy` Future，包括执行到分支体里 `write_all(...).await` 的那一刻。关键写入如果中途被取消会留下半截状态，要么把写入放进独立任务并在外层用取消信号优雅退出，要么保证协议允许重试或连接断开后对端能自愈。`select!` 默认随机选择就绪分支以避免饥饿，需要固定优先级时加 `biased;`，但要注意排在前面的分支可能让后面的分支长期得不到执行。也可以在分支上加 `if` 条件做禁用，配合 `else` 分支处理所有分支都不可用的情况。
 
 优雅退出常用 `tokio_util::sync::CancellationToken`：给每个工作协程 clone 一份，主循环收到退出信号后调用 `cancel()`，所有 `cancelled().await` 同时被唤醒，然后等待 `JoinSet` 收尾并给一个总超时作为兜底。子任务还可以用 `child_token()` 派生自己的取消域，父令牌取消时整棵子树一起退出。
 
-## 阻塞、泄漏与排查
+## 阻塞工作线程与任务泄漏
 
 异步运行时最怕阻塞工作线程。文件读写、同步驱动调用、CPU 密集计算都应该放进 `spawn_blocking` 或交给 Rayon；在 `async fn` 里直接做几秒钟的同步计算，多线程运行时的工作线程会被逐个占满，所有请求延迟一起升高，单线程运行时则直接卡死整个进程。`spawn_blocking` 的线程池默认最多 512 个线程（`max_blocking_threads`），任务是排队执行的，并发打满时等待时间会变长，重要路径最好配合信号量限流。多线程运行时里也可以用 `block_in_place` 把当前工作线程转成阻塞线程，让运行时补一个工作线程顶上，但单线程运行时不能这么用，而且滥用同样会拖慢调度，CPU 密集任务仍应优先交给 `spawn_blocking`。另外运行时关闭时会等待已开始的阻塞任务结束，必要时用 `shutdown_timeout` 限制等待时间，但这不会强制中断已经跑起来的阻塞代码，所以关键任务本身要能尽快返回。
 
@@ -125,7 +125,7 @@ async fn proxy(
 
 ## 把取消语义落到设计约束
 
-Tokio 的取消本质上是“不再 poll 并 drop Future”，并没有中断线程这回事。理解这一点后，`Drop` 不取消、`abort` 要等 await 点、`select!` 会丢弃其余分支、`read_line` 不取消安全这些事就连成了一条线：任务归属要清楚，取消点要设计，阻塞代码要隔离，泄漏要有手段发现。
+Tokio 的取消只做两件事：不再 poll，然后 drop Future，它不会中断线程。把这条和前面几节对起来看，`Drop` 不取消、`abort` 要等 await 点、`select!` 会丢弃其余分支、`read_line` 不取消安全，都是同一个机制在起作用。落到代码上，就是任务归属要清楚，取消点要设计，阻塞代码要隔离，泄漏要有手段发现。
 
 ## 参考文档
 

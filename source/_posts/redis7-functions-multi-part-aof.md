@@ -14,9 +14,9 @@ cover: /img/covers/redis7-functions-multi-part-aof.svg
 
 <!-- more -->
 
-## Functions：把脚本变成可部署的库
+## Functions 的来源与加载方式
 
-一个 Redis 函数库是一段以 `#!lua name=<库名>` 开头的 Lua 代码，通过 `redis.register_function` 注册函数。下面这个限流库把计数和过期时间放在一起，避免两次命令之间进程崩溃或客户端中断导致 key 永不过期：
+一个 Redis 函数库是一段以 `#!lua name=<库名>` 开头的 Lua 代码，通过 `redis.register_function` 注册函数。这个限流库把计数和过期时间放在一起，避免两次命令之间进程崩溃或客户端中断导致 key 永不过期：
 
 ```lua
 #!lua name=ratelimit
@@ -106,15 +106,15 @@ aof-use-rdb-preamble yes
 aof-timestamp-enabled yes
 ```
 
-这种拆分的收益在于：重写不再需要重命名一个可能几十 GB 的单文件，增量文件和基础文件分别管理，fsync 一个增量文件也不会让整个大文件进入同步路径。代价是运维复杂度上升：备份时不能再只拷贝 `appendonly.aof`，而要保证整个 `appendonlydir` 在一致时刻被复制，`manifest` 和它引用的 base、incr 文件必须配套；少一个增量文件或者拿旧 manifest 配新 base，恢复结果都是错的或者直接启动失败。重写失败或中断时目录里可能留下历史文件，不要手工删除 manifest 没引用的文件，先核对 manifest 再处理。
+拆分之后，重写不再需要重命名一个可能几十 GB 的单文件，增量文件和基础文件分别管理，fsync 一个增量文件也不会让整个大文件进入同步路径。代价是运维复杂度上升：备份时不能再只拷贝 `appendonly.aof`，而要保证整个 `appendonlydir` 在一致时刻被复制，`manifest` 和它引用的 base、incr 文件必须配套；少一个增量文件或者拿旧 manifest 配新 base，恢复结果都是错的或者直接启动失败。重写失败或中断时目录里可能留下历史文件，不要手工删除 manifest 没引用的文件，先核对 manifest 再处理。
 
 校验时把 manifest 路径传给 `redis-check-aof`，例如 `redis-check-aof appendonlydir/appendonly.aof.manifest`，它会按清单检查 base、所有 incr 文件以及文件是否缺失；`--fix` 只会尝试截断最后一个文件，配合 `aof-timestamp-enabled` 的 `--truncate-to-timestamp <ts>` 也只能作用于最后一个文件，前面的文件损坏无法自动修复。开启时间戳注释后，AOF 里会周期性地插入 `#TS:` 行，方便定位时间范围，但旧版本的解析工具可能不认识这类注释。
 
 从 6.x 升级时，如果直接在原数据目录启动 Redis 7，Redis 会检测到旧的单文件 `appendonly.aof`（且没有新清单），创建 `appendonlydir`，把旧文件当作 BASE 写入 manifest，再重命名移入该目录，日志里会有成功迁移的提示。这个过程会移动数据文件，升级前一定要先停写或摘流并备份整个数据目录，用与旧版本匹配的 `redis-check-aof` 校验旧 AOF，再在测试环境完整走一遍迁移、重启和 `BGREWRITEAOF`。升级后，旧的运维脚本、日志采集和容量统计如果还按固定文件名 `appendonly.aof` 去找都会失效，需要改成扫描 `appendonlydir` 或通过 `INFO persistence` 与 manifest 获取指标。
 
-## 什么时候值得上 Functions
+## Functions 适合什么场景
 
-Functions 特别适合逻辑固定、被多处复用、要求原子性的操作，比如限流、基于版本号的 CAS、简单的计数聚合；如果脚本需要频繁调整、每次参数结构都不同，或者团队更习惯在应用层拼命令，继续用 `EVAL` 配合脚本管理也完全可行。Redis 7 的主要价值不是强制迁移，而是给出了更清晰的部署与持久化边界。上线前重点检查三件事：脚本是否只访问 `keys` 参数传入的 key、集群下每个主节点是否都加载了同一份函数库、备份恢复是否覆盖了 Multi-Part AOF 的整个目录并用 manifest 校验过。
+Functions 特别适合逻辑固定、被多处复用、要求原子性的操作，比如限流、基于版本号的 CAS、简单的计数聚合；如果脚本需要频繁调整、每次参数结构都不同，或者团队更习惯在应用层拼命令，继续用 `EVAL` 配合脚本管理也完全可行。Redis 7 带来的更多是更清晰的部署与持久化边界，并不要求立刻迁移。上线前重点检查三件事：脚本是否只访问 `keys` 参数传入的 key、集群下每个主节点是否都加载了同一份函数库、备份恢复是否覆盖了 Multi-Part AOF 的整个目录并用 manifest 校验过。
 
 ## 参考文档
 

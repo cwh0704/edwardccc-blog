@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/rust-for-backend-engineers.svg
 ---
 
-对写 Java 或 Go 的后端来说，Rust 最先撞上的往往不是语法，而是所有权规则：变量传进函数就发生 move，借个引用要标生命周期，编译器会把传统语言里运行期才暴露的问题提前拦下。理解这些报错背后的约束之后，再看 Rust 的错误处理、并发模型和生态取舍会顺很多。
+对写 Java 或 Go 的后端来说，Rust 最先撞上的往往是所有权规则，语法倒在其次：变量传进函数就发生 move，借个引用要标生命周期，编译器会把传统语言里运行期才暴露的问题提前拦下。理解这些报错背后的约束之后，再看 Rust 的错误处理、并发模型和库的选择会顺很多。
 
 <!-- more -->
 
@@ -86,19 +86,19 @@ pub async fn cancel_order(pool: &sqlx::PgPool, id: &str) -> Result<(), OrderErro
 
 上面这段同时说明了为什么 Rust 后端代码里错误类型定义往往比 Java 啰嗦：每个失败原因都要显式建模，好处是调用方从类型就能看出可能出现哪些错误，不会像受检异常那样被 `throws` 污染，也不会像非受检异常那样完全隐形。对外公开的库错误枚举可以加 `#[non_exhaustive]`，这样以后增加错误分支不会破坏调用方。基础设施错误（数据库、序列化、网络）应该在边界处转换成业务能理解的错误，不要把 `sqlx::Error` 直接透给 API 使用方；同时错误类型要尽量满足 `Send + Sync + 'static`，否则跨 `tokio::spawn` 任务返回时会编译失败，`anyhow::Error` 默认就满足这一点。
 
-## Send、Sync 与并发模型
+## Send、Sync 与异步的约束
 
 Rust 把并发安全也编码进了 trait：`Send` 表示类型可以安全地跨线程转移所有权，`Sync` 表示类型可以被多个线程共享引用。`thread::spawn` 要求闭包和返回值满足 `Send + 'static`；跨线程共享可变状态通常用 `Arc<Mutex<T>>`，单线程内部共享则用 `Rc<RefCell<T>>`。`Rc` 和 `RefCell` 不是线程安全的，编译器会拒绝把它们跨线程传递；`RefCell` 把借用检查推迟到运行期，违规时会 panic。线程之间传递消息可以用标准库的 channel，思路上接近 Go 的 channel，但所有权转移同样要过编译器的检查。
 
-异步编程是另一道门槛。2022 年做 Rust 服务端基本绕不开 Tokio：`async fn` 返回的 future 是惰性的，必须被 executor 轮询才推进；`tokio::spawn` 的任务要求 `Send + 'static`，所以在 `.await` 期间不能长期持有非 Send 的锁守卫。标准库的 `MutexGuard` 不是 `Send`，如果它在 `.await` 之后还要用，整个 future 就不是 `Send`，编译器会直接拦下。需要跨 await 持锁时使用 `tokio::sync::Mutex`，它的锁是异步等待的；但如果临界区里没有 await，优先用 `std::sync::Mutex`，Tokio 的异步锁更贵，不要为了消除编译错误把所有锁都换掉。阻塞 I/O 或 CPU 密集任务要用 `spawn_blocking` 挪出运行时线程。另外，2022 年 trait 里的原生 `async fn` 还没稳定，异步 trait 通常依赖 `async-trait` 宏，这也是生态和 Java、Go 不同的地方。
+异步编程是另一道门槛。2022 年做 Rust 服务端基本绕不开 Tokio：`async fn` 返回的 future 是惰性的，必须被 executor 轮询才推进；`tokio::spawn` 的任务要求 `Send + 'static`，所以在 `.await` 期间不能长期持有非 Send 的锁守卫。标准库的 `MutexGuard` 不是 `Send`，如果它在 `.await` 之后还要用，整个 future 就不是 `Send`，编译器会直接拦下。需要跨 await 持锁时使用 `tokio::sync::Mutex`，它的锁是异步等待的；但如果临界区里没有 await，优先用 `std::sync::Mutex`，Tokio 的异步锁更贵，不要为了消除编译错误把所有锁都换掉。阻塞 I/O 或 CPU 密集任务要用 `spawn_blocking` 挪出运行时线程。另外，2022 年 trait 里的原生 `async fn` 还没稳定，异步 trait 通常依赖 `async-trait` 宏，这也是和 Java、Go 明显不同的地方。
 
-## 与 Java/Go 的差异和适用场景
+## 什么场景更适合用 Rust
 
 从后端视角看，三者的差异可以粗略归纳为：
 
 - 内存与延迟：Rust 没有 GC，尾延迟更可控，内存占用可预测；Java 的 GC 成熟但需要调优，Go 简单但有垃圾回收带来的抖动。Rust 的代价是编译期思考和较慢的编译速度。
 - 错误模型：Rust 的 Result 显式传播，适合库、协议和边界代码；Java 异常灵活但容易吞；Go 的显式检查直白但冗长。
-- 生态与人才：Cargo 的工具链体验很好，单个二进制部署方便；到 2022 年，axum、actix-web、sqlx、tonic 等 Web、数据库和 gRPC 库已经可用，但业务组件丰富度和招聘池仍不如 Java、Go。
+- 工具链与人才：Cargo 的工具链体验很好，单个二进制部署方便；到 2022 年，axum、actix-web、sqlx、tonic 等 Web、数据库和 gRPC 库已经可用，但业务组件丰富度和招聘池仍不如 Java、Go。
 
 选型上不必为了趋势把常规 CRUD 业务重写成 Rust。它更适合边界清晰、对性能或安全敏感的部分：网关与代理、数据管道、CLI 工具、日志采集、加解密组件，或者作为 sidecar、FFI 模块和现有服务配合。想入门的话，先写一个能跑的小服务，把 `cargo fmt`、`cargo clippy`、`cargo test` 和错误处理用熟，比一上来啃编译器源码现实得多。学 Rust 的收获也不一定在于以后用它写业务，它逼着你重新思考 Java 里的对象共享和 Go 里的并发通信，理解所有权和 Send/Sync 之后再看其他语言，很多设计取舍会清楚不少。
 

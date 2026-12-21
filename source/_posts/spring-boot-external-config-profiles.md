@@ -1,7 +1,7 @@
 ---
 title: "Spring Boot 2.x 配置外置与 Profile 实践"
 date: 2019-09-20 21:13:00
-description: "梳理 Spring Boot 2.x 的配置加载顺序与覆盖规则，讲清外置文件、多环境 Profile、配置中心刷新边界和敏感信息管理的常见坑。"
+description: "梳理 Spring Boot 2.x 的配置加载顺序与覆盖规则，讲清外置文件、多环境 Profile、配置中心刷新边界和敏感信息管理。"
 categories:
   - 后端开发
 tags:
@@ -10,13 +10,13 @@ tags:
 cover: /img/covers/spring-boot-external-config-profiles.svg
 ---
 
-本地开发一切正常，打成 jar 放到测试环境后却连上了开发库。一种常见原因是 jar 内的 `application.yml` 里写了 `spring.profiles.active: dev`，而启动脚本用 `spring.config.location` 指定了外置目录：这个参数会替换默认搜索位置，classpath 下的默认配置不再加载，profile 没按预期生效，数据库地址也就用了错的。配置外置看起来只是把 yml 挪个位置，真正的难点在“谁覆盖谁”和“什么环境下加载哪份文件”。
+本地开发一切正常，打成 jar 放到测试环境后却连上了开发库。一种常见原因是 jar 内的 `application.yml` 里写了 `spring.profiles.active: dev`，而启动脚本用 `spring.config.location` 指定了外置目录：这个参数会替换默认搜索位置，classpath 下的默认配置不再加载，profile 没按预期生效，数据库地址也就用了错的。配置外置看起来只是把 yml 挪个位置，麻烦的是“谁覆盖谁”和“哪个环境加载哪份文件”。
 
 <!-- more -->
 
-## 配置的加载位置与优先级
+## 外置文件放在哪，谁覆盖谁
 
-Spring Boot 2.x 的属性源优先级从高到低大致是：命令行参数、`SPRING_APPLICATION_JSON`、Servlet 上下文参数、JNDI、Java 系统属性、操作系统环境变量、外置的 `application-{profile}` 文件、包内的 `application-{profile}` 文件、外置的 `application` 文件、包内的 `application` 文件、`@PropertySource`、默认属性。排错时最常打交道的是下面这条顺序：
+Spring Boot 2.x 的属性源优先级从高到低大致是：命令行参数、`SPRING_APPLICATION_JSON`、Servlet 上下文参数、JNDI、Java 系统属性、操作系统环境变量、外置的 `application-{profile}` 文件、包内的 `application-{profile}` 文件、外置的 `application` 文件、包内的 `application` 文件、`@PropertySource`、默认属性。排错时最常打交道的是这条顺序：
 
 1. 外置 `application-{profile}.yml`
 2. 包内 `application-{profile}.yml`
@@ -25,7 +25,7 @@ Spring Boot 2.x 的属性源优先级从高到低大致是：命令行参数、`
 
 profile 专属文件总是覆盖同名非专属文件，不管它在 jar 内还是 jar 外；同时激活多个 profile 时，后激活的配置覆盖先激活的。
 
-默认搜索位置按优先级从高到低是 `file:./config/`、`file:./`、`classpath:/config/`、`classpath:/`。这是按位置分的优先级，和上面的属性源顺序叠加来看：外置目录里的文件整体比 jar 内优先，但外置的 `application-{profile}.yml` 仍然会覆盖外置的 `application.yml`。
+默认搜索位置按优先级从高到低是 `file:./config/`、`file:./`、`classpath:/config/`、`classpath:/`。这是按位置分的优先级，和上面的属性源顺序叠在一起看：外置目录里的文件整体比 jar 内优先，但外置的 `application-{profile}.yml` 仍然会覆盖外置的 `application.yml`。
 
 `spring.config.location` 会替换默认位置。如果它指向目录，目录要以 `/` 结尾，运行时会在目录下拼接 `application` 和 profile 文件名；如果直接指向具体文件，这个文件没有 profile 变体，但仍会被 profile 专属属性覆盖。只想追加一个目录、保留 jar 内的默认配置时，用 `spring.config.additional-location`，它追加的位置会排在默认位置之前参与覆盖。
 
@@ -38,7 +38,7 @@ java -jar app.jar \
 
 如果 `/opt/app/config/` 下同时放了 `application.yml` 和 `application-prod.yml`，启动时后者的键覆盖前者，两者又都覆盖 jar 内的同名配置。环境变量和命令行参数比所有配置文件都高，密码这类不想落盘的值可以走 `SPRING_DATASOURCE_PASSWORD`，不需要写进任何 yml。
 
-## 多环境怎么组织
+## 按环境拆分配置文件
 
 常见的分层是：jar 内只放不随环境变化的默认值和应用名；按环境拆 `application-dev.yml`、`application-test.yml`、`application-prod.yml`，放连接地址、线程池大小、开关；密码和密钥通过环境变量或配置中心注入。仓库里的示例配置用占位符给出非敏感默认值，敏感项不给默认值，缺失时启动即失败，比悄悄连到本地库更安全：
 
@@ -80,9 +80,9 @@ public class PaymentProperties {
 }
 ```
 
-有了这个类，yml 里写 `timeout: 3s`、`retry-times: 2` 能绑定到 `timeout` 和 `retryTimes`。用环境变量覆盖时容易踩一个坑：按 Spring Boot 的规则，点换成下划线、去掉连字符、转大写，所以 `retry-times` 对应的环境变量是 `APP_PAYMENT_RETRYTIMES`；如果写成 `APP_PAYMENT_RETRY_TIMES`，下划线会被当成路径分隔符解析成 `retry.times`，绑定不上，启动时也不会报错，值就是默认值。`@Value` 只做精确的占位符匹配，不做这种松散转换，这也是配置项多起来后更推荐 `@ConfigurationProperties` 的原因之一。
+有了这个类，yml 里写 `timeout: 3s`、`retry-times: 2` 能绑定到 `timeout` 和 `retryTimes`。用环境变量覆盖时容易写错：按 Spring Boot 的规则，点换成下划线、去掉连字符、转大写，所以 `retry-times` 对应的环境变量是 `APP_PAYMENT_RETRYTIMES`；如果写成 `APP_PAYMENT_RETRY_TIMES`，下划线会被当成路径分隔符解析成 `retry.times`，绑定不上，启动时也不会报错，值就是默认值。`@Value` 只做精确的占位符匹配，不做这种松散转换，这也是配置项多起来后更推荐 `@ConfigurationProperties` 的原因之一。
 
-接入配置中心（比如 Nacos 或 Apollo）后，远程配置会作为高优先级属性源进入 Environment，默认覆盖本地 `application.yml` 的同名键。动态刷新要分清楚三层：普通单例 Bean 里 `@Value` 注入的字段不会自动更新，必须把这个 Bean 放进 `@RefreshScope`；`@ConfigurationProperties` 的 Bean 在 Spring Cloud 下会随 `EnvironmentChangeEvent` 自动重新绑定，简单的属性对象不需要额外加 `@RefreshScope`；真正麻烦的是已经初始化好的组件，比如 Hikari 连接池、线程池、Netty 客户端，属性值变了它们也不会自己重建，需要监听变更事件或通过 `@RefreshScope` 延迟重建，但连接池重建会丢掉旧连接，生产上要谨慎。
+接入配置中心（比如 Nacos 或 Apollo）后，远程配置会作为高优先级属性源进入 Environment，默认覆盖本地 `application.yml` 的同名键。动态刷新要分清楚三层：普通单例 Bean 里 `@Value` 注入的字段不会自动更新，必须把这个 Bean 放进 `@RefreshScope`；`@ConfigurationProperties` 的 Bean 在 Spring Cloud 下会随 `EnvironmentChangeEvent` 自动重新绑定，简单的属性对象不需要额外加 `@RefreshScope`；更麻烦的是已经初始化好的组件，比如 Hikari 连接池、线程池、Netty 客户端，属性值变了它们也不会自己重建，需要监听变更事件或通过 `@RefreshScope` 延迟重建，但连接池重建会丢掉旧连接，生产上要谨慎。
 
 日志级别、限流阈值、业务开关适合动态刷新；数据源连接串、队列名称这类影响运行中连接和线程的参数，通常选择改完重启或走专门的动态路由方案。
 
@@ -102,7 +102,7 @@ management:
 
 启动时加 `--debug` 会打印自动配置条件评估报告，并把核心日志开到 debug；如果只想确认加载了哪些配置文件，可以单独把 `org.springframework.boot.context.config` 设为 DEBUG，启动日志会把每个候选位置和加载结果列出来。占位符没解析时会抛 `Could not resolve placeholder`，先看启动日志里生效的 profile 和加载位置，再核对键名与拼写。
 
-配置管理要让“什么环境用哪份配置、哪一层能覆盖哪一层”随时可查，不必把什么东西都塞进一个 yml。做到这一点，比背下所有优先级条目更有用。
+排查配置问题时，先确认启动日志里实际加载的位置和 profile，再看 `/actuator/env` 里每个键的来源，多数覆盖问题在这一步就能定位。团队里常见的问题很少出在记不住顺序，多半是把环境相关的值全堆在一个 yml 里，出了事无从对照。
 
 ## 参考文档
 

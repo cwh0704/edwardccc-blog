@@ -1,7 +1,7 @@
 ---
 title: "Kubernetes Operator 入门：用 Go 写一个控制器"
 date: 2023-10-20 22:54:00
-description: "从自定义资源、缓存和调谐循环讲起，用 Go 编写一个简单控制器，并总结幂等创建、状态回写、finalizer 和缓存陈旧等实践坑点。"
+description: "从自定义资源、缓存和调谐循环讲起，用 Go 编写一个简单控制器，并总结幂等创建、状态回写、finalizer 和缓存陈旧等实践要点。"
 categories:
   - 云原生
 tags:
@@ -11,17 +11,17 @@ tags:
 cover: /img/covers/kubernetes-operator-go-controller.svg
 ---
 
-把一组固定结构的 Kubernetes 资源从人手维护 YAML 变成声明一个新对象，是 Operator 最典型的用途。很多团队照着示例写完第一版后会在测试里遇到几个现象：每次 Reconcile 都无条件更新 status，事件没完没了；Deployment 刚创建成功，缓存里却读不到，下一次调谐尝试重复创建并拿到 AlreadyExists。这些问题都指向同一件事：Operator 的本质是一个最终一致的控制循环，而不只是监听脚本加 API 调用。
+把一组固定结构的 Kubernetes 资源从人手维护 YAML 变成声明一个新对象，是 Operator 最典型的用途。照着示例写完第一版，测试里常见几个现象：每次 Reconcile 都无条件更新 status，事件没完没了；Deployment 刚创建成功，缓存里却读不到，下一次调谐尝试重复创建并拿到 AlreadyExists。这些现象都来自同一个前提：Operator 是最终一致的控制循环，不是监听脚本加 API 调用。
 
-下面基于 controller-runtime v0.15（kubebuilder v3.12 左右）和 Kubernetes 1.27 的 API，写一个最小可用的 `DemoApp` 控制器。
+代码基于 controller-runtime v0.15（kubebuilder v3.12 左右）和 Kubernetes 1.27 的 API，写一个最小可用的 `DemoApp` 控制器。
 
 <!-- more -->
 
-## Operator 的核心是 Reconcile 循环
+## Reconcile 循环为什么必须幂等
 
 Kubernetes 里所有控制器都遵循同一个模式：watch 资源变更，把事件放进工作队列，然后调用 Reconcile 比较期望状态（spec）和实际状态（集群中已有对象），执行动作让两者一致。这个过程是 level-triggered 的：控制器不关心事件是新增、修改还是删除，只关心“现在看到的是什么样”，所以重复调用 Reconcile 必须得到相同结果。
 
-底层是 client-go 的 Informer：Reflector 负责 list-watch apiserver，DeltaFIFO 保存增量事件，Indexer 在内存里维护对象缓存，Workqueue 去重并按指数退避重试。controller-runtime 把这套东西封装成 Manager、Client 和 Reconciler，我们只需要实现 `Reconcile(ctx, req)`。注意 `r.Get` 读的是 Informer 缓存，不一定是最新数据，写操作则直接发往 apiserver。
+底层是 client-go 的 Informer：Reflector 负责 list-watch apiserver，DeltaFIFO 保存增量事件，Indexer 在内存里维护对象缓存，Workqueue 去重并按指数退避重试。controller-runtime 把这套东西封装成 Manager、Client 和 Reconciler，只需要实现 `Reconcile(ctx, req)`。`r.Get` 读的是 Informer 缓存，不一定是最新数据，写操作则直接发往 apiserver。
 
 先定义自定义资源。CRD 由 kubebuilder 根据 Go 类型生成，状态字段走独立的 status 子资源：
 
@@ -159,7 +159,7 @@ spec:
   port: 8080
 ```
 
-三个设计建议。第一，spec 只放用户希望描述的内容，status 放控制器观察到的结果，不要互相混杂。第二，能用 CRD OpenAPI 校验表达的规则不要留给 Reconcile 里抛错，`Minimum`、`Pattern`、`Enum` 能在入口挡住一批问题，跨字段校验再加 admission webhook。第三，CRD 一旦上线，改字段类型或删除字段要谨慎，旧对象可能反序列化失败，升级时用新版本并为旧版本提供转换。
+设计上有三处取舍。spec 只放用户希望描述的内容，status 放控制器观察到的结果，不要互相混杂。能用 CRD OpenAPI 校验表达的规则不要留给 Reconcile 里抛错，`Minimum`、`Pattern`、`Enum` 能在入口挡住一批问题，跨字段校验再加 admission webhook。CRD 一旦上线，改字段类型或删除字段要谨慎，旧对象可能反序列化失败，升级时用新版本并为旧版本提供转换。
 
 如果 CR 代表外部云资源，删除前需要先清理，这时要加 finalizer：
 
@@ -190,7 +190,7 @@ if !controllerutil.ContainsFinalizer(&app, finalizerName) {
 
 清理逻辑本身必须幂等，外部 API 超时要设置上限，权限不足或依赖服务不可用会让 finalizer 一直挂着，需要能人工移除的预案。
 
-## 写 Operator 时最容易踩的坑
+## 状态、缓存与测试上的几个问题
 
 - 把状态存在内存里。控制器随时可能重启或多个副本同时运行，需要持久的状态都要写回 API 对象或外部系统。开启 leader election（`LeaderElection: true` 并设置 `LeaderElectionID`）可以防止多副本同时 reconcile。
 - 在 Reconcile 里做耗时阻塞操作。调外部 API、等待 Pod 就绪都不适合同步等待。把动作改成“发指令、观察 status、需要时 RequeueAfter”，否则单个工作队列会被拖住。
@@ -198,7 +198,7 @@ if !controllerutil.ContainsFinalizer(&app, finalizerName) {
 - 事件风暴。父对象和子对象频繁互相触发，或者 status 每次无条件更新，会让队列持续繁忙。用 predicate 过滤不关心的更新事件时，要分清主资源和子资源的不同需求。
 - 测试。可以用 envtest 启动本地的 kube-apiserver 和 etcd 跑集成测试，验证“创建对象、生成 Deployment、状态收敛”的完整过程，比只 mock client 更能暴露缓存、默认值和 ownerReference 的问题。
 
-回到最初的需求，这个 DemoApp 控制器只做了一件事：把一组固定结构的资源从“人手维护 YAML”变成“声明一个对象”。Operator 的价值不在于 CRD 本身，而在于把领域知识和运维动作编码进不断收敛的 Reconcile 循环里。先把幂等、状态回写和子资源变更做对，再考虑复杂的多资源编排。
+回到最初的需求，这个 DemoApp 控制器只做了一件事：把一组固定结构的资源从“人手维护 YAML”变成“声明一个对象”。CRD 本身只是一个入口，把领域知识和运维动作写进不断收敛的 Reconcile 循环才是重点。先把幂等、状态回写和子资源变更做对，再考虑复杂的多资源编排。
 
 ## 参考文档
 

@@ -74,7 +74,7 @@ ENGINE = Distributed('cluster_a', 'default', 'events_local', cityHash64(user_id)
 
 写入 `events` 时，Distributed 表按分片键的哈希值对分片总权重取模选择分片，再在该分片选择一个副本写入。注意默认的 Distributed 写入是**异步**的：数据先落到发起节点的本地目录，再由后台转发到各分片，`INSERT` 返回成功并不代表所有分片都已写入；如果发起节点在转发前宕机，本地排队的数据可能丢失，分片长时间不可用时这些待转发文件还会占满磁盘。对可靠性要求高的写入，可以开启 `insert_distributed_sync=1`（新名字是 `distributed_foreground_insert=1`）等待各分片确认，并配合 `insert_quorum` 控制副本写入确认数；代价是延迟上升，分片慢或故障时插入会直接失败。`select_sequential_consistency` 能提供顺序一致读，但它依赖 `insert_quorum_parallel=0` 的语义，开启前要核对服务端设置。
 
-查询 `events` 时，发起节点把查询改写到各分片的本地表，并发拉取结果并在本节点汇总合并。所以 `WHERE` 条件尽量利用 `ORDER BY` 和分区键做裁剪，否则每个分片都要全扫。还有一个典型坑是对分布式表直接做子查询：
+查询 `events` 时，发起节点把查询改写到各分片的本地表，并发拉取结果并在本节点汇总合并。所以 `WHERE` 条件尽量利用 `ORDER BY` 和分区键做裁剪，否则每个分片都要全扫。还有一个容易写错的地方是对分布式表直接做子查询：
 
 ```sql
 -- 错误直觉：每个分片只在自己本地数据里查 dim_users，结果不完整
@@ -88,15 +88,19 @@ WHERE user_id GLOBAL IN (SELECT user_id FROM dim_users WHERE level > 3);
 
 普通 `IN` 下推到各分片后，如果右侧 `dim_users` 是本地表，各分片只看得到本地那份数据，结果会莫名偏少；如果右侧也是一张分布式表，就变成双层分布式子查询，默认 `distributed_product_mode=deny` 会直接报错，改成 `local` 仍然只查本地分片，改成 `global` 才会转成 GLOBAL 语义。`GLOBAL IN`/`GLOBAL JOIN` 会先把右侧结果汇总到发起节点再广播，跨表关联时尤其要注意，必要时把 `distributed_product_mode` 设为合适的值并在测试环境验证结果和内存开销。
 
-## 运维、扩容与边界
+## 日常巡检与扩容
 
-- **副本状态与延迟**：`system.replicas` 里的 `absolute_delay`、`queue_size`、`is_readonly`，`system.replication_queue` 里的排队任务和失败原因，以及 `system.clusters`、`system.distribution_queue` 都是日常巡检必看项。ZooKeeper/Keeper 本身也要监控，watcher 过多、快照过大都会导致复制卡顿甚至只读；22.3 之后 Keeper 已可用于生产，新集群可以评估直接部署 Keeper 省掉一套组件。
-- **插入批次**：MergeTree 家族对同一批次的重试有去重能力，相同 block 只写一次（由服务端 `insert_deduplicate` 控制，默认开启），这依赖块哈希写入 Keeper/ZooKeeper；但频繁小批量插入会产生大量 part，超过 `parts_to_delay_insert`、`parts_to_throw_insert` 阈值后先延迟再拒绝，触发 `Too many parts` 报错并拖慢 merge。通常按秒级或几千行以上攒批写入，避免单次极高频插入。
-- **分片键选择**：按 `user_id`、`order_id` 这类高基数字段哈希通常比较均匀；按租户、地区等低基数或分布极不均匀的字段分片，会有单个大租户压垮一个分片。分片数变更或更换分片键后，同一个 key 的数据可能落到不同分片，`ReplacingMergeTree`/`CollapsingMergeTree` 的去重合并只在单分片内有效，跨分片不再保证，这是扩容前必须评估的语义变化。
-- **扩容不是自动的**：给集群加新分片后，历史数据不会自动迁移，新写入按新拓扑路由。常见做法是先扩充节点和新分片，用 `INSERT SELECT` 或专门的 reshard 工具按分区回灌历史数据；查询因为分布式表会扇出到所有分片，新旧数据都能读到，但写入压力和 key 的本地性需要规划。
-- **查询扇出与可用性**：分片越多，一次查询的连接数和归并压力越大；`skip_unavailable_shards=1` 能在某个分片不可用时返回部分结果，适合看板类查询，但用于计费或对账时会导致静默缺数。大结果集在发起节点合并也很吃内存，聚合尽量先在分片完成，最终归并结果控制好规模。
+日常巡检先看副本状态。`system.replicas` 里的 `absolute_delay`、`queue_size`、`is_readonly`，`system.replication_queue` 里的排队任务和失败原因，以及 `system.clusters`、`system.distribution_queue` 都是必看项。ZooKeeper/Keeper 本身也要监控，watcher 过多、快照过大都会让复制卡顿甚至只读；22.3 之后 Keeper 已可用于生产，新集群可以评估直接部署 Keeper，省掉一套组件。
 
-ClickHouse 集群的复杂度主要不在 SQL，而在拓扑和一致性语义：分片键、副本配置、写入同步方式、分区去重边界和扩容方案想清楚，比盲目加节点更能决定这套集群是否好用。
+写入端要避免高频小批次。MergeTree 家族对同一批次的重试有去重能力，相同 block 只写一次（由服务端 `insert_deduplicate` 控制，默认开启），前提是块哈希写入了 Keeper/ZooKeeper；但频繁小批量插入会产生大量 part，超过 `parts_to_delay_insert`、`parts_to_throw_insert` 阈值后先延迟再拒绝，触发 `Too many parts` 报错并拖慢 merge。通常按秒级或几千行以上攒批写入，避免单次极高频插入。
+
+分片键决定了扩容的代价。按 `user_id`、`order_id` 这类高基数字段哈希通常比较均匀；按租户、地区等低基数或分布极不均匀的字段分片，会有单个大租户压垮一个分片。分片数变更或更换分片键后，同一个 key 的数据可能落到不同分片，`ReplacingMergeTree`/`CollapsingMergeTree` 的去重合并只在单分片内有效，跨分片不再保证，这是扩容前必须评估的语义变化。
+
+加新分片也不会自动迁移历史数据，新写入按新拓扑路由。常见做法是先扩充节点和新分片，用 `INSERT SELECT` 或专门的 reshard 工具按分区回灌历史数据；查询因为分布式表会扇出到所有分片，新旧数据都能读到，但写入压力和 key 的本地性需要规划。
+
+分片越多，一次查询的连接数和归并压力越大。`skip_unavailable_shards=1` 能在某个分片不可用时返回部分结果，适合看板类查询，用于计费或对账时却会导致静默缺数。大结果集在发起节点合并也很吃内存，聚合尽量先在分片完成，最终归并结果控制好规模。
+
+ClickHouse 集群的难点多半在拓扑和一致性语义，SQL 本身反倒简单。分片键、副本配置、写入同步方式、分区去重边界和扩容方案想清楚，比盲目加节点更能决定这套集群是否好用。
 
 ## 参考文档
 

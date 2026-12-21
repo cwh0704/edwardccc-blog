@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/spark-gpu-vectorized-execution.svg
 ---
 
-一个每天跑的 Spark SQL 聚合任务，一百来 GB 的 Parquet，在 CPU 集群上要几十分钟。看到 RAPIDS Accelerator 的介绍后，直觉是申请一张 GPU、改几个参数就能提速；实际提交后往往快不了多少。打开 `spark.rapids.sql.explain` 会发现，一部分算子跑在 GPU 上，另一部分悄悄回退到 CPU，中间还要来回搬运和转换列式数据。要让 GPU 真正产生收益，得先弄清 Spark 执行层已经做了什么，以及哪些算子能留在 GPU 上。
+一个每天跑的 Spark SQL 聚合任务，一百来 GB 的 Parquet，在 CPU 集群上要几十分钟。看到 RAPIDS Accelerator 的介绍后，直觉是申请一张 GPU、改几个参数就能提速；实际提交后往往快不了多少。打开 `spark.rapids.sql.explain` 会发现，一部分算子跑在 GPU 上，另一部分悄悄回退到 CPU，中间还要来回搬运和转换列式数据。要让 GPU 带来收益，得先弄清 Spark 执行层已经做了什么，以及哪些算子能留在 GPU 上。
 
 <!-- more -->
 
@@ -24,7 +24,7 @@ RAPIDS Accelerator for Apache Spark 的定位是替换物理计划里的算子�
 
 ## 配置与排查：先确认算子在不在 GPU
 
-一个典型的提交命令如下，重点是把 GPU 插件、任务级 GPU 配额和并发度配好。这里以 YARN 环境为例，YARN 和 Kubernetes 上都需要 GPU 发现脚本或等价的设备发现配置。
+典型的提交命令会把 GPU 插件、任务级 GPU 配额和并发度一起带上。这里以 YARN 环境为例，YARN 和 Kubernetes 上都需要 GPU 发现脚本或等价的设备发现配置。
 
 ```bash
 spark-submit \
@@ -45,7 +45,7 @@ spark-submit \
   app.py
 ```
 
-`spark.task.resource.gpu.amount` 可以是小数，0.25 表示一个 executor 的 4 个任务可以共享同一张 GPU，通常按 executor 核数的倒数来配，让 CPU 任务和 GPU 任务并行度匹配。`spark.rapids.sql.concurrentGpuTasks=2` 控制同一个 executor 内真正并发使用 GPU 的任务数，它和 `spark.task.resource.gpu.amount` 不是一回事：前者限制实际并发，后者决定调度器如何分配 GPU 资源。并发开得太小，显存和算力吃不满；开得太大，配合过大的 `batchSizeBytes`，就容易 GPU OOM 或频繁 spill。这些值要根据单任务数据规模和显存实测调整，没有统一答案。
+`spark.task.resource.gpu.amount` 可以是小数，0.25 表示一个 executor 的 4 个任务可以共享同一张 GPU，通常按 executor 核数的倒数来配，让 CPU 任务和 GPU 任务并行度匹配。`spark.rapids.sql.concurrentGpuTasks=2` 控制同一个 executor 内并发使用 GPU 的任务数，它和 `spark.task.resource.gpu.amount` 不是一回事：前者限制实际并发，后者决定调度器如何分配 GPU 资源。并发开得太小，显存和算力吃不满；开得太大，配合过大的 `batchSizeBytes`，就容易 GPU OOM 或频繁 spill。这些值要根据单任务数据规模和显存实测调整，没有统一答案。
 
 排查时先看算子去向。`spark.rapids.sql.explain` 默认就是 `NOT_ON_GPU`，只把没上 GPU 的算子和原因打到 driver 日志；设为 `ALL` 会标注计划里每个算子的位置，但日志量很大，只适合调试，不要在生产长期开启。也可以直接看物理计划：
 
@@ -62,19 +62,19 @@ result = (
 result.explain("formatted")
 ```
 
-计划里能上 GPU 的算子会显示为 `GpuProject`、`GpuHashAggregate` 之类的节点；结合 driver 日志里的回退原因可以定位剩余 CPU 部分。常见回退包括：Python 或 Scala 自定义 UDF（Scala UDF 可以尝试开启 UDF 编译选项）、部分正则表达式和 JSON 函数、受时区限制的时间戳算子（不少实现只支持 UTC）、不支持的数据类型如 `CalendarInterval` 或某些嵌套子类型，以及窗口上的 `collect_list`/`collect_set`（默认因内存占用关闭）。回退本身不可怕，可怕的是它发生在 Shuffle 中间：GPU 算完转成行式、Shuffle 完又转回列式，两侧都要付转换和拷贝成本。能改写的逻辑尽量用内置表达式，把 UDF 换成 Spark SQL 内置函数；如果某段无论如何都要回退，考虑把它拆到单独的 CPU 步骤，减少来回切换。
+计划里能上 GPU 的算子会显示为 `GpuProject`、`GpuHashAggregate` 之类的节点；结合 driver 日志里的回退原因可以定位剩余 CPU 部分。常见回退包括：Python 或 Scala 自定义 UDF（Scala UDF 可以尝试开启 UDF 编译选项）、部分正则表达式和 JSON 函数、受时区限制的时间戳算子（不少实现只支持 UTC）、不支持的数据类型如 `CalendarInterval` 或某些嵌套子类型，以及窗口上的 `collect_list`/`collect_set`（默认因内存占用关闭）。回退本身可以接受，麻烦的是它发生在 Shuffle 中间：GPU 算完转成行式、Shuffle 完又转回列式，两侧都要付转换和拷贝成本。能改写的逻辑尽量用内置表达式，把 UDF 换成 Spark SQL 内置函数；如果某段无论如何都要回退，考虑把它拆到单独的 CPU 步骤，减少来回切换。
 
 ## GPU 和 CPU 的成本怎么比较
 
-衡量 GPU 加速不能只看“跑得快了几倍”。比较合理的做法是在同一份数据快照、同一套 Spark 版本和作业代码下，只改变执行资源配置，记录端到端耗时、消耗的 CPU 核时和 GPU 时、Shuffle 与 spill 字节数、GPU 利用率和显存占用。还要把 GPU 调度等待、镜像启动和数据读取算进去，这些是固定开销，短作业会被它们吃掉大部分收益。
+衡量 GPU 加速不能只看“跑得快了几倍”。比较合理的做法是在同一份数据快照、同一套 Spark 版本和作业代码下，只改变执行资源配置，记录端到端耗时、消耗的 CPU 核时和 GPU 时、Shuffle 与 spill 字节数、GPU 利用率和显存占用。还要把 GPU 调度等待、镜像启动和数据读取算进去，这些是固定开销，短作业的大部分收益会被它们抵消。
 
 成本对比可以写成简单的公式：CPU 方案成本等于核时乘以核时单价，GPU 方案成本等于 GPU 时乘以 GPU 单价再加上配套 CPU 核时成本。举个假设的例子说明算法：一个 100 GB 左右的 Parquet 聚合，CPU 侧用 16 核跑 40 分钟，折合约 10.7 核时；GPU 侧用 1 张卡加 4 核跑 12 分钟，折合 0.2 GPU 时加 0.8 核时。如果 GPU 单价低于被省下的核时差价，这笔账才划算。这里的数字只是演示换算方式，真实决策必须用自己集群的报价和作业实测。
 
-这个例子也暴露了几个边界。数据读取和写入如果本身受对象存储带宽限制，换 GPU 并不会让 IO 变快，加速比会被阿姆达尔定律压住。任务太短不值得做：GPU 镜像大、启动慢，提交和申请资源的固定开销可能超过计算本身。数据倾斜严重的 Join 和聚合在 GPU 上同样难受，而且单卡显存远小于主机内存，某个热点分区一大就直接 OOM。依赖大量自定义代码、字符串解析或复杂 UDF 的作业，GPU 能覆盖的比例很低，剩下的回退部分还要承担格式转换成本。
+这个例子也带出几个限制。数据读取和写入如果本身受对象存储带宽限制，换 GPU 并不会让 IO 变快，加速比会被阿姆达尔定律压住。任务太短不值得做：GPU 镜像大、启动慢，提交和申请资源的固定开销可能超过计算本身。数据倾斜严重的 Join 和聚合在 GPU 上同样难受，而且单卡显存远小于主机内存，某个热点分区一大就直接 OOM。依赖大量自定义代码、字符串解析或复杂 UDF 的作业，GPU 能覆盖的比例很低，剩下的回退部分还要承担格式转换成本。
 
-## 落地建议与踩坑清单
+## 先优化 CPU 侧再引入 GPU
 
-如果集群里还没有 GPU，性价比最高的第一步是把 CPU 侧吃干：确认 Parquet 用了列式读取，分区裁剪和谓词下推生效，没有多余的类型转换和无效 Shuffle，AQE 打开并观察倾斜分区有没有被拆开。这些优化没有额外硬件成本。确认作业是计算密集型、单次运行足够长、核心算子能被 GPU 覆盖之后，再引入 RAPIDS 做小流量对比，才是稳妥的路径。
+如果集群里还没有 GPU，性价比最高的第一步是把 CPU 侧能做的优化做完：确认 Parquet 用了列式读取，分区裁剪和谓词下推生效，没有多余的类型转换和无效 Shuffle，AQE 打开并观察倾斜分区有没有被拆开。这些优化没有额外硬件成本。确认作业是计算密集型、单次运行足够长、核心算子能被 GPU 覆盖之后，再引入 RAPIDS 做小流量对比，才是稳妥的路径。
 
 上线后重点盯三个信号：回退算子的占比是否突然升高；GPU 显存和利用率是否匹配，利用率长期很低多半是并发、batch 或任务划分没配好；成本监控按作业统计 GPU 卡时，防止作业变快但账单也变贵。多租户场景下还要留意单卡共享的隔离有限，一个任务把显存打满会影响同卡上的其他任务，关键作业最好独占或单独规划资源池。GPU 加速解决的是算力瓶颈，前提仍然是执行计划和数据布局本身合理。
 

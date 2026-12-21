@@ -14,7 +14,7 @@ cover: /img/covers/istio-sidecar-traffic-management.svg
 
 <!-- more -->
 
-## Sidecar 是怎么接管流量的
+## Sidecar 如何劫持一个 Pod 的流量
 
 在 Istio 1.6/1.7 这套版本里，控制面已经合并为单一的 `istiod`：它把流量配置通过 xDS 下发给数据面的 Envoy，同时承担证书签发与分发、Sidecar 注入等职责。回顾版本变化：Istio 1.5 引入 `istiod`，把 Pilot、Citadel、Galley 和 sidecar injector 的功能收拢到一起，并弃用 Mixer，遥测改由 Envoy 直接产生；1.6 移除了 Citadel、Galley、sidecar injector 等独立部署，正式完成合并；Mixer 相关功能一直保留到 1.7 的维护期，到 1.8 才被彻底移除。数据面则是每个业务 Pod 注入的 `istio-proxy` 容器，以及一个在业务容器启动前运行的 `istio-init` 初始化容器。init 容器写入 iptables 规则，把出站 TCP 流量重定向到 Envoy 的 15001 端口，入站流量重定向到 15006 端口，业务进程本身完全不知道代理的存在；Envoy 侧还有 15000 的管理端口和 15021 的就绪探针端口（1.6 起从 15020 改过来）。
 
@@ -89,7 +89,7 @@ spec:
 
 这份配置实现三件事：带 `x-gray-version: v2` 的请求强制进 v2；其余流量按 90/10 分发；单次尝试 300ms，最多再试 2 次，总超时 1s。DestinationRule 则限制连接数，并在某个实例连续出现 5 次 5xx 后把它摘除 30 秒，最多摘除一半实例，避免异常节点一直吞流量。几个字段的实际语义容易踩坑：`consecutive5xxErrors` 默认就是 5，`interval` 默认 10s，`baseEjectionTime` 默认 30s，而且实际摘除时长会乘以该实例被摘除的次数，反复失败的节点会被越摘越久；`maxEjectionPercent` 默认只有 10%，上面的例子调到了 50%，小集群里要留意它是否会导致异常实例摘除不充分。`minHealthPercent` 默认是 0，如果把它设成非 0，健康实例比例过低时摘除会整体失效，转而把流量发给所有节点。异常摘除只对负载均衡选中的实例生效，单实例服务或者请求根本不经过负载均衡时，它起不到多大约束作用。
 
-几个容易踩的坑直接体现在配置语义里。**重试必须考虑幂等性**：上面的规则会重试 5xx，如果路由里包含非幂等的 POST 下单请求，下游超时但实际已处理时重试就会重复下单；通常只给查询类路由配重试，或者依赖业务幂等键，写入接口宁可快速失败。**超时要有层级**：`timeout` 覆盖所有重试的总时长，而 `perTryTimeout` 是单次尝试上限，下游超时要小于上游给它的超时，否则一层层堆积线程。**host 要写清楚**：同一命名空间里多份 VirtualService 如果都写短名称 `order-service`，合并或冲突时难以判断哪条生效，跨命名空间场景最好写全限定名 `order-service.default.svc.cluster.local`。
+配置语义里有几处容易误读。**重试必须考虑幂等性**：上面的规则会重试 5xx，如果路由里包含非幂等的 POST 下单请求，下游超时但实际已处理时重试就会重复下单；通常只给查询类路由配重试，或者依赖业务幂等键，写入接口宁可快速失败。**超时要有层级**：`timeout` 覆盖所有重试的总时长，而 `perTryTimeout` 是单次尝试上限，下游超时要小于上游给它的超时，否则一层层堆积线程。**host 要写清楚**：同一命名空间里多份 VirtualService 如果都写短名称 `order-service`，合并或冲突时难以判断哪条生效，跨命名空间场景最好写全限定名 `order-service.default.svc.cluster.local`。
 
 最受关注的安全能力是双向 TLS。1.5 之后用 `PeerAuthentication` 控制，迁移时先设为 `PERMISSIVE`（同时接受明文和 mTLS 流量），确认所有调用方都注入了 sidecar 后再切到 `STRICT`：
 
@@ -104,11 +104,11 @@ spec:
     mode: STRICT
 ```
 
-不带 selector 的策略会作用到所在命名空间的所有工作负载；放在根命名空间（通常是 `istio-system`）则作用于整个网格。切 STRICT 之前一定要盘点集群外调用方：比如直接访问 Pod 地址的监控采集、运维脚本、未注入网格的 Job，切完会直接连接失败。另外，如果只对某个工作负载配了带 selector 的策略，出站方向的 mTLS 不会自动聚合，需要给调用方补一份 `DestinationRule`，把 `trafficPolicy.tls.mode` 设为 `ISTIO_MUTUAL`。证书由 istiod 通过 SDS 下发和轮换，证书轮换不再需要重启 Envoy，业务不用管，但排查 TLS 握手问题时要在 Envoy 侧看配置和密钥状态，而不是只看应用日志。
+不带 selector 的策略会作用到所在命名空间的所有工作负载；放在根命名空间（通常是 `istio-system`）则作用于整个网格。切 STRICT 之前要盘点集群外调用方：比如直接访问 Pod 地址的监控采集、运维脚本、未注入网格的 Job，切完会直接连接失败。另外，如果只对某个工作负载配了带 selector 的策略，出站方向的 mTLS 不会自动聚合，需要给调用方补一份 `DestinationRule`，把 `trafficPolicy.tls.mode` 设为 `ISTIO_MUTUAL`。证书由 istiod 通过 SDS 下发和轮换，证书轮换不再需要重启 Envoy，业务不用管，但排查 TLS 握手问题时要在 Envoy 侧看配置和密钥状态，光看应用日志不够。
 
 ## 排障与引入时机
 
-服务网格把问题从“应用日志”转移到了“代理配置”，所以 `istioctl` 是必备工具：
+服务网格把问题从应用日志转移到了代理配置，排障时基本绕不开 `istioctl`：
 
 ```bash
 kubectl label namespace default istio-injection=enabled --overwrite

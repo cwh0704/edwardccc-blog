@@ -16,11 +16,11 @@ cover: /img/covers/trace-metric-correlation.svg
 
 <!-- more -->
 
-## 为什么不能把 TraceID 当标签
+## TraceID 作为标签的基数问题
 
 最直接的想法是给指标加一个 `trace_id` label。这是典型的基数爆炸：每个请求一个 TraceID，时间序列数量随 QPS 线性增长，Prometheus 的内存和索引很快会被拖垮，而且这类序列几乎不会再被查询第二次，存储完全是浪费。指标标签应该保持在低基数、可枚举的维度上，比如服务名、路由模板、状态码；TraceID 这种高基数标识只能作为**样例**短暂附带在聚合结果上，而不能成为聚合的维度。
 
-理解这一点后，关联有三个方向：从指标到链路，用 exemplar 在直方图桶上挂一条样例 TraceID；从链路到指标，用 span 数据聚合出调用量、错误率和延迟；从日志到链路，在结构化日志里写入 TraceID 和 SpanID。三者依赖同一套上下文传播标准，也就是 W3C Trace Context 的 `traceparent` 头：
+关联有三个方向：从指标到链路，用 exemplar 在直方图桶上挂一条样例 TraceID；从链路到指标，用 span 数据聚合出调用量、错误率和延迟；从日志到链路，在结构化日志里写入 TraceID 和 SpanID。三者依赖同一套上下文传播标准，也就是 W3C Trace Context 的 `traceparent` 头：
 
 ```text
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
@@ -67,7 +67,7 @@ http_server_request_duration_seconds_bucket{route="/orders/{id}",le="0.5"} 1024 
 
 ## 从 Span 聚合出 RED 指标
 
-另一个方向是直接从链路数据生成指标。OpenTelemetry Collector 的 contrib 发行版提供了 `spanmetrics` processor（当时还是实验性组件），它在 Collector 内统计每个服务、每个 operation 的调用次数、错误数和延迟直方图，导出一组 RED（Rate、Errors、Duration）指标。好处是调用量、错误率和延迟的维度天然和 trace 一致，排查时两个系统的口径不会打架。
+另一个方向是直接从链路数据生成指标。OpenTelemetry Collector 的 contrib 发行版提供了 `spanmetrics` processor（当时还是实验性组件），它在 Collector 内统计每个服务、每个 operation 的调用次数、错误数和延迟直方图，导出一组 RED（Rate、Errors、Duration）指标。好处是调用量、错误率和延迟的维度与 trace 保持一致，排查时两边口径对得上。
 
 ```yaml
 receivers:
@@ -111,7 +111,7 @@ service:
       exporters: [prometheus]
 ```
 
-`spanmetrics` 通过 `metrics_exporter` 指定指标写出的 exporter 名称，这个 exporter 必须出现在某条 pipeline 里，所以上面单独配了一条 metrics pipeline。processor 的顺序很关键：`spanmetrics` 放在 `tail_sampling` 前面，看到的是全部 span，算出来的指标反映真实流量；如果反过来，尾部采样只放行错误、慢请求和 5% 基线，`spanmetrics` 聚合出的“总调用量”其实只是采样后的数量，拿来算错误率会失真。当然，全量 span 经过 Collector 的内存和 CPU 开销要靠充足的资源兜底，高流量下更常见的折中是：业务指标仍由应用侧的中间件独立打点，`spanmetrics` 只用于按 operation 维度补全。
+`spanmetrics` 通过 `metrics_exporter` 指定指标写出的 exporter 名称，这个 exporter 必须出现在某条 pipeline 里，所以上面单独配了一条 metrics pipeline。processor 的顺序直接影响结果：`spanmetrics` 放在 `tail_sampling` 前面，看到的是全部 span，算出来的指标反映真实流量；如果反过来，尾部采样只放行错误、慢请求和 5% 基线，`spanmetrics` 聚合出的“总调用量”只是采样后的数量，拿来算错误率会失真。全量 span 经过 Collector 的内存和 CPU 开销要靠充足的资源兜底，高流量下更常见的折中是：业务指标仍由应用侧的中间件独立打点，`spanmetrics` 只用于按 operation 维度补全。
 
 还要控制 operation 的基数。`spanmetrics` 会为每个 operation 建一条时间序列，如果 span 名里带着原始 URL、SQL 语句的字面量或者用户 ID，指标序列数量会迅速失控。统一约定 span 名使用路由模板或固定的业务操作名，原始细节放在 attributes 里。
 
@@ -119,11 +119,11 @@ service:
 
 Head-based 采样在入口就决定了是否保留，成本低、实现简单，常见做法是按比例随机采样，或者用 `parent-based` 策略保证同一条链路的服务决策一致，OpenTelemetry 里就是 `ParentBased(TraceIdRatioBased(0.1))` 这类组合。但入口决策时还不知道请求最终是否报错，头部采样只能靠提高比例来覆盖错误和慢请求，流量一大会很浪费。
 
-更实用的做法有两层。第一层是**确定性采样**：对 TraceID 做哈希或取固定位转成整数，再与阈值比较，而不是每个服务各自随机。比如把 TraceID 哈希后做 `hash % 100 < 10` 决定 10% 采样，网关和服务用同一套规则就能得到相同结论，即使中间有服务没有透传采样标志，也不会出现半条链路被采、半条被丢的情况。OpenTelemetry 的 `TraceIdRatioBased` 采样器也是基于 TraceID 本身做比例判断，跨语言实现时要注意各 SDK 取 TraceID 的字节位置或哈希方式是否一致，有跨团队链路时最好把规则明确写下来。
+更实用的做法有两层。一层是**确定性采样**：对 TraceID 做哈希或取固定位转成整数，再与阈值比较；各服务用同一套规则，不能各自随机。比如把 TraceID 哈希后做 `hash % 100 < 10` 决定 10% 采样，网关和服务用同一套规则就能得到相同结论，即使中间有服务没有透传采样标志，也不会出现半条链路被采、半条被丢的情况。OpenTelemetry 的 `TraceIdRatioBased` 采样器也是基于 TraceID 本身做比例判断，跨语言实现时要注意各 SDK 取 TraceID 的字节位置或哈希方式是否一致，有跨团队链路时最好把规则明确写下来。
 
-第二层是**尾部采样**：在 Collector 里按 TraceID 聚齐一条链路的所有 span，等待一个决策窗口后再判断：错误必留、超过延迟阈值的必留、其余按 5% 采样。代价是 Collector 要缓存窗口内的全部 span，`num_traces` 要和 `decision_wait`、流量匹配，超过容量会丢数据或严重影响采样质量；而且同一条 trace 的 span 必须落到同一个 Collector 实例上，扩展多个 Collector 时前面要加一层按 TraceID 路由的负载均衡（例如 loadbalancing exporter 的 traceID 路由），否则每个实例只看到半条链路，拼不出完整的 trace。另外，尾部采样要等 `decision_wait` 才做决定，排查时链路在界面上的可见性也会延迟几秒到十秒。
+另一层是**尾部采样**：在 Collector 里按 TraceID 聚齐一条链路的所有 span，等待一个决策窗口后再判断：错误必留、超过延迟阈值的必留、其余按 5% 采样。代价是 Collector 要缓存窗口内的全部 span，`num_traces` 要和 `decision_wait`、流量匹配，超过容量会丢数据或严重影响采样质量；而且同一条 trace 的 span 必须落到同一个 Collector 实例上，扩展多个 Collector 时前面要加一层按 TraceID 路由的负载均衡（例如 loadbalancing exporter 的 traceID 路由），否则每个实例只看到半条链路，拼不出完整的 trace。另外，尾部采样要等 `decision_wait` 才做决定，排查时链路在界面上的可见性也会延迟几秒到十秒。
 
-## 日志与坑点
+## 日志关联与 MDC 的清理
 
 日志是最容易接入也最容易出错的一环。Java 服务通常在拦截器里把 TraceID、SpanID 放进 SLF4J 的 MDC，日志模板里带出来：
 
@@ -131,7 +131,7 @@ Head-based 采样在入口就决定了是否保留，成本低、实现简单，
 <pattern>%d{ISO8601} %-5level [%X{traceId:-},%X{spanId:-}] %logger{36} - %msg%n</pattern>
 ```
 
-这样日志系统按 `trace_id` 建立字段索引后，一条链路对应的日志就能被检出来。坑在于 MDC 是 ThreadLocal 的：线程池复用、`@Async`、CompletableFuture 和定时任务都会丢失上下文，而且在线程归还池子之前如果没有清理，下一条无关请求的日志会带着上一条的 TraceID，污染检索结果。需要用支持上下文传递的装饰器（如 Spring 的 `TaskDecorator`、OpenTelemetry Context 的包装工具）或 TransmittableThreadLocal 处理异步边界，并在 finally 里清理 MDC。跨 HTTP 和 gRPC 时要透传 `traceparent`，消息队列则要把上下文写进消息头，消费端创建新 span 时用 link 指向生产端，而不是简单复用一个父子关系，因为生产与消费在时间上已经解耦。
+这样日志系统按 `trace_id` 建立字段索引后，一条链路对应的日志就能被检出来。问题在于 MDC 是 ThreadLocal 的：线程池复用、`@Async`、CompletableFuture 和定时任务都会丢失上下文，而且在线程归还池子之前如果没有清理，下一条无关请求的日志会带着上一条的 TraceID，污染检索结果。需要用支持上下文传递的装饰器（如 Spring 的 `TaskDecorator`、OpenTelemetry Context 的包装工具）或 TransmittableThreadLocal 处理异步边界，并在 finally 里清理 MDC。跨 HTTP 和 gRPC 时要透传 `traceparent`，消息队列则要把上下文写进消息头，消费端创建新 span 时用 link 指向生产端，不必简单复用一个父子关系，因为生产与消费在时间上已经解耦。
 
 另一个常见误区是认为接入了追踪就能自动关联指标。Exemplar、spanmetrics、日志字段是三种独立的工程实现，需要分别配置并验证。验收时可以按三步走：从面板上的一个高延迟 exemplar 点进去能落到 trace，从 trace 能跳到对应服务实例，从 trace 详情能查到同一请求的日志；三跳都走通，指标、链路和日志才算真正串起来。
 

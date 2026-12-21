@@ -1,7 +1,7 @@
 ---
 title: "Rust 后端入门：Axum + Tokio"
 date: 2023-11-24 21:39:00
-description: "用 Tokio 和 Axum 从零搭一个带 SQLx 连接池的 JSON API，梳理路由提取器、共享状态、统一错误处理，以及阻塞调用和编译期检查 SQL 的常见坑点。"
+description: "用 Tokio 和 Axum 从零搭一个带 SQLx 连接池的 JSON API，梳理路由提取器、共享状态、统一错误处理，以及阻塞调用和编译期检查 SQL 的常见误区。"
 categories:
   - 后端开发
 tags:
@@ -10,13 +10,13 @@ tags:
 cover: /img/covers/rust-backend-axum-tokio.svg
 ---
 
-用惯了 Spring Boot 和 Go，转到 Rust 写 CRUD，最大的障碍往往不是借用检查器本身，而是所有权规则如何落进异步 handler、共享连接池和错误类型里。下面用 2023 年稳定的组合搭一个最小可用的用户查询接口：Tokio 1.x 作为运行时，Axum 0.6 做 HTTP 路由，SQLx 0.7 直连 PostgreSQL，不引入 ORM。重点放在请求链路、状态共享、错误处理和几个容易踩的坑，语法细节不展开。
+用惯了 Spring Boot 和 Go，转到 Rust 写 CRUD，卡点通常不在借用检查器本身，而在所有权规则怎么落进异步 handler、共享连接池和错误类型里。用 2023 年稳定的组合搭一个最小可用的用户查询接口：Tokio 1.x 作为运行时，Axum 0.6 做 HTTP 路由，SQLx 0.7 直连 PostgreSQL，不引入 ORM。重点放在请求链路、状态共享、错误处理和几个容易出问题的地方，语法细节不展开。
 
 <!-- more -->
 
 ## 运行时与请求链路
 
-Tokio 默认是多线程运行时，内部是一个 work-stealing 调度器，每个连接对应一个轻量 task。Axum 0.6 基于 Hyper 0.14 做 HTTP 解析，把请求交给实现了 `tower::Service` 的 Router；路由匹配后执行 handler，handler 本质上是返回 Future 的 `async fn`。这个 Future 不能跨线程阻塞，也不能持有非 `Send` 的引用跨 `.await`，否则编译器会在编译期直接拒绝，这是 Rust 异步模型最反直觉也最安全的地方。
+Tokio 默认是多线程运行时，内部是一个 work-stealing 调度器，每个连接对应一个轻量 task。Axum 0.6 基于 Hyper 0.14 做 HTTP 解析，把请求交给实现了 `tower::Service` 的 Router；路由匹配后执行 handler，handler 本身是返回 Future 的 `async fn`。这个 Future 不能跨线程阻塞，也不能持有非 `Send` 的引用跨 `.await`，否则编译器会在编译期直接拒绝，这是 Rust 异步模型最反直觉也最安全的地方。
 
 由此引出两条硬规则：handler 中不要做重 CPU 计算或调用同步阻塞库，Redis、文件、CPU 密集任务要丢给 `tokio::task::spawn_blocking`，计算量很大的场景最好用独立线程池；跨 `.await` 持有的锁优先用 `tokio::sync::Mutex`，`std::sync::Mutex` 只能在极短临界区里用，因为它的 guard 跨 `.await` 会直接让 Future 不满足 `Send`。
 
@@ -131,9 +131,9 @@ impl IntoResponse for AppError {
 }
 ```
 
-## 踩坑与边界
+## panic、Send 约束与构建配置
 
-第一个坑是 panic 隔离。handler 里 `unwrap` 导致的 panic 默认会终止当前连接任务，客户端看到的是连接被重置，而不是 500。生产上可以加 tower-http 的 `CatchPanicLayer` 统一兜底（注意和 Axum 0.6 匹配的 tower-http 0.4），同时用 `TraceLayer` 记录耗时和请求 ID。第二个坑是 `Send` 约束：从 `Path` 或 `State` 里拿到的引用如果跨 `.await` 使用，很容易报 future is not Send，直接 clone 成 `String` 最省事。第三个坑是编译体验：debug 构建增量还行，release 建议配置 `lto = "thin"`、`codegen-units = 1` 和 `strip = true` 压缩二进制；本地用 `cargo watch -x 'clippy --all-targets'` 能提前发现不少低级错误。
+panic 隔离是最容易忽略的一处。handler 里 `unwrap` 导致的 panic 默认会终止当前连接任务，客户端看到的是连接被重置，拿不到 500。生产上可以加 tower-http 的 `CatchPanicLayer` 统一兜底（注意和 Axum 0.6 匹配的 tower-http 0.4），同时用 `TraceLayer` 记录耗时和请求 ID。`Send` 约束也常出问题：从 `Path` 或 `State` 里拿到的引用如果跨 `.await` 使用，很容易报 future is not Send，直接 clone 成 `String` 最省事。编译体验方面，debug 构建增量还行，release 建议配置 `lto = "thin"`、`codegen-units = 1` 和 `strip = true` 压缩二进制；本地用 `cargo watch -x 'clippy --all-targets'` 能提前发现不少低级错误。
 
 ```toml
 [profile.release]

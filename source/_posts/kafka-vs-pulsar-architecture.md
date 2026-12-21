@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/kafka-vs-pulsar-architecture.svg
 ---
 
-比较 Kafka 和 Pulsar 时，压测数字最容易让人跑偏：调好批次、压缩和线程模型后，两者在常见硬件上都能跑到很高的吞吐，差距往往不足以支撑一次架构迁移。真正影响选型的是另一组问题：存储和计算能不能分开扩容、大量 topic 的元数据与恢复成本、多租户隔离、跨机房复制是否内建、延迟投递要不要额外组件，以及团队愿意长期维护几个组件。
+比较 Kafka 和 Pulsar 时，压测数字最容易让人跑偏：调好批次、压缩和线程模型后，两者在常见硬件上都能跑到很高的吞吐，差距往往不足以支撑一次架构迁移。影响选型的往往是另一组问题：存储和计算能不能分开扩容、大量 topic 的元数据与恢复成本、多租户隔离、跨机房复制是否内建、延迟投递要不要额外组件，以及团队愿意长期维护几个组件。
 
 <!-- more -->
 
@@ -54,7 +54,7 @@ batch.size=65536
 max.in.flight.requests.per.connection=5
 ```
 
-## 功能维度对比
+## 延迟消息、分层存储与多租户对比
 
 | 维度 | Kafka | Pulsar |
 | --- | --- | --- |
@@ -66,9 +66,9 @@ max.in.flight.requests.per.connection=5
 | 跨机房复制 | 需 MirrorMaker 2 等外置工具 | 内建异步 Geo-Replication |
 | 延迟消息 | 需要延迟 topic、时间轮或外部调度 | 原生延迟投递、消息 TTL |
 | 消费模型 | 分区 + consumer group，位点管理简单 | 四种订阅：Exclusive/Failover/Shared/Key_Shared |
-| 生态 | Connect、Streams、Schema Registry、运维工具成熟 | Connectors、Functions、内置 Schema，生态较年轻 |
+| 周边工具 | Connect、Streams、Schema Registry、运维工具成熟 | Connectors、Functions、内置 Schema，周边工具较新 |
 
-延迟消息是很多业务选 Pulsar 的直接原因：订单超时关闭、重试阶梯在 Kafka 上通常要自己建延迟 topic、时间轮服务或外部调度；Pulsar 的 `deliverAfter` 和 `deliverAt` 由 broker 直接支持。但要注意两点：在 2.10 及更早版本中，延迟投递只对 `Shared` 订阅生效，`Exclusive`、`Failover` 等订阅类型会把延迟消息立即投递；延迟消息长期不被消费还会阻止旧 ledger 被删除，并与 backlog quota 互相影响，长延迟场景要单独评估保留策略和配额。反过来，Kafka 在流处理生态上更成熟，Kafka Streams、Connect 连接器数量、事务型生产和消费（配合 `read_committed`）以及熟悉 Kafka 的工程师都更多，遇到问题可查的案例也更多；Pulsar 2.8 之后也提供了事务 API，但在 2.10 时期主要覆盖 Shared 订阅，生态和周边工具仍在完善。
+延迟消息是很多业务选 Pulsar 的直接原因：订单超时关闭、重试阶梯在 Kafka 上通常要自己建延迟 topic、时间轮服务或外部调度；Pulsar 的 `deliverAfter` 和 `deliverAt` 由 broker 直接支持。但要注意两点：在 2.10 及更早版本中，延迟投递只对 `Shared` 订阅生效，`Exclusive`、`Failover` 等订阅类型会把延迟消息立即投递；延迟消息长期不被消费还会阻止旧 ledger 被删除，并与 backlog quota 互相影响，长延迟场景要单独评估保留策略和配额。反过来，Kafka 在流处理周边组件上更成熟，Kafka Streams、Connect 连接器数量、事务型生产和消费（配合 `read_committed`）以及熟悉 Kafka 的工程师都更多，遇到问题可查的案例也更多；Pulsar 2.8 之后也提供了事务 API，但在 2.10 时期主要覆盖 Shared 订阅，周边组件和工具仍在完善。
 
 ## 副本与一致性机制的差异
 
@@ -80,14 +80,17 @@ Pulsar 的订阅类型分工更细：`Exclusive` 只允许一个消费者；`Fai
 
 消息去重方面，Kafka 靠幂等生产者和事务（`transactional.id`、`read_committed`）在单分区和事务范围内保证不重复写入与原子提交；Pulsar 的 broker 去重按 `producerName + sequenceId` 判断，需要在 broker 或 namespace 开启，且只在单集群单 topic 内生效，跨集群复制后不会自动去重。无论用哪套系统，消费端幂等仍然是最终一致场景的底线。
 
-## 怎么选
+## 不同团队的选型建议
 
 判断标准大致是：
 
-- **已经有 Kafka 体系和流处理作业、团队熟悉其运维**：继续用 Kafka。它的生态、文档和人才储备是实打实的成本优势，单纯为了“存储计算分离”迁到 Pulsar 往往得不偿失。
-- **topic 数量非常多、多租户隔离和配额是硬需求、需要内建跨机房复制或原生延迟消息**：Pulsar 更合适。尤其是大量中小租户共享集群的场景，namespace 级的保留、限流、配额策略能省很多平台化工作。
-- **规模小、运维人力有限**：选团队最熟的。Pulsar 至少多出 BookKeeper 和 ZooKeeper 两层要照看，bookie 掉盘后的自动恢复、GC 停顿和 ledger 副本修复都需要经验，不能只看功能表。
-- **不要同时引入两套**，除非有清晰的边界（例如不同业务域或收购整合），双消息中间件的监控、值班和故障定位成本会明显上升。
+已经有 Kafka 体系和流处理作业、团队也熟悉它的运维，继续用 Kafka。它的组件、文档和人才储备是实打实的成本优势，单纯为了“存储计算分离”迁到 Pulsar 往往得不偿失。
+
+topic 数量非常多、多租户隔离和配额是硬需求、需要内建跨机房复制或原生延迟消息，Pulsar 更合适。尤其是大量中小租户共享集群的场景，namespace 级的保留、限流、配额策略能省很多平台化工作。
+
+规模小、运维人力有限时，选团队最熟的。Pulsar 至少多出 BookKeeper 和 ZooKeeper 两层要照看，bookie 掉盘后的自动恢复、GC 停顿和 ledger 副本修复都需要经验，不能只看功能表。
+
+除非有清晰的边界（例如不同业务域或收购整合），不要同时引入两套，双消息中间件的监控、值班和故障定位成本会明显上升。
 
 选型时让对方把故障场景讲清楚：broker 挂一台、bookie 挂一块盘、机房断网、消费者长时间离线各自会发生什么，恢复时间、数据丢失范围和运维动作分别是什么，比单看峰值吞吐更有判断依据。把这些故障路径对齐到自己的业务 SLA，再去对比功能表，结论通常会更清楚。
 

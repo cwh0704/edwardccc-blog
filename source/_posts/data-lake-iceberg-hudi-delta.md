@@ -14,25 +14,25 @@ cover: /img/covers/data-lake-iceberg-hudi-delta.svg
 
 <!-- more -->
 
-## Hive 表的问题不在 SQL，而在目录
+## Hive 表把目录当作提交点
 
-Hive 表本质上是一堆目录加 Metastore 里的分区映射。写入时任务直接往 HDFS 目录里放文件，成功了再通过 `ALTER TABLE ADD PARTITION` 让分区可见，其间多个文件之间没有统一的提交点。读者查表时看到的是目录里当前的文件列表，因此会读到写了一半的数据；任务失败后遗留的临时文件也要人工清理。Hive 3 也有事务表，但依赖 ORC、分桶和后台 compaction，跨引擎共享和 schema 演进限制较多，很多团队并不把它当作通用数据湖方案。
+Hive 表在存储上就是一堆目录加 Metastore 里的分区映射。写入时任务直接往 HDFS 目录里放文件，成功了再通过 `ALTER TABLE ADD PARTITION` 让分区可见，其间多个文件之间没有统一的提交点。读者查表时看到的是目录里当前的文件列表，因此会读到写了一半的数据；任务失败后遗留的临时文件也要人工清理。Hive 3 也有事务表，但依赖 ORC、分桶和后台 compaction，跨引擎共享和 schema 演进限制较多，很多团队并不把它当作通用数据湖方案。
 
-另外两个限制在业务里很快暴露出来。Schema 演进在 Hive 里依赖列名/位置和具体引擎实现，在中间加一列、改类型或删列，老 Parquet 文件经常读不对，只能重写数据。分区方式一旦定死，想把按天分区改成按小时分区，等于把历史数据搬一遍。对象存储上的代价更大，每次查询都要靠 `LIST` 枚举文件，文件一多，规划和列举文件的时间比真正扫描还长。这三类问题恰好是 Iceberg、Hudi、Delta Lake 都想解决的。
+还有几类限制在业务里很快暴露出来。Schema 演进在 Hive 里依赖列名/位置和具体引擎实现，在中间加一列、改类型或删列，老 Parquet 文件经常读不对，只能重写数据。分区方式一旦定死，想把按天分区改成按小时分区，等于把历史数据搬一遍。对象存储上的代价更大，每次查询都要靠 `LIST` 枚举文件，文件一多，规划和列举文件的时间比真正扫描还长。这三类问题恰好是 Iceberg、Hudi、Delta Lake 都想解决的。
 
 ## 三种格式的核心差异
 
 三者都把“表”从目录约定升级成一份带事务语义的元数据，但实现路线不同。
 
-**Iceberg** 的核心是分层元数据。每次提交生成一个新的 metadata JSON，下面挂 manifest list 和 manifest 文件，manifest 里记录每个数据文件的路径、分区值、列级统计和文件格式；查询时先读元数据裁剪文件，再读数据。它引入了隐藏分区：建表时声明 `PARTITIONED BY (days(ts))`，查询直接写 `WHERE ts >= ...` 就能裁剪，不需要像 Hive 那样在 WHERE 里再写 `dt = ...`，分区可以随版本演进而不用重写旧文件。更新策略以 copy-on-write 为主，0.10 起引入 format v2 和行级删除文件，merge-on-read 在 0.11、0.12 时还比较早期，行级 `UPDATE`、`MERGE INTO` 的能力刚进入实验阶段。
+**Iceberg** 把表状态放在分层元数据里。每次提交生成一个新的 metadata JSON，其下是 manifest list 和 manifest 文件，manifest 里记录每个数据文件的路径、分区值、列级统计和文件格式；查询时先读元数据裁剪文件，再读数据。它引入了隐藏分区：建表时声明 `PARTITIONED BY (days(ts))`，查询直接写 `WHERE ts >= ...` 就能裁剪，不需要像 Hive 那样在 WHERE 里再写 `dt = ...`，分区可以随版本演进而不用重写旧文件。更新策略以 copy-on-write 为主，0.10 起引入 format v2 和行级删除文件，merge-on-read 在 0.11、0.12 时还比较早期，行级 `UPDATE`、`MERGE INTO` 的能力刚进入实验阶段。
 
 **Hudi** 把重点放在增量更新和流式写入。表由若干 file group 组成，每个 file group 有一个 base file 加若干 log file；写入时先写 log，后台 compaction 再合并成新的 base file。Hudi 用一条 timeline 记录 commit、compaction、clean 等 instant，并维护 index（如布隆过滤器、HBase）来定位主键所在文件。表类型分 COW（写时合并，写放大）和 MOR（读时合并，读放大），天然的 upsert 模型适合从 CDC 同步明细表。0.9 版本还加入了 Spark SQL 的 DDL/DML 和元数据表，不过当时仍标注为实验特性。
 
 **Delta Lake** 把事务日志直接放在数据目录的 `_delta_log` 下：每次提交写入一个 JSON 文件，默认每 10 次提交生成一个 Parquet checkpoint。读者按版本顺序重放日志得到当前文件集合，并发写靠乐观锁与文件级冲突检测，文件系统上的原子 rename 或底层存储的日志锁保证提交不冲突。它和 Spark 结合最紧，schema evolution、时间旅行和 `MERGE INTO` 都比较顺手，Z-Order 也能优化多列过滤，但生态在 2021 年仍主要围绕 Spark。
 
-## 用 Spark SQL 写一遍才算入门
+## 用 Spark SQL 试一遍
 
-用 Spark 3.1 配合 Iceberg 0.12、Hudi 0.9 分别试一遍，差异会更直观。Iceberg 的隐藏分区、元数据表和时间旅行写法如下：
+用 Spark 3.1 配合 Iceberg 0.12、Hudi 0.9 分别跑一遍，差异会更直观。Iceberg 的隐藏分区、元数据表和时间旅行可以这样写：
 
 ```sql
 -- catalog lake 使用 HiveCatalog，指向同一个 Hive Metastore
@@ -92,7 +92,7 @@ WHEN NOT MATCHED THEN INSERT *;
 
 同理，Delta 可以执行 `DESCRIBE HISTORY` 查看每次提交，用 `VERSION AS OF 2` 做时间旅行。三段 SQL 看起来相似，但跑起来观察到的写入延迟和读放大差别明显：同样的更新量，Hudi MOR 的写入最快，但读一张未 compaction 的表要合并 log；Iceberg 每次提交产生新文件，快照多了以后元数据文件数量增长很快，需要定期执行快照过期和 manifest 合并；Delta 的小文件问题则要靠 `OPTIMIZE` 和定期 checkpoint 控制。
 
-## 怎么选：先看查询引擎和更新模式
+## 按查询引擎和更新模式取舍
 
 选型可以拆成几个维度。如果数据以批量追加为主、偶尔整批修正，三者都行，优先选和现有查询引擎绑定最深的那个。如果要从 CDC 或消息队列持续做低延迟 upsert，Hudi 的 MOR 与 index 设计更成熟，尤其是 Spark Structured Streaming 写入路径，配合增量拉取和 compaction 调度比较顺手。如果同时有 Spark、Flink、Hive 等多个计算引擎查同一张表，并且很在意分区演进、隐藏分区和文件级统计裁剪，Iceberg 的开放规范更有优势。如果团队重度使用 Spark 和围绕它构建的商业发行版工具，Delta 的学习成本最低。
 

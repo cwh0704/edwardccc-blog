@@ -1,7 +1,7 @@
 ---
 title: "Kafka KRaft 模式迁移实践"
 date: 2024-09-27 21:25:00
-description: "解析 KRaft 控制器仲裁与元数据日志原理，梳理从 ZooKeeper 迁移到 KRaft 的配置步骤、收尾操作、回滚窗口与常见踩坑边界，并总结预发演练与监控要点。"
+description: "解析 KRaft 控制器仲裁与元数据日志原理，梳理从 ZooKeeper 迁移到 KRaft 的配置步骤、收尾操作、回滚窗口和常见配置误区，以及预发演练与监控要点。"
 categories:
   - 架构与分布式
 tags:
@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/kafka-kraft-mode-migration.svg
 ---
 
-带 ZooKeeper 的 Kafka 集群通常有几类麻烦：ZooKeeper 是单独一套要巡检、要扩容的组件；修改 topic 配置卡住时，得先分辨是 broker 慢还是 ZK 会话有问题；集群规模上来后，Controller 切换要经过 ZK 选举，故障恢复时间不好估。KRaft 把元数据管理收回到 Kafka 自己手里，Kafka 3.5 起 ZooKeeper 已被标记为弃用，下一个大版本 4.0 计划彻底移除它。3.8 文档里的在线迁移流程已经比较完整，但迁移要经历两次 broker 滚动重启，中间有不可逆的收尾点，也有不少容易配错的细节。下面按 3.8 的流程梳理一遍。
+带 ZooKeeper 的 Kafka 集群通常有几类麻烦：ZooKeeper 是单独一套要巡检、要扩容的组件；修改 topic 配置卡住时，得先分辨是 broker 慢还是 ZK 会话有问题；集群规模上来后，Controller 切换要经过 ZK 选举，故障恢复时间不好估。KRaft 把元数据管理收回到 Kafka 自己手里，Kafka 3.5 起 ZooKeeper 已被标记为弃用，下一个大版本 4.0 计划彻底移除它。3.8 文档里的在线迁移流程已经比较完整，但迁移要经历两次 broker 滚动重启，中间有不可逆的收尾点，也有不少容易配错的细节。这里按 3.8 的流程走一遍。
 
 <!-- more -->
 
@@ -35,7 +35,7 @@ kafka-storage.sh format --cluster-id <现有-cluster-id> \
   --config /etc/kafka/controller.properties
 ```
 
-Controller 的关键配置如下：
+Controller 节点的关键配置：
 
 ```properties
 # controller 节点关键配置；node.id 不能与现有 broker.id 冲突，控制器和 broker 共用编号空间
@@ -104,11 +104,11 @@ kafka-topics.sh --bootstrap-server broker-1:9092 --describe --under-replicated-p
 kafka-topics.sh --bootstrap-server broker-1:9092 --describe --unavailable-partitions
 ```
 
-`kafka-metadata-quorum.sh describe --replication` 还能看到哪些 broker 作为 observer 在同步元数据日志。确认监控里请求延迟、元数据操作耗时和 Controller 日志正常，并观察一两个业务周期后，才进入收尾。收尾动作不是改功能开关，而是把 Controller 配置里的 `zookeeper.metadata.migration.enable` 去掉，同时移除 `zookeeper.connect`，然后逐台重启 Controller。活跃 Controller 会等仲裁组所有成员都进入收尾状态后才写一条状态记录并停止写 ZooKeeper。这个动作不可逆，之后再想回 ZooKeeper 只能从备份恢复或重建集群。
+`kafka-metadata-quorum.sh describe --replication` 还能看到哪些 broker 作为 observer 在同步元数据日志。确认监控里请求延迟、元数据操作耗时和 Controller 日志正常，并观察一两个业务周期后，才进入收尾。收尾不是改一个开关那么简单，要把 Controller 配置里的 `zookeeper.metadata.migration.enable` 去掉，同时移除 `zookeeper.connect`，然后逐台重启 Controller。活跃 Controller 会等仲裁组所有成员都进入收尾状态后才写一条状态记录并停止写 ZooKeeper。这个动作不可逆，之后再想回 ZooKeeper 只能从备份恢复或重建集群。
 
 在收尾之前仍然可以回滚，步骤取决于迁移进行到哪一步。如果 broker 还没切到 KRaft，下线 Controller 仲裁组、清理 broker 上的迁移相关配置，再用 `zookeeper-shell.sh` 删除 ZooKeeper 里的 `/controller` 节点，让某个 ZK broker 重新成为控制器，滚动重启 broker 即可。如果 broker 已经切到 KRaft，回滚更繁琐：先把每个 broker 的 `node.id` 换回 `broker.id`、加回 `zookeeper.connect` 并去掉 `process.roles`，做一轮滚动重启（这一轮要保持 `zookeeper.metadata.migration.enable=true`）；然后下线 Controller，删除 `/controller` 节点让 ZK 重新选主；最后再清理 broker 上的迁移配置做第二轮滚动重启。删除 `/controller` 节点要尽快做，减少集群没有控制者的时间。正因为回滚代价高，预发演练和配置备份一定要在开始前做好。
 
-## 容易踩的坑
+## 几处容易配错的细节
 
 - Controller 数量必须是奇数，并且跨机架或可用区分布；三个节点放在同一台宿主机或同一机架等于没有高可用。Controller 元数据日志最好放独立低延迟磁盘，通过 `metadata.log.dir` 指定。
 - 控制器和 broker 共享 `node.id` / `broker.id` 编号空间，Controller 的 ID 绝不能和现有 broker 冲突；三个 Controller 的 `controller.quorum.voters` 必须完全一致，漏写或端口写错通常表现为启动日志里反复报连接或注册失败。
@@ -117,7 +117,7 @@ kafka-topics.sh --bootstrap-server broker-1:9092 --describe --unavailable-partit
 - 监控要关注 `ActiveControllerCount` 是否始终为 1、仲裁组是否出现多数派丢失、元数据日志增长和快照耗时。快照配置不合理会让 Controller 重启回放变慢；元数据日志积压时可以用 `kafka-dump-log.sh` 检查。
 - 收尾后不要急着删 ZooKeeper 目录，先确认业务长期稳定、监控没有异常，再下线 ZooKeeper；在收尾之前更不要把 ZK 停掉，那是回滚的唯一退路。
 
-迁移本身只是手段，目标还是让集群长期稳定运行；如果版本较老或功能依赖多，先升级到 3.8.x 并补齐兼容性检查，再规划迁移，比在旧版本上硬切省事得多。
+如果版本较老或功能依赖多，先升级到 3.8.x 并补齐兼容性检查，再规划迁移，比在旧版本上硬切省事得多。
 
 ## 参考文档
 

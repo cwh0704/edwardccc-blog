@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/rabbitmq-exchange-reliability.svg
 ---
 
-生产者端 `basicPublish` 发到默认交换机，消费者端监听一个队列，两边都启动成功、没有报错，消息却一条也没收到。查半天才发现：发到默认交换机（名字为空字符串）的消息只会路由到队列名与 routing key 完全相同的队列，双方声明的队列名不一样，消息就被直接丢弃了。RabbitMQ 里“发出去不等于送达”是入门第一个要过的坎。
+生产者端 `basicPublish` 发到默认交换机，消费者端监听一个队列，两边都启动成功、没有报错，消息却一条也没收到。查半天才发现：发到默认交换机（名字为空字符串）的消息只会路由到队列名与 routing key 完全相同的队列，双方声明的队列名不一样，消息就被直接丢弃了。RabbitMQ 里“发出去不等于送达”，是入门时最先要理解的一点。
 
 <!-- more -->
 
@@ -40,9 +40,9 @@ channel.queueBind("order.notify.queue", "order.exchange", "order.*.paid");
 
 ## 可靠性要分三段做
 
-“消息不丢”需要生产端、Broker、消费端各自做好，漏掉任何一段都会出现缺口。
+“消息不丢”需要在生产端、Broker 和消费端各自做好，漏掉任何一段都会出现缺口。
 
-生产端：交换机和队列声明为 durable，消息设置 `deliveryMode=2`（`MessageProperties.PERSISTENT_TEXT_PLAIN`），否则重启后队列和消息都没了。但只靠持久化还不够，Broker 需要确认接管了消息，这就是 publisher confirm。开启 confirm 后，Broker 对每条消息回 `basic.ack` 或 `basic.nack`；对发往 durable 队列的持久化消息，ack 要等消息批量写入磁盘之后才返回，持续写入时延迟可能到几百毫秒。需要留意的是经典队列在发送 ack 前并不保证 `fsync`，因此主机掉电仍有丢失已确认消息的可能；对数据安全要求更高的场景要额外评估，不能把 confirm 当成绝对保险。
+生产端：交换机和队列声明为 durable，消息设置 `deliveryMode=2`（`MessageProperties.PERSISTENT_TEXT_PLAIN`），否则重启后队列和消息都没了。但只靠持久化还不够，Broker 需要确认接管了消息，靠的是 publisher confirm。开启 confirm 后，Broker 对每条消息回 `basic.ack` 或 `basic.nack`；对发往 durable 队列的持久化消息，ack 要等消息批量写入磁盘之后才返回，持续写入时延迟可能到几百毫秒。需要留意的是经典队列在发送 ack 前并不保证 `fsync`，因此主机掉电仍有丢失已确认消息的可能；对数据安全要求更高的场景要额外评估，不能把 confirm 当成绝对保险。
 
 ```java
 channel.confirmSelect();
@@ -54,7 +54,7 @@ channel.basicPublish("order.exchange", "order.paid",
         MessageProperties.PERSISTENT_TEXT_PLAIN, payload);
 ```
 
-异步 `ConfirmListener` 配合未确认消息的映射表，比 `waitForConfirms()` 逐条同步等待吞吐好很多；事务模式（`txSelect`、`txCommit`）同步阻塞，吞吐代价极大，一般只在特殊场景考虑。还要注意 confirm 只表示 Broker 接管了消息，不代表消费者处理成功；发布失败重发，以及 confirm 超时但消息其实已落库，都会带来重复消息。
+异步 `ConfirmListener` 配合未确认消息的映射表，比 `waitForConfirms()` 逐条同步等待吞吐好很多；事务模式（`txSelect`、`txCommit`）同步阻塞，吞吐代价极大，一般只在特殊场景考虑。confirm 只表示 Broker 接管了消息，不代表消费者处理成功；发布失败重发，或者 confirm 超时但消息其实已经落库，都会带来重复消息。
 
 消费端：关闭自动 ACK，处理完再 `basicAck`。失败时用 `basicNack(tag, false, false)` 拒绝且不重新入队，交给死信交换机；如果选 `requeue=true` 重试，必须限制重试次数，否则一条坏消息会在队列里反复循环。`basicQos(prefetchCount)` 限制单个消费者的未确认消息数，既避免某个消费者被塞满内存，也能让慢消费者少拿消息。
 
@@ -87,7 +87,7 @@ channel.queueDeclare("order.notify.queue", true, false, false, args);
 
 消息重复是常态：生产者超时重发、消费者处理完还没来得及 ack 连接就断开、网络抖动都可能造成重投。RabbitMQ 提供的是 at-least-once 语义，业务侧必须自己保证幂等，常见做法是数据库唯一索引或去重表，记录业务唯一键和处理状态。不要在 MQ 层追求 exactly-once。
 
-## 排查与边界
+## 积压排查与几个运行时行为
 
 队列堆积时先看 `rabbitmqctl list_queues name messages messages_ready messages_unacknowledged consumers`，区分是没人消费还是消费太慢。`unacknowledged` 持续上涨而 `consumers` 不为零，多半是消费者卡在某个远程调用上或者忘记 ack。也可以用 `rabbitmqctl list_consumers`、`list_channels` 查看消费者和通道状态。
 

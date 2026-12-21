@@ -10,11 +10,11 @@ tags:
 cover: /img/covers/spring-cloud-alibaba-nacos.svg
 ---
 
-Spring Cloud 里用 Eureka 做注册中心、Git 仓库加 Config Server 做配置中心，再配 Spring Cloud Bus 推送刷新，需要维护好几个组件。服务规模不大时，把服务发现和配置管理合到一个进程里，能少运维几套系统、也少一层刷新链路。Nacos 就是这样的组合，下面用 Nacos 1.1.4 和 Spring Cloud Alibaba 2.1.1 走一遍注册与配置接入；这组版本对应 Spring Cloud Greenwich 和 Spring Boot 2.1。
+Spring Cloud 里用 Eureka 做注册中心、Git 仓库加 Config Server 做配置中心，再配 Spring Cloud Bus 推送刷新，需要维护好几个组件。服务规模不大时，把服务发现和配置管理合到一个进程里，能少运维几套系统、也少一层刷新链路。Nacos 就是这样的组合，这里用 Nacos 1.1.4 和 Spring Cloud Alibaba 2.1.1 走一遍注册与配置接入；这组版本对应 Spring Cloud Greenwich 和 Spring Boot 2.1。
 
 <!-- more -->
 
-## Nacos 的两个角色
+## 服务发现与配置管理
 
 Nacos 的名字来自 Naming and Configuration Service。服务发现部分，服务提供者启动后向 Nacos 注册实例，消费者拉取服务列表并在本地缓存，实例通过心跳维持健康状态。临时实例默认走 Distro 协议，是 AP 模型，心跳超时后被标记不健康并从列表剔除；注册成持久实例则走 Raft 做 CP，适合数据库、中间件这类不需要主动注销的服务。这种 AP/CP 可切换的设计，和 Eureka 的纯 AP、ZooKeeper 的纯 CP 相比是一个实用的区别。
 
@@ -60,7 +60,7 @@ spring:
 
 客户端的 DataID 规则是 `${spring.application.name}.${file-extension}` 和带 profile 的 `${spring.application.name}-${profile}.${file-extension}`，比如 `order-service.yaml`、`order-service-prod.yaml`。公共配置在 2.1.x 里可以用 `spring.cloud.nacos.config.shared-dataids` 配多个逗号分隔的 DataID，再用 `refreshable-dataids` 指定其中哪些支持动态刷新；也可以用 `ext-config[0].data-id`、`ext-config[0].group`、`ext-config[0].refresh` 精确控制每个扩展配置。常规约定是基础公共配置放共享配置，应用私有配置放 `order-service[-profile].yaml`。远程配置会作为高优先级属性源覆盖本地 `application.yml`，但命令行参数和环境变量通常仍有更高优先级，排查时看 `/actuator/env` 里每个键的来源最直接。
 
-服务消费和提供端在启动类或配置类上加 `@EnableDiscoveryClient`（Greenwich 里只要引入了 starter，不写也可以自动注册，写出来更直观）。Greenwich 下客户端负载均衡默认还是 Ribbon，给 `RestTemplate` 加 `@LoadBalanced` 就能按服务名调用。读取动态配置的 Controller 如下：
+服务消费和提供端在启动类或配置类上加 `@EnableDiscoveryClient`（Greenwich 里只要引入了 starter，不写也可以自动注册，写出来更直观）。Greenwich 下客户端负载均衡默认还是 Ribbon，给 `RestTemplate` 加 `@LoadBalanced` 就能按服务名调用。读取动态配置的 Controller 可以这样写：
 
 ```java
 @RestController
@@ -89,7 +89,7 @@ public class ConfigController {
 
 Nacos 控制台支持配置的历史版本、回滚和 beta 灰度发布。灰度发布可以指定若干台机器 IP，只有这些客户端会拿到新配置，其他实例继续用旧值，验证没问题再全量发布。这对限流阈值和功能开关这类配置很有用，比“改完瞬间全量生效”稳得多。使用灰度时注意客户端 IP 要能被 Nacos 正确识别，容器或 NAT 环境里注册的 IP 可能和预期不一致，灰度名单要按注册到 Nacos 的地址填。
 
-## 集群部署与常见坑
+## 集群部署与版本匹配
 
 本地学习用 standalone 模式内嵌 Derby 数据库就够了，生产需要至少三节点集群并把数据落到外部 MySQL。集群模式下各节点通过 `cluster.conf` 互相发现，每行写一个 `ip:8848`；前置一个 Nginx 或 VIP 做统一入口时，除了 8848 服务端口，节点间通信的 7848 Raft 端口也要在节点之间放通，不要只开放 8848。客户端 `server-addr` 可以直接写多个地址，也可以指向统一入口。节点时间要同步（NTP），否则心跳、Raft 选举和配置变更通知都容易出问题。
 
@@ -97,7 +97,7 @@ Nacos 控制台支持配置的历史版本、回滚和 beta 灰度发布。灰�
 
 兼容性也值得留意：Spring Cloud Alibaba 2.1.x 对应 Spring Cloud Greenwich，绑定 Spring Boot 2.1.x，不能随便把 Spring Cloud 升到其他版本线，否则自动配置和服务注册可能直接不生效。启动时配置没生效，按顺序排查：`bootstrap.yml` 是否被加载、namespace ID 和 group 是否与服务端一致、DataID 拼写是否和 `spring.application.name` 及 `file-extension` 完全匹配、当前生效的 profile 是什么。
 
-接入 Nacos 之后，注册和配置集中到一个控制台，刷新链路也短了；真正容易出问题的地方往往在命名空间约定、集群高可用和动态刷新的边界，不在 starter 配置本身。上线前把这三件事在测试环境验证一遍，比在控制台点出几条配置更重要。
+接入 Nacos 之后，注册和配置集中到一个控制台，刷新链路也短了。容易出问题的环节通常和 starter 配置无关，更多出在命名空间 ID、分组约定、集群端口和动态刷新的边界上。上线前在测试环境把这四项逐一验证，比在控制台里点出几条配置更有用。
 
 ## 参考文档
 

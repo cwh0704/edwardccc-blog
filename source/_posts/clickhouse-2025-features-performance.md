@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/clickhouse-2025-features-performance.svg
 ---
 
-从 23.x 升级到 25.x 的集群，脚本和依赖未必会出问题，倒是原来勉强能跑的查询在新版本和更大的数据量面前更容易变慢。一个典型例子是查询里写了 `toStartOfDay(ts) = ...`，把排序键包在函数里，数据量一上去就只能整分区扫描。借 25.x 的版本变化，把近两年几个值得关注的类型和性能特性、以及调优时真正有用的排查入口重新梳理一遍。
+从 23.x 升级到 25.x 的集群，脚本和依赖未必会出问题，倒是原来勉强能跑的查询在新版本和更大的数据量面前更容易变慢。一个典型例子是查询里写了 `toStartOfDay(ts) = ...`，把排序键包在函数里，数据量一上去就只能整分区扫描。借 25.x 的版本变化，把近两年几个值得关注的类型和性能特性，以及调优时实际用得上的排查入口重新梳理一遍。
 
 <!-- more -->
 
@@ -18,7 +18,7 @@ cover: /img/covers/clickhouse-2025-features-performance.svg
 
 早些年存半结构化数据，常见做法是用 `String` 存 JSON，再用 `JSONExtractString`、`JSONExtractInt` 在查询里解析，或者拆成 `Map` 和 `Nested`。前者每次查询都要解析整段文本，后者要求结构相对固定。新的 `JSON` 类型允许直接声明 JSON 列，常用路径会被物化成独立的子列，动态出现的路径单独存放，读取 `props.source.channel` 这种字段时只扫描对应子列。
 
-版本方面需要注意：24.8 以 `allow_experimental_json_type` 引入实验版本，24.10 改名为 `enable_json_type`，25.3 起标记为生产可用并默认开启。更早的版本即使能建 JSON 列，也不建议直接上生产。声明时还可以写类型提示、限制动态路径数量或跳过不需要的路径，比如 `props JSON(max_dynamic_paths = 512, price Float64)`，这对控制元数据规模很有用：
+版本节奏要留意：24.8 以 `allow_experimental_json_type` 引入实验版本，24.10 改名为 `enable_json_type`，25.3 起标记为生产可用并默认开启。更早的版本即使能建 JSON 列，也不建议直接上生产。声明时还可以写类型提示、限制动态路径数量或跳过不需要的路径，比如 `props JSON(max_dynamic_paths = 512, price Float64)`，这对控制元数据规模很有用：
 
 ```sql
 CREATE TABLE events
@@ -59,7 +59,7 @@ SETTINGS max_parallel_replicas = 4,
          cluster_for_parallel_replicas = 'events_cluster';
 ```
 
-**投影（projection）** 相当于在同一个 part 内维护一份按另一种排序或预聚合的数据副本。例如日志表主排序是 `(ts, uid)`，但报表总按 `page` 聚合，可以给表加一个投影，优化器在选择读取路径时会自动匹配；是否使用由 `optimize_use_projections` 控制，默认开启，也可以在 `system.query_log` 的 `projections` 字段确认。需要注意，新加的投影只对后续写入生效，历史数据要显式物化：
+**投影（projection）** 相当于在同一个 part 内维护一份按另一种排序或预聚合的数据副本。例如日志表主排序是 `(ts, uid)`，但报表总按 `page` 聚合，可以给表加一个投影，优化器在选择读取路径时会自动匹配；是否使用由 `optimize_use_projections` 控制，默认开启，也可以在 `system.query_log` 的 `projections` 字段确认。新加的投影只对后续写入生效，历史数据要显式物化：
 
 ```sql
 ALTER TABLE events
@@ -94,15 +94,15 @@ WHERE ts >= '2025-07-01 00:00:00'
   AND ts <  '2025-07-02 00:00:00';
 ```
 
-这里顺便纠正一个常见误解：ClickHouse 默认会开启 `optimize_move_to_prewhere`，自动把合适条件下的过滤从 `WHERE` 挪到 `PREWHERE`，并按列大小或统计信息排顺序，所以并不是只有手写 `PREWHERE` 才会提前过滤。显式写 `PREWHERE` 的价值在于控制过滤顺序、在自动搬移没选中或表达式较复杂时确保先读小列；是否生效可以用 `EXPLAIN PLAN actions = 1` 看 Prewhere info 确认。
+这里顺便纠正一个常见误解：ClickHouse 默认会开启 `optimize_move_to_prewhere`，自动把合适条件下的过滤从 `WHERE` 挪到 `PREWHERE`，并按列大小或统计信息排顺序，所以并不是只有手写 `PREWHERE` 才会提前过滤。显式写 `PREWHERE` 主要是为了控制过滤顺序，在自动搬移没选中或表达式较复杂时确保先读小列；是否生效可以用 `EXPLAIN PLAN actions = 1` 看 Prewhere info 确认。
 
 调优时我固定看三个入口：`EXPLAIN indexes = 1` 看选中的 granule 比例和用了哪些索引；`system.query_log` 看 `read_rows`、`read_bytes`、`query_duration_ms` 和 ProfileEvents 里哪一步耗时；`system.parts` 看分区下 active part 数量是否异常、有没有大量小 part。`uniqExact` 若看板接受千分之几误差，可以改用 `uniq`，或建一张 `AggregatingMergeTree` 物化视图存 `uniqState`，查询时合并 `uniqMerge`。但物化视图的写入路径和过滤条件会增加写入开销，要连同写入吞吐一起评估；如果只是偶尔跑一次的分析查询，直接扫描原始表反而是更好的选择。
 
-## 升级与边界
+## 升级前核对默认值
 
 新特性好用，但升级时最容易忽略的是默认行为和设置项变化。较稳妥的做法是先在测试集群用真实查询回放，对比 `system.query_log` 里的扫描行数和耗时，再灰度切流量；升级期间关注 merge 队列、patch part 和 mutation 堆积，滚动升级时可以用 `compatibility` 设置临时贴近旧版本默认值，但不要长期依赖它。新类型和新语法也要看生态工具版本，客户端驱动、ORM 和备份工具未必第一时间适配 JSON 子列或新设置项。
 
-分区设计上更不要因为支持了新类型就违背老原则：按高基数字段（比如 uid）做分区会让分区数量暴涨，元数据加载变慢，按天或按月分区配合合理的 ORDER BY 才是基本盘。评估一个特性是否值得开启时，先问它优化的是扫描、合并还是写入路径，再看自己的瓶颈在哪一侧；不加区分地打开所有新开关，往往只是把问题从查询延迟转移到后台合并和存储空间上。
+分区设计还是原来那套原则，不要因为支持了新类型就去打破：按高基数字段（比如 uid）做分区会让分区数量暴涨，元数据加载变慢，按天或按月分区配合合理的 ORDER BY 才是基本盘。评估一个特性是否值得开启时，先问它优化的是扫描、合并还是写入路径，再看自己的瓶颈在哪一侧；不加区分地打开所有新开关，往往只是把问题从查询延迟转移到后台合并和存储空间上。
 
 ## 参考文档
 

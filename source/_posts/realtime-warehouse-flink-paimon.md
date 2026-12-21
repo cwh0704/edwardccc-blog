@@ -1,7 +1,7 @@
 ---
 title: "实时数仓进阶：Flink + Paimon 流式湖仓"
 date: 2024-11-23 20:14:00
-description: "用 Flink 写入 Paimon 主键表搭建 ODS 与 DWD 分层，拆解 LSM 合并、局部更新、流式读取及后台压缩机制，分析小文件、数据乱序和快照保留等实践边界。"
+description: "用 Flink 写入 Paimon 主键表搭建 ODS 与 DWD 分层，拆解 LSM 合并、局部更新、流式读取及后台压缩机制，分析小文件、数据乱序和快照保留等实践约束。"
 categories:
   - 大数据
 tags:
@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/realtime-warehouse-flink-paimon.svg
 ---
 
-实时数仓常见的链路是 Kafka 接 Flink，结果写进 ClickHouse 或 Doris。查询快，但明细行级更新、历史回溯、多引擎共读这几件事一直别扭。Apache Paimon 走的是另一条路：数据以列式文件放在 HDFS 或对象存储上，主键表用 LSM 结构组织，Flink 既能持续写入，也能从快照流式读取。以 Paimon 0.8 配 Flink 1.19 为例，把订单主题加工成 ODS 加 DWD 两层，真正要花心思的是合并语义和文件治理，换 connector 本身只是第一步。
+实时数仓常见的链路是 Kafka 接 Flink，结果写进 ClickHouse 或 Doris。查询快，但明细行级更新、历史回溯、多引擎共读这几件事一直别扭。Apache Paimon 走的是另一条路：数据以列式文件放在 HDFS 或对象存储上，主键表用 LSM 结构组织，Flink 既能持续写入，也能从快照流式读取。以 Paimon 0.8 配 Flink 1.19 为例，把订单主题加工成 ODS 加 DWD 两层，需要花心思的是合并语义和文件治理，换 connector 本身只是第一步。
 
 <!-- more -->
 
@@ -22,7 +22,7 @@ Paimon 表由 schema、snapshot、manifest 和数据文件组成。每提交一�
 
 流式写入时，数据先进入内存写缓冲，checkpoint 或缓冲写满时 flush 成有序的 sorted run。一个 bucket 下可能同时存在多个 sorted run，读取时要在内存里做多路归并；后台 compaction 再把多个 run 合成更大的文件，减少读放大。同一条主键的多次更新由 sequence 字段或写入顺序决定谁生效。Flink 的 checkpoint 和 Paimon 的两阶段提交绑在一起，作业从 checkpoint 恢复时能保证端到端 exactly-once，这一点比直接写外部库省掉了很多幂等补丁。
 
-理解了这层结构，很多参数就不神秘了：`bucket` 决定并行读写的粒度和单桶数据量，`merge-engine` 决定同主键记录怎么合并，`changelog-producer` 决定下游能读到什么样的变更流，compaction 跟不上，查询就会越来越慢。
+弄清这层结构后，几个主要参数的作用就很直接：`bucket` 决定并行读写的粒度和单桶数据量，`merge-engine` 决定同主键记录怎么合并，`changelog-producer` 决定下游能读到什么样的变更流，compaction 跟不上，查询就会越来越慢。
 
 ## 用 Flink SQL 搭 ODS 和 DWD
 
@@ -99,9 +99,9 @@ FROM dwd_order_wide
 
 `scan.mode` 不指定时，流读默认会从最新快照开始，`latest-full` 只是把这一行为写明确；`latest` 则跳过初始快照直接追增量。启用 `consumer-id` 后，消费进度保存在表的文件系统里，重启作业可以从上次消费的下一个快照继续，不必依赖 Flink state；同时 Paimon 在清理快照时会考虑 consumer 依赖，避免删掉还没消费的快照。反过来，长期下线的消费者如果不清掉，会一直阻止快照过期，需要配置 `consumer.expiration-time` 管理消费者文件的生命周期。
 
-## 局部更新的边界：顺序、NULL 与 changelog
+## 多流更新时的顺序、NULL 与 changelog
 
-partial-update 的语义很直接：同一主键的多条记录合并时，非 NULL 字段覆盖旧值，NULL 表示“这一列这次没有更新”。由此带来几个容易忽略的边界。
+partial-update 的语义很直接：同一主键的多条记录合并时，非 NULL 字段覆盖旧值，NULL 表示“这一列这次没有更新”。由此带来几个容易忽略的问题。
 
 乱序是最常见的问题。单流写入时，用全局 `sequence.field` 比较版本就能让旧数据被丢弃；但多条流同时更新一张 partial-update 表时，全局 sequence 字段本身也会被其他流的最新数据覆盖，导致比较基准错乱。Paimon 为此提供了 sequence group：每条流声明自己的序列字段，并绑定它负责的列组，合并时按组内序列独立判断新旧，NULL 序列表示该组不更新。上面的 DWD 表就是这样设计的，订单流和履约流互不干扰。
 
@@ -113,13 +113,13 @@ changelog 的搭配也有陷阱。partial-update 表用于流式查询时必须�
 
 流写产生小文件的原理很直接：每次 checkpoint 都会为每个 bucket 生成新的数据文件，checkpoint 间隔越短、写入并行度越高，文件数涨得越快。compaction 在后台异步执行，触发阈值由 `num-sorted-run.compaction-trigger` 控制，默认是 5 个 sorted run（包含 level0 文件和高层 run）；sorted run 继续增多到 `num-sorted-run.stop-trigger`（默认触发值加 3）时会反压写入，所以 compaction 跟不上最终会表现为作业写入变慢，而不只是查询变慢。
 
-实践里有几个抓手：把 checkpoint 间隔从几秒放宽到 30 秒到 1 分钟，配合 `write-buffer-size`（默认 256 MB）让单次 flush 更厚；`target-file-size` 默认是 128 MB，调大到 256 MB 可以减少文件数量和合并重写，调小则有利于点查和局部更新，按查询模式取舍；如果写入吞吐很高，可以用 write-only 写入作业加独立的 compact 作业，把 compaction 拆出去给足资源，但注意动态 bucket 模式不支持这种拆法。监控上至少看三个指标：单表的文件数和平均文件大小、compaction 耗时与积压、snapshot 数量。Paimon 的系统表可以直接查询，例如 `SELECT * FROM dwd_order_wide$snapshots` 看快照历史，`$files` 看当前文件分布。
+实践里通常从几个参数入手：把 checkpoint 间隔从几秒放宽到 30 秒到 1 分钟，配合 `write-buffer-size`（默认 256 MB）让单次 flush 写入更多数据；`target-file-size` 默认是 128 MB，调大到 256 MB 可以减少文件数量和合并重写，调小则有利于点查和局部更新，按查询模式取舍；如果写入吞吐很高，可以用 write-only 写入作业加独立的 compact 作业，把 compaction 拆出去给足资源，但注意动态 bucket 模式不支持这种拆法。监控上至少看三个指标：单表的文件数和平均文件大小、compaction 耗时与积压、snapshot 数量。Paimon 的系统表可以直接查询，例如 `SELECT * FROM dwd_order_wide$snapshots` 看快照历史，`$files` 看当前文件分布。
 
-快照保留要和流读消费者一起算账。`snapshot.num-retained.min` 默认 10，`snapshot.num-retained.max` 默认不设上限，`snapshot.time-retained` 默认 1 小时，三个条件共同决定旧快照何时清理；保留过短会导致耗时较长的批查询读不到文件，或没有 consumer-id 的流读重启时起点已被删除。默认的同步过期在文件很多时可能拖慢提交，可以开启 `snapshot.expire.execution-mode=async`。带 consumer-id 的消费者会保护它依赖的快照，但配置 `consumer.expiration-time` 后，长时间失联的消费者文件被清理，作业重启时仍可能找不到起点，消费延迟告警同样需要。
+快照保留要和流读消费者一起考虑。`snapshot.num-retained.min` 默认 10，`snapshot.num-retained.max` 默认不设上限，`snapshot.time-retained` 默认 1 小时，三个条件共同决定旧快照何时清理；保留过短会导致耗时较长的批查询读不到文件，或没有 consumer-id 的流读重启时起点已被删除。默认的同步过期在文件很多时可能拖慢提交，可以开启 `snapshot.expire.execution-mode=async`。带 consumer-id 的消费者会保护它依赖的快照，但配置 `consumer.expiration-time` 后，长时间失联的消费者文件被清理，作业重启时仍可能找不到起点，消费延迟告警同样需要。
 
-## 落地判断
+## 接入生产前的取舍
 
-Flink 加 Paimon 的价值在于把流式写入、行级更新、批读和流读放进同一份列式文件里，省掉了同步到多个系统的链路。但它不是免费的：bucket 数和并发要匹配，多流更新要设计好序列组，partial-update 对 NULL 和 DELETE 的处理要提前约定，compaction 和小文件必须当成一等运维对象，快照保留要与下游消费者联动。把这些边界想清楚再加入生产链路，比只跑通一个 demo 重要得多。
+Flink 加 Paimon 把流式写入、行级更新、批读和流读放进同一份列式文件里，省掉了同步到多个系统的链路，但代价也很具体：bucket 数和并发要匹配，多流更新要设计好序列组，partial-update 对 NULL 和 DELETE 的处理要提前约定，compaction 和小文件必须当成一等运维对象，快照保留要与下游消费者联动。把这些想清楚再加入生产链路，比只跑通一个 demo 重要得多。
 
 ## 参考文档
 

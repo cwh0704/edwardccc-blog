@@ -18,13 +18,13 @@ cover: /img/covers/spring-aop-transaction-pitfalls.svg
 
 Spring 的声明式事务建立在 AOP 之上。`@Transactional` 本身只是元数据，真正让它生效的是 `TransactionInterceptor`。容器启动时，`@EnableTransactionManagement`（Spring Boot 里由 `TransactionAutoConfiguration` 自动配置，一般不需要手写）会注册事务 Advisor 和一个自动代理创建器。Bean 初始化后，`AbstractAutoProxyCreator` 检查方法上有没有事务属性，有就生成代理对象放进容器。调用方注入到的是这个代理，调用方法时先经过 `TransactionInterceptor`，由它开启事务、执行目标方法、再提交或回滚。
 
-问题就出在这里：如果是类内部 `this.xxx()` 或者直接写方法名调用，`this` 指向目标对象本身，调用不会穿过代理，拦截器没有机会执行。同理，`@PostConstruct` 方法执行时 Bean 还没完成代理包装，也不会有事务。
+问题就出在这里。类内部 `this.xxx()` 或者直接写方法名调用，`this` 指向目标对象本身，调用不会穿过代理，拦截器没有机会执行。同理，`@PostConstruct` 方法执行时 Bean 还没完成代理包装，也不会有事务。
 
 Spring Boot 2.0 起默认把 `spring.aop.proxy-target-class` 设为 `true`，统一使用 CGLIB 代理：生成目标类的子类并覆盖方法，在覆盖方法里织入拦截逻辑。这让没有接口的类也能被代理，但也带来限制：`final` 类不能被继承，`final`、`static`、`private` 方法不能被覆盖，标了注解也不会生效；接口上的注解在 CGLIB 模式下也不是万无一失，最好把注解写在实现类的方法上。JDK 动态代理则只代理接口中声明的方法。
 
-## 常见失效场景清单
+## 注解不生效的几种情况
 
-把平时见过的问题归类，大致是这些：
+平时碰到的问题大致有这几类：
 
 1. **自调用**：同类里 `this.method()` 或直接调方法名。把被调方法拆到另一个 Bean，或者注入自身代理、使用 `AopContext.currentProxy()`（需要 `@EnableAspectJAutoProxy(exposeProxy = true)`）。后两种会让代码和 Spring 耦合，拆服务更干净。
 2. **非 public 方法**：Spring 5 及之前，事务属性解析默认只看 `public` 方法，`protected`、包可见、`private` 上的 `@Transactional` 会被直接忽略，启动时也不会报错。CGLIB 虽然能继承 `protected` 方法，但注解不会被解析，不要依赖这种未定义行为。
@@ -73,23 +73,23 @@ public class RefundRecordService {
 }
 ```
 
-## 传播行为：REQUIRED 与 REQUIRES_NEW 的边界
+## REQUIRED 与 REQUIRES_NEW 的区别
 
 默认传播行为是 `Propagation.REQUIRED`：当前有事务就加入，没有就新建。加入同一个事务意味着内外层共享一个回滚标记，内层抛异常被外层 `catch` 住也没用：事务已经被标记为 rollback-only，外层提交时会抛出 `UnexpectedRollbackException`，日志里的信息是 "Transaction rolled back because it has been marked as rollback-only"。第一次遇到的人往往觉得奇怪，明明异常已经捕获了。要么让内层异常继续向上传播，要么把内层改成 `REQUIRES_NEW`。
 
-`REQUIRES_NEW` 的代价是占用第二个数据库连接，并且内外层没有原子性。连接池不大、外层事务又持有行锁时，嵌套 `REQUIRES_NEW` 很容易把连接池耗尽，表现出来是请求全部卡在获取连接上，同时 MySQL 侧能看到大量锁等待。另一个方向是 `NESTED`，基于 savepoint 实现部分回滚，适合“主流程成功即可、子步骤失败只回滚自己”的场景；它要求底层驱动和存储支持 savepoint，回滚语义和新建事务也不同。
+`REQUIRES_NEW` 的代价是占用第二个数据库连接，并且内外层没有原子性。连接池不大、外层事务又持有行锁时，嵌套 `REQUIRES_NEW` 很容易把连接池耗尽，表现出来是请求全部卡在获取连接上，同时 MySQL 侧能看到大量锁等待。还有 `NESTED`，基于 savepoint 实现部分回滚，适合“主流程成功即可、子步骤失败只回滚自己”的场景；它要求底层驱动和存储支持 savepoint，回滚语义和新建事务也不同。
 
 `@Transactional(readOnly = true)` 主要是给驱动、连接池和 ORM 的优化提示，比如 Hibernate 可以跳过脏检查、某些驱动可走只读路由，但它不是权限控制，也不保证数据库真的拒绝写入。
 
 ## 怎么确认事务真的生效
 
-不要只盯着注解看。几个有效的验证手段：
+不要只盯着注解看。常用的验证办法有几种：
 
 - 打开事务拦截器日志：`logging.level.org.springframework.transaction.interceptor=TRACE`，走代理的调用会打印 `Getting transaction for [com.example.RefundRecordService.saveRefund]`；如果这行日志不出现，说明调用绕过了代理。
 - 在方法里打印 `TransactionSynchronizationManager.isActualTransactionActive()` 和 `getCurrentTransactionName()`，确认当前线程上确实绑定了事务。
 - 用 `TransactionTemplate` 在测试里执行一段会抛异常的写入，确认事务管理器和数据源配置正确，再排查业务代码。
 
-更关键的是把事务边界想清楚：事务只覆盖一次数据库连接上的本地操作，发 MQ 消息、调远程接口、写 Redis 都不在事务里。数据库回滚了，消息可能已经发出去了。这类跨系统一致性要靠本地消息表、重试、补偿或对账来解决，多标一个注解解决不了。
+事务边界也要想清楚：事务只覆盖一次数据库连接上的本地操作，发 MQ 消息、调远程接口、写 Redis 都不在事务里。数据库回滚了，消息可能已经发出去了。这类跨系统一致性要靠本地消息表、重试、补偿或对账来解决，多标一个注解解决不了。
 
 ## 参考文档
 

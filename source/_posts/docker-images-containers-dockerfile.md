@@ -31,7 +31,7 @@ cat /sys/fs/cgroup/memory.max                       # cgroup v2 下的路径
 
 ## 写好 Dockerfile：缓存与多阶段构建
 
-Dockerfile 的每条指令生成一层，构建时只要某条指令及其依赖的层没变，就能复用缓存。Java 项目最容易踩的坑是 `COPY . .` 后面紧跟 `mvn package`：改任何源码都会让依赖下载和编译全部重来。合理顺序是先把 `pom.xml` 拷进去下载依赖，再拷源码编译；同时用 `.dockerignore` 排除 `target`、`.git`、IDE 文件，否则本地构建产物会让构建上下文变大，还会让 COPY 层的缓存意外失效。
+Dockerfile 的每条指令生成一层，构建时只要某条指令及其依赖的层没变，就能复用缓存。Java 项目最容易写错的是 `COPY . .` 后面紧跟 `mvn package`：改任何源码都会让依赖下载和编译全部重来。顺序改成先把 `pom.xml` 拷进去下载依赖，再拷源码编译；同时用 `.dockerignore` 排除 `target`、`.git` 和 IDE 文件，否则本地构建产物会让构建上下文变大，还会让 COPY 层的缓存意外失效。
 
 运行镜像没必要带着 Maven、源码和完整 JDK，多阶段构建可以在一个 Dockerfile 里保留编译环境、丢掉构建工具：
 
@@ -61,9 +61,9 @@ ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
 
 这里的 `ENTRYPOINT` 用 shell 形式是为了让 `$JAVA_OPTS` 展开，前面加 `exec` 后 Java 会替换 shell 成为 1 号进程。也可以直接用 exec 形式启动 Java，用 `JAVA_TOOL_OPTIONS` 环境变量注入 JVM 参数，JVM 会自动读取，但启动日志会多一行 “Picked up JAVA_TOOL_OPTIONS”，排查时要留意。
 
-如果基础镜像用 Alpine，注意它基于 musl libc 而非 glibc，依赖 JNI 本地库或需要字体渲染（导出图片、生成 Excel）的应用可能缺依赖，比如 fontconfig 或 libstdc++，报错通常表现为本地库加载失败而不是 Java 异常；这类应用更适合换 `-slim` 的 Debian 基础镜像。体积还能继续压：运行阶段只拷需要的 jar，不要拷整个 `target` 目录；`apk add` 和清理缓存放同一条 `RUN` 里，跨层删除不会减小前面那层的大小；用 `docker history` 查看每层大小，用固定版本 tag 或 digest 避免基础镜像漂移。
+如果基础镜像用 Alpine，注意它基于 musl libc 而非 glibc，依赖 JNI 本地库或需要字体渲染（导出图片、生成 Excel）的应用可能缺依赖，比如 fontconfig 或 libstdc++，报错通常表现为本地库加载失败，Java 层面看不到明确异常；这类应用更适合换 `-slim` 的 Debian 基础镜像。体积还能继续压：运行阶段只拷需要的 jar，不要拷整个 `target` 目录；`apk add` 和清理缓存放同一条 `RUN` 里，跨层删除不会减小前面那层的大小；用 `docker history` 查看每层大小，用固定版本 tag 或 digest 避免基础镜像漂移。
 
-## 运行参数与排错
+## 内存限制与退出码
 
 内存是容器里最容易出问题的地方。老版 JDK 8（8u191 之前）默认不认识 cgroup 内存限制，仍按宿主机内存计算最大堆，容器被 OOM Killer 杀掉时应用日志里往往什么线索都没有。8u131 到 8u190 可以用实验参数 `-XX:+UnlockExperimentalVMOptions -XX:+UseCGroupMemoryLimitForHeap` 让 JVM 读取容器内存，默认最大堆约为 limit 的四分之一；8u191 起容器感知默认开启（`-XX:+UseContainerSupport`），默认 `-XX:MaxRAMPercentage=25.0`，可用 `-XX:MaxRAMPercentage=75.0` 或显式 `-Xmx` 调整。只按堆算还不够，Metaspace、线程栈、Code Cache、直接内存和 JVM 自身开销都要预留，容器 limit 要比 `-Xmx` 留出足够余量。
 
@@ -82,9 +82,9 @@ docker exec -it demo-app sh
 
 几个细节：`EXPOSE` 只是声明端口，不会真的发布，`-p 127.0.0.1:8080:8080` 只绑定宿主机回环，生产前面通常还有反向代理或负载均衡。日志最好直接打到标准输出，由日志驱动或采集器统一收集；用默认 json-file 驱动又忘了轮转，容器日志会把磁盘写满，`--log-opt max-size` 这类限制要加上。容器退出码 137 是 128 + 9，表示收到 SIGKILL，最常见的原因是内存超限被 OOM Killer 杀掉，可以用 `docker inspect` 看 `State.OOMKilled`，或在宿主机 `dmesg` 里查 OOM 记录；退出码 143 是收到 SIGTERM，正常停机也会出现；退出码 1 则去看应用日志。镜像或参数改完结果不符时，先确认运行的是哪个镜像 ID，别在 `latest` 标签上反复 `docker run` 却用了本地旧缓存。
 
-## 落地时值得固化的约定
+## 模板里固定的几条约定
 
-容器化不只是把 jar 放进镜像：镜像分层决定构建速度和体积，namespace 与 cgroup 决定隔离和资源边界，PID 1 和信号决定应用能不能优雅退出。团队里值得固化几件事：统一基础镜像和版本策略，统一使用多阶段构建和 `.dockerignore`，为运行阶段创建非 root 用户并设置 `USER`，所有服务都设内存与 CPU limit 并核对 JVM 参数，日志统一走标准输出并配置轮转。把这些写进模板和检查清单，比每个人各抄一份 Dockerfile 稳定得多。
+容器化不只是把 jar 放进镜像：镜像分层影响构建速度和体积，namespace 与 cgroup 决定隔离和资源边界，PID 1 和信号决定应用能不能优雅退出。这几件事落到团队里，比较稳定的做法是维护一份基础 Dockerfile 模板：固定基础镜像版本，默认多阶段构建和 `.dockerignore`，运行阶段用非 root 用户，内存与 CPU limit 和 JVM 参数成套给出，日志统一走标准输出并配置轮转。模板里统一好，比每个人各抄一份更不容易漏项。提交前用 `docker history` 扫一遍层大小，再跑一次 `docker run -m` 确认 JVM 识别到的内存上限，很多问题在这一步就能暴露。
 
 ## 参考文档
 

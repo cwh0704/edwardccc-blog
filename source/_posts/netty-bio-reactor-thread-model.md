@@ -16,7 +16,7 @@ cover: /img/covers/netty-bio-reactor-thread-model.svg
 
 ## 从 BIO 到 NIO 与 epoll
 
-BIO 的模型最直观：`accept()`、`read()` 都会阻塞，每个连接独占一个线程。连接一多，线程栈内存和调度开销就上来了，而大部分线程其实在等数据。线程池版本只限制了并发处理数，连接本身仍然是阻塞的，遇到慢客户端照样会把工作线程占住。
+BIO 的模型最直观：`accept()`、`read()` 都会阻塞，每个连接独占一个线程。连接一多，线程栈内存和调度开销就上来了，而大部分线程都在等数据。线程池版本只限制了并发处理数，连接本身仍然是阻塞的，遇到慢客户端照样会把工作线程占住。
 
 NIO 把“等数据”从线程里拿走：Channel 是非阻塞的，Selector 负责监听多个 Channel 上的事件，线程调用 `select()` 阻塞等待就绪事件，返回后只处理就绪的连接。JDK NIO 提供 Channel、Buffer、Selector 三个基础抽象，写起来要手动管理 `ByteBuffer` 的 `flip`、`compact`、注册监听事件，还要处理 SelectionKey 失效和半包，这些琐碎工作是 Netty 要解决的一部分问题。
 
@@ -59,7 +59,7 @@ try {
 }
 ```
 
-业务处理确实耗时时，要把逻辑移到自己的业务线程池。Netty 提供了 `EventExecutorGroup`，在挂 handler 时指定即可：
+业务处理确实耗时的情况，要把逻辑移到自己的业务线程池。Netty 提供了 `EventExecutorGroup`，在挂 handler 时指定即可：
 
 ```java
 EventExecutorGroup bizGroup = new DefaultEventExecutorGroup(16);
@@ -78,13 +78,13 @@ Netty 用 `ByteBuf` 代替 `ByteBuffer`：读写指针分离，分别是 `reader
 
 Netty 常说的“零拷贝”有两类。操作系统层面比如 `FileRegion` 封装 `sendfile`，文件内容不经过用户态直接发给网卡，但它不能和 SSL/TLS 一起用，因为加密必须把数据读进用户态；应用层面比如 `CompositeByteBuf` 把多个缓冲区组合成一个逻辑缓冲区、`slice` 切片不复制内容、`wrappedBuffer` 包装已有数组或直接内存，减少用户态之间的拷贝。
 
-## 实践中的边界
+## 停机、背压和超时排查
 
 关掉服务时要调用 `shutdownGracefully()` 释放线程，否则非守护线程可能让进程挂住；最好再等返回的 Future 完成，确保在途任务处理完。连接建立后要设置空闲检测，`IdleStateHandler` 超时后会触发 `IdleStateEvent`，在自定义 handler 的 `userEventTriggered` 里主动关闭连接，防止半开连接耗尽资源。`SO_BACKLOG` 不是越大越好，它受内核 `net.core.somaxconn` 上限约束，调大应用参数还得同时调内核参数；队列满了新连接会被丢弃或重置，如果应用层 accept 不及时，调大 backlog 也没用。
 
-排查超时类问题，先看 `workerGroup` 的线程是不是被某个 handler 里的同步调用卡住，线程栈里看到 `nioEventLoopGroup-x-y` 线程停在业务方法上基本就能确认；再检查解码器是否允许了过大的帧，或者对端发来超长数据把内存顶满。写回速度慢于读入速度时，出站缓冲区会持续增长，可以设置 `WriteBufferWaterMark` 并在 `channel.isWritable()` 为 false 时暂停读（`setAutoRead(false)`），把背压传回对端，而不是等内存耗尽。
+排查超时类问题，先看 `workerGroup` 的线程是不是被某个 handler 里的同步调用卡住，线程栈里看到 `nioEventLoopGroup-x-y` 线程停在业务方法上基本就能确认；再检查解码器是否允许了过大的帧，或者对端发来超长数据把内存顶满。写回速度慢于读入速度时，出站缓冲区会持续增长，可以设置 `WriteBufferWaterMark` 并在 `channel.isWritable()` 为 false 时暂停读（`setAutoRead(false)`），把背压传回对端，别等内存耗尽。
 
-从 BIO 到 Netty，换来的是更少的线程和更高的连接密度，付出的是对回调式编程、线程边界和内存管理的理解成本。EventLoop 的串行模型、帧解码、ByteBuf 生命周期这三件事守住，大部分坑都能避开。
+从 BIO 到 Netty，省下的是线程数和上下文切换，换来的是要对回调式编程、线程边界和内存管理负责。EventLoop 的串行模型、帧解码和 `ByteBuf` 生命周期这三处想清楚，压测时大部分奇怪现象都有迹可循。
 
 ## 参考文档
 

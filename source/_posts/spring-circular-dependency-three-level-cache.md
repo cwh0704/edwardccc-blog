@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/spring-circular-dependency-three-level-cache.svg
 ---
 
-Spring Boot 2.6 起，循环引用默认被禁止：`OrderService` 字段注入 `StockService`，`StockService` 又反过来字段注入 `OrderService`，启动会直接失败并抛出 `BeanCurrentlyInCreationException`，同样的代码在 2.5 上还能启动。这个变化把三级缓存和 AOP 提前代理的机制重新推到台前，也说明“能解决”本身并不等于“应该这么写”。
+Spring Boot 2.6 起，循环引用默认被禁止：`OrderService` 字段注入 `StockService`，`StockService` 又反过来字段注入 `OrderService`，启动会直接失败并抛出 `BeanCurrentlyInCreationException`，同样的代码在 2.5 上还能启动。这个开关让三级缓存和 AOP 提前代理的细节又被翻了出来，也说明“能解决”和“应该这么写”是两件事。
 
 <!-- more -->
 
@@ -26,13 +26,13 @@ Spring Boot 2.6 起，循环引用默认被禁止：`OrderService` 字段注入 
 
 `earlySingletonExposure` 的条件是单例、允许循环引用、且当前 Bean 正在创建中。Spring Boot 2.6 关闭 `allowCircularReferences` 后，A 的工厂根本不会被放进三级缓存，B 再次请求 A 时查不到早期引用，就会在创建阶段抛出 `BeanCurrentlyInCreationException`，错误信息里通常能直接看到依赖链。
 
-二级缓存的作用是避免同一个 Bean 每次被循环查询都重复调用工厂，保证拿到的是同一个对象引用。也就是说，如果不涉及代理，两级缓存其实就够了；第三级专门为 AOP 代理留了位置。
+二级缓存的作用是避免同一个 Bean 每次被循环查询都重复调用工厂，保证拿到的是同一个对象引用。不涉及代理时，两级缓存就够了；第三级专门为 AOP 代理留了位置。
 
 ## 为什么代理需要第三级缓存
 
 假设 A 上有 `@Transactional`，最终对外暴露的应该是代理对象。创建 A 的过程中，B 需要拿到 A 的引用，但此刻 A 还没执行到初始化后的 `postProcessAfterInitialization`，不知道最终会不会被某个后置处理器包装成代理。如果此时把原始 A 暴露给 B，等 A 初始化完成后 Spring 又生成了一个代理对象放进容器，就会同时存在两个“A”：容器里的 A 是代理，B 里持有的却是原始对象。B 调用 A 的方法时，事务、缓存、异步这些基于代理的增强全部失效，而且很难察觉。
 
-三级缓存里的 `ObjectFactory` 调的并不是简单地直接返回原始对象，而是把决策权交给 `SmartInstantiationAwareBeanPostProcessor#getEarlyBeanReference`。`AbstractAutoProxyCreator` 是其中最关键的一个，它的逻辑大致如下：
+三级缓存里的 `ObjectFactory` 不直接返回原始对象，而是把要不要代理的决定交给 `SmartInstantiationAwareBeanPostProcessor#getEarlyBeanReference`。`AbstractAutoProxyCreator` 是其中最关键的一个，核心逻辑简化后是这样：
 
 ```java
 // Spring 5.x 中 AbstractAutoProxyCreator 的核心逻辑（简化）
@@ -65,7 +65,7 @@ public Object postProcessAfterInitialization(Object bean, String beanName) {
 
 三级缓存本身只能处理“单例 + 字段或 setter 注入”这一种路径。构造器注入时，创建 A 的实例必须先把 B 构造出来，B 构造又必须先构造 A，此时 A 连实例都没有，更没有可以提前暴露的引用，只能报错。原型（prototype）作用域的 Bean 不会被放进单例缓存，同样无法处理。`@DependsOn` 造成的顺序循环、`@Bean` 方法之间的构造循环，也绕不过这条限制。
 
-还有一类问题更隐蔽：A 依赖的是 B 的具体类，但 B 提前生成的是 JDK 动态代理，只实现了接口。字段注入时 Spring 按类型找不到匹配的候选对象，可能在类型转换时抛出 `BeanNotOfRequiredTypeException`；把注入声明改成接口类型，或者让代理走 CGLIB（`proxyTargetClass=true`，Spring Boot 2.x 默认就是如此），才能解决。这也说明依赖抽象而不是具体类在 Spring 里不只是风格问题。
+还有一类问题更隐蔽：A 依赖的是 B 的具体类，但 B 提前生成的是 JDK 动态代理，只实现了接口。字段注入时 Spring 按类型找不到匹配的候选对象，可能在类型转换时抛出 `BeanNotOfRequiredTypeException`；把注入声明改成接口类型，或者让代理走 CGLIB（`proxyTargetClass=true`，Spring Boot 2.x 默认就是如此），才能解决。依赖接口还是依赖具体类，在 Spring 里会直接影响注入结果。
 
 Spring Boot 2.6 对循环引用的检测本质上是关闭了三级缓存的提前暴露，报错信息里会直接给出依赖链。想临时恢复旧行为，可以显式打开开关：
 
@@ -77,9 +77,9 @@ spring:
 
 这个开关只是回到 2.5 的宽松策略，并没有改变底层限制，构造器循环照样报错，也不该长期依赖它。
 
-## 能解不等于该解
+## 从源头拆掉循环依赖
 
-排查完源码之后，更合理的做法是把循环依赖当作设计信号，而不是配置问题。三个 Service 互相依赖，通常意味着某个职责放错了位置，抽出一个只依赖底层仓储的领域服务，或者把同步调用改成领域事件，依赖图就会变成单向。如果只是启动阶段需要延迟获取另一个 Bean，可以在注入点加 `@Lazy`：
+排查完源码，更实际的做法是把循环依赖当作设计信号，别急着用配置掩盖它。三个 Service 互相依赖，通常意味着某个职责放错了位置，抽出一个只依赖底层仓储的领域服务，或者把同步调用改成领域事件，依赖图就会变成单向。如果只是启动阶段需要延迟获取另一个 Bean，可以在注入点加 `@Lazy`：
 
 ```java
 @Service
@@ -92,9 +92,9 @@ public class OrderService {
 }
 ```
 
-`@Lazy` 会注入一个懒代理，真正调用方法时才去容器里解析目标 Bean，从而把启动时的实例化顺序错开；它也能解决构造器注入的循环，因为注入的是代理而不是真实实例。类似的还有注入 `ObjectProvider<StockService>`，在需要时再调用 `getObject()`。代价是循环关系仍然存在，只是被藏到了运行期，排查调用链时反而更绕，代理调用失败也可能推迟到第一次使用时才暴露。
+`@Lazy` 会注入一个懒代理，真正调用方法时才去容器里解析目标 Bean，从而把启动时的实例化顺序错开；它也能解决构造器注入的循环，因为注入的是代理，真实实例到首次调用时才解析。类似的还有注入 `ObjectProvider<StockService>`，在需要时再调用 `getObject()`。代价是循环关系仍然存在，只是被藏到了运行期，排查调用链时反而更绕，代理调用失败也可能推迟到第一次使用时才暴露。
 
-新代码最好统一构造器注入加 `final` 字段，循环依赖在启动时尽早暴露；实在需要兼容遗留代码时，再评估拆模块、引入 `@Lazy` 或临时打开开关。理解三级缓存不是为了记住三个 Map 的名字，而是知道 Spring 为了“先有鸡还是先有蛋”做了哪些妥协：提前暴露的是引用而不是成品 Bean，代理创建被推迟到第一次被循环引用，而且这种妥协只覆盖单例的字段或 setter 注入。这些边界，比缓存名称本身更值得记住。
+新代码最好统一构造器注入加 `final` 字段，循环依赖在启动时尽早暴露；实在需要兼容遗留代码时，再评估拆模块、引入 `@Lazy` 或临时打开开关。把三个 Map 的名字背下来用处不大，更实际的是知道 Spring 为了提前暴露引用做了哪些妥协：暴露出去的只是引用，代理创建被推迟到第一次被循环引用，而且这条路径只覆盖单例的字段或 setter 注入。想清楚这几条限制，遇到启动报错时就知道该改代码还是该改配置。
 
 ## 参考文档
 

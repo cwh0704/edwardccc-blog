@@ -19,7 +19,7 @@ cover: /img/covers/ranger-kerberos-multi-tenant.svg
 
 Kerberos 是认证协议，不负责授权。用户执行 `kinit` 拿到 TGT，访问 HDFS、Hive、YARN 时再换取对应服务的 service ticket；服务端通过自己的 keytab 证明身份。集群启用 Kerberos 后，所有守护进程、客户端、调度任务都要带 principal 和 keytab。定时任务常见做法是在提交脚本里先 `kinit`，或者对 Spark on YARN 使用 `--principal` 和 `--keytab`，由 YARN 管理票据续期。
 
-落地时最常踩的坑：节点或客户端时钟偏差超过默认的 5 分钟（`krb5.conf` 里的 `clockskew` 默认 300 秒），认证直接失败，所以 NTP 必须先保证；主机名反向解析要和 principal 里的主机名一致；keytab 文件权限要收紧到对应服务账号；长任务里 TGT 会过期，短任务可以每次 `kinit`，长任务要靠可续期票据或 delegation token，keytab 也要规划轮换。
+实施时最容易出错的地方：节点或客户端时钟偏差超过默认的 5 分钟（`krb5.conf` 里的 `clockskew` 默认 300 秒），认证直接失败，所以 NTP 必须先保证；主机名反向解析要和 principal 里的主机名一致；keytab 文件权限要收紧到对应服务账号；长任务里 TGT 会过期，短任务可以每次 `kinit`，长任务要靠可续期票据或 delegation token，keytab 也要规划轮换。
 
 ```bash
 # 调度账号获取票据并确认有效期
@@ -44,7 +44,7 @@ Ranger 是集中式授权管理：Admin 把策略存在数据库里，HDFS、Hiv
 
 HDFS 插件是联邦授权模式：NameNode 上的插件命中适用的 Ranger 策略时按策略判定；某个路径没有任何适用的策略时，才回退到 HDFS 原生的 POSIX 权限或 ACL。所以开启 Ranger 后不要以为目录权限不再重要，也别指望没配策略的路径天然拒绝；审计日志里的 enforcer 字段能看出访问是 Ranger 放行还是 Hadoop 原生权限放行。
 
-下面是一组简化的 Hive 策略，分别展示访问、行过滤和列脱敏三类策略如何配合，字段细节以实际版本的 Admin 导出为准：
+一组简化的 Hive 策略可以展示访问、行过滤和列脱敏三类策略怎么配合，字段细节以实际版本的 Admin 导出为准：
 
 ```json
 [
@@ -99,9 +99,9 @@ HDFS 插件是联邦授权模式：NameNode 上的插件命中适用的 Ranger �
 
 其中 `policyType` 0 是访问策略，1 是列脱敏，2 是行过滤。访问策略让 analyst 组能查 `dwd.user_profile`；行过滤策略把可见行限制在 `tenant_a`；脱敏策略挂在 `phone` 列上，只显示后四位。实际用 Admin 导出时还会有条件、审计、有效期等字段，这里省略了。行过滤和列脱敏策略不支持在库、表、列资源上写通配符或多个值，每张表、每个需要脱敏的列都要有各自对应的策略项。
 
-## HDFS、Hive 与 Spark 的集成细节
+## HDFS 配额、Hive doAs 与 Spark 路径
 
-HDFS 侧建议按租户划目录，例如 `/warehouse/tenant_a/`，目录属主和权限设为 750，再配合 Ranger HDFS 插件配路径策略。配额是防止单个租户写满磁盘的另一道闸：名字配额限制文件和目录数量（目录自身也计入），空间配额按文件大小计算并把副本数算进去，1GB 数据配 3 副本会占 3GB 配额：
+HDFS 侧建议按租户划目录，例如 `/warehouse/tenant_a/`，目录属主和权限设为 750，再配合 Ranger HDFS 插件配路径策略。配额用来防止单个租户写满磁盘：名字配额限制文件和目录数量（目录自身也计入），空间配额按文件大小计算并把副本数算进去，1GB 数据配 3 副本会占 3GB 配额：
 
 ```bash
 # tenant_a 目录：名字配额 200 万，空间配额 2TB（按副本数计算）
@@ -119,7 +119,7 @@ Spark 要分清几条访问路径，这是多租户隔离里最容易漏的地�
 
 CDH 6.x 里 Ranger 的审计一般写入 Solr，审计量大时要配置保留期和清理任务，否则审计存储会先成为瓶颈。
 
-## 落地顺序与常见坑
+## 启用顺序与容易漏配的地方
 
 - 先认证后授权。Kerberos 没开就上 Ranger，用户可以换账号甚至直接访问 HDFS 绕过，顺序不能反。
 - 存量集群开 Kerberos 对客户端和调度影响很大，建议在新集群启用，或低峰期按服务逐个切换，并先在非生产完整演练；NTP、反向解析、keytab 权限和代理用户配置都要提前核对。

@@ -53,7 +53,7 @@ Catalyst 基于树形结构做规则变换，大致分四步：
 
 ## 读懂 explain 里的关键节点
 
-`formatted` 输出里最值得关注的是 `Scan`、`Filter`、`Exchange`、`Join` 和 `Aggregate` 几类节点：
+`formatted` 输出里主要看 `Scan`、`Filter`、`Exchange`、`Join` 和 `Aggregate` 几类节点：
 
 - `FileScan parquet ... PartitionFilters: [dt=...] PushedFilters: [IsNotNull(status), ...]`：`PartitionFilters` 表示分区裁剪，`PushedFilters` 是下推到 Parquet 层的过滤条件。下推不等于一定过滤，Parquet 依赖每个 row group 的 min/max 统计决定是否跳过；数值列、排序过的列效果较好，字符串列的统计值在写入时会被截断，前缀相近的字符串过滤效果会打折扣。嵌套列、无统计信息的文件也可能无法跳过。
 - `Exchange hashpartitioning(shop_id, 200)`：一次 Shuffle，括号里的数字是分区数，默认由 `spark.sql.shuffle.partitions` 决定（默认 200）。数据量大时 200 可能太小，每个 task 处理过多数据；分区太多则调度开销大。开启 AQE 后，计划里会多出合并小分区的 shuffle reader 节点。
@@ -61,15 +61,15 @@ Catalyst 基于树形结构做规则变换，大致分四步：
 - `BroadcastHashJoin` 对比 `SortMergeJoin`：小表被广播到每个 executor，避免 Shuffle；大表 join 大表走 SortMergeJoin，两侧都需要按 key 重分区和排序。非等值 join 则可能退化成 BroadcastNestedLoopJoin，代价很高。
 - `*(1)`：代码生成的分阶段编号，可以和 Spark UI 的 SQL 页面里的 WholeStageCodegen 节点对应。
 
-## 常见陷阱与调优思路
+## 让优化器失效的几类写法
 
 **UDF 是优化器的黑盒。** Scala 或 Java 写的 UDF 对 Catalyst 来说只是“一个函数”，它无法把过滤条件下推到 UDF 内部，也无法做常量折叠、布尔化简，返回可空性只能按声明处理，因此 `Filter UDF(col)` 不会出现在 `PushedFilters` 里。需要说清的是，Scala UDF 本身仍然会生成调用代码，可以参与 whole-stage codegen，只是每次调用都要做 UTF-8 与 Java 对象的转换并走函数包装，开销高于内置表达式；Python UDF 则必须交给 Python worker 执行，物理计划里会出现 `BatchEvalPython` 或 `ArrowEvalPython` 节点，这一段无法与上下游算子融合进同一个代码生成阶段。能用内置函数表达的逻辑不要写 UDF；确实需要时，Spark 2.3 起提供的向量化 pandas UDF 通过 Arrow 批量传输，吞吐比逐行 Python UDF 高很多，但依然不参与谓词优化。
 
 **函数包裹列会让下推和裁剪失效。** `to_date(create_time) = '2021-02-06'`、`substr(dt, 1, 7) = '2021-02'` 这类写法都可能让分区裁剪失效，应改成对列的范围比较，例如 `create_time >= '2021-02-06 00:00:00' AND create_time < '2021-02-07 00:00:00'`；如果表本身按 `dt` 分区，过滤条件里也要直接写 `dt = '2021-02-06'`。同样，`SELECT *` 会让列裁剪无从发挥，列式存储的优势要求只读取需要的列。Spark 3.0 还支持动态分区裁剪（`spark.sql.optimizer.dynamicPartitionPruning.enabled` 默认开启），维表 join 后会在 `PartitionFilters` 里看到 `dynamicpruningexpression`，它只在分区列与 join 条件存在关联时才生效。
 
-**缺少统计信息时 CBO 形同虚设。** 对文件表来说，表的总大小通常能从文件元数据算出来，所以广播选择不一定差；但列级统计（行数、NDV、min/max）缺失时，过滤选择率和 join 基数只能靠默认猜测，CBO 的 join 顺序和代价比较就不可靠。需要先 `ANALYZE TABLE orders COMPUTE STATISTICS FOR COLUMNS shop_id, amount` 收集列统计，再打开 `spark.sql.cbo.enabled`，大表还可以周期性只重算参与 join 的列。
+**没有统计信息，CBO 算出来的代价没有意义。** 对文件表来说，表的总大小通常能从文件元数据算出来，所以广播选择不一定差；但列级统计（行数、NDV、min/max）缺失时，过滤选择率和 join 基数只能靠默认猜测，CBO 的 join 顺序和代价比较就不可靠。需要先 `ANALYZE TABLE orders COMPUTE STATISTICS FOR COLUMNS shop_id, amount` 收集列统计，再打开 `spark.sql.cbo.enabled`，大表还可以周期性只重算参与 join 的列。
 
-**广播阈值要结合内存看。** `spark.sql.autoBroadcastJoinThreshold` 默认 10MB，小表广播能省掉一次 Shuffle，但广播表会常驻 driver 和 executor 内存，接近阈值的大表广播可能导致内存压力甚至 OOM。Spark 3.0 引入的自适应执行（AQE，`spark.sql.adaptive.enabled`，在 3.0 默认关闭）会根据运行时统计合并小分区、把 SortMergeJoin 转为 BroadcastHashJoin 并处理部分倾斜，但广播是在运行时判断的，内存预算同样要留够，值得在测试环境打开对比。
+**广播阈值要结合内存看。** `spark.sql.autoBroadcastJoinThreshold` 默认 10MB，小表广播能省掉一次 Shuffle，但广播表会常驻 driver 和 executor 内存，接近阈值的大表广播可能导致内存压力甚至 OOM。Spark 3.0 引入的自适应执行（AQE，`spark.sql.adaptive.enabled`，在 3.0 默认关闭）会根据运行时统计合并小分区、把 SortMergeJoin 转为 BroadcastHashJoin 并处理部分倾斜，但广播是在运行时判断的，内存预算同样要留够，建议在测试环境打开对比。
 
 实际排查时，先拿 `explain` 和 Spark UI 的 SQL 执行图对齐，确认是扫描数据太多、Shuffle 数据量太大、倾斜还是代码生成没生效，再动参数。改完一个配置重新看计划有没有变化，比背下来一堆配置项有用得多；SQL 本身没写对时，调参通常只能治标。
 

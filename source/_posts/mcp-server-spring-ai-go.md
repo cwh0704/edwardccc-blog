@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/mcp-server-spring-ai-go.svg
 ---
 
-上一篇梳理了 MCP 的协议结构，这次动手写两个真正能用的 Server。常见需求有两类：内部运维助手需要按日期查询订单汇总，也需要读取运维文档；已有数据服务是 Spring Boot 写的，日常小工具则更适合用 Go 编成单文件二进制分发。目标不是把示例跑起来，而是让工具暴露得足够窄、参数校验足够严、权限边界足够清楚，避免模型拿着一个万能工具在系统里乱跑。
+上一篇梳理了 MCP 的协议结构，这次动手写两个真正能用的 Server。常见需求有两类：内部运维助手需要按日期查询订单汇总，也需要读取运维文档；已有数据服务是 Spring Boot 写的，日常小工具则更适合用 Go 编成单文件二进制分发。示例跑起来只是起点，重点在把工具暴露得足够窄、参数校验足够严、权限边界足够清楚，避免模型拿着一个万能工具在系统里乱跑。
 
 <!-- more -->
 
@@ -22,7 +22,7 @@ cover: /img/covers/mcp-server-spring-ai-go.svg
 
 ## Spring AI：复用 Spring 服务体系
 
-Spring AI 1.0.0-M 系列已经提供了基于 MCP Java SDK 的 Server Starter（`spring-ai-starter-mcp-server`），用注解定义工具、由自动配置注册到 MCP 服务端，对已有 Spring Boot 服务比较顺手。里程碑版本 API 变化较快，升级时记得看 release notes。简化配置如下，需要关闭启动 banner，并确保日志不写到标准输出：
+Spring AI 1.0.0-M 系列已经提供了基于 MCP Java SDK 的 Server Starter（`spring-ai-starter-mcp-server`），用注解定义工具、由自动配置注册到 MCP 服务端，对已有 Spring Boot 服务比较顺手。里程碑版本 API 变化较快，升级时记得看 release notes。配置里要关闭启动 banner，并确保日志不写到标准输出：
 
 ```yaml
 spring:
@@ -37,7 +37,7 @@ spring:
         stdio: true
 ```
 
-`stdio` 默认为 `false`，`type` 默认就是 `SYNC`，写出来只是为了明确意图。工具方法用 `@Tool` 声明，参数用 `@ToolParam` 补充说明，两者都在 `org.springframework.ai.tool.annotation` 包下。数据源最好指向只读账号，下面这个工具按业务日期做聚合，参数用预编译绑定，查询超时和行数都设了上限：
+`stdio` 默认为 `false`，`type` 默认就是 `SYNC`，写出来只是为了明确意图。工具方法用 `@Tool` 声明，参数用 `@ToolParam` 补充说明，两者都在 `org.springframework.ai.tool.annotation` 包下。数据源最好指向只读账号。这个工具按业务日期做聚合，参数用预编译绑定，查询超时和行数都设了上限：
 
 ```java
 @Service
@@ -83,9 +83,9 @@ public class ReadonlyQueryTools {
 
 还要声明一个 `ToolCallbackProvider` Bean，把工具对象转换成 MCP Starter 能识别的回调，例如 `ToolCallbackProvider.from(ToolCallbacks.from(tools))`；自动配置会收集容器里的 `ToolCallback` 与 `ToolCallbackProvider`，按名字去重后注册。这里有几个容易忘的点：Spring Boot 默认日志走标准输出，会污染 JSON-RPC 流，需要把 logback 的 ConsoleAppender target 改成 `System.err` 或写入文件；工具方法里的数据访问异常不要直接把 SQL 和表结构堆栈返回给模型，在方法内捕获并记录审计日志，只给模型一句可读的失败原因。
 
-## Go：轻量单文件工具服务
+## Go：编译成单文件的小服务
 
-Go 侧可以用 `mark3labs/mcp-go`，注册工具和处理函数后直接 `ServeStdio`。下面用读取运维文档的工具演示几个安全细节：文件名白名单、符号链接解析后做目录边界检查、只读取普通文件、大小限制，以及用 `NewToolResultError` 把参数错误返回给模型自行修正。
+Go 侧可以用 `mark3labs/mcp-go`，注册工具和处理函数后直接 `ServeStdio`。读取运维文档的工具正好演示几个安全细节：文件名白名单、符号链接解析后做目录边界检查、只读取普通文件、大小限制，以及用 `NewToolResultError` 把参数错误返回给模型自行修正。
 
 ```go
 var docName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,60}\.md$`)
@@ -139,7 +139,7 @@ func readDoc(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult,
 
 注意 `filepath.Join` 本身不能防 `..`，先 Clean 再判断也不够，因为目录里可能存在指向外部的符号链接，所以这里先对根目录和目标路径都做了 `EvalSymlinks`，再比较相对路径。路径检查与真正打开文件之间仍有时间窗，安全要求更高的场景可以用 `openat` 系列系统调用在打开时校验；另外 Go 的 `fmt.Println` 同样会写标准输出，调试和审计日志必须走 `log` 包或显式写 `os.Stderr`，否则协议流立刻失效。
 
-## 错误、权限与验证方式
+## 工具错误、协议错误与权限
 
 MCP 里有两类错误，处理方式不同。参数不合法、文件不存在、查询无结果这类属于工具执行层面的问题，应该返回带 `isError` 的结果，让模型看到原因并调整下一次调用；JSON 解析失败、未知方法、请求结构不合法属于协议错误，应按 JSON-RPC 规范分别返回 `-32700`、`-32601`、`-32602` 之类的 error。把校验异常包装成协议错误会断开连接，把系统异常原样返回又可能泄露内部信息，所以处理函数里要统一收口。
 

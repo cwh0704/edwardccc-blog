@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/flink-vs-spark-streaming.svg
 ---
 
-做实时指标选型时经常听到两种意见：一种说 Spark Structured Streaming 批流一套代码，运维也熟；另一种说实时场景就该上 Flink。两边都没错，真正要看的不是热度，而是延迟目标、状态规模、事件时间语义和已有的运行体系。
+做实时指标选型时经常听到两种意见：一种说 Spark Structured Streaming 批流一套代码，运维也熟；另一种说实时场景就该上 Flink。两种说法都有各自的场景，选型时该看的是延迟目标、状态规模、事件时间语义和已有的运行体系，热度说明不了多少问题。
 
 <!-- more -->
 
@@ -18,9 +18,9 @@ cover: /img/covers/flink-vs-spark-streaming.svg
 
 Spark Streaming 的 DStream 把输入流按时间切成小批次，每批是一个 RDD，再走 Spark 的 DAG 调度。延迟大致等于批间隔加上处理时间，批间隔通常设 1 到 10 秒，压到亚秒级时调度开销占比会变得很重。Structured Streaming 把流抽象成“不断追加数据的无界表”，默认仍是微批执行模型，可以复用 Spark SQL 的 Catalyst 优化器和 DataFrame API，典型端到端延迟在百毫秒到秒级。
 
-Structured Streaming 也提供 Continuous Processing 模式，从 Spark 2.3 开始就是实验特性，延迟可以做到毫秒级，但只支持 map、filter 这类无状态操作，聚合、窗口、join 都不支持，并且只提供 at-least-once 语义，Kafka source 和 sink 之外的选择很少。也就是说，带窗口聚合的实时指标任务没法切到连续模式，只能接受微批。
+Structured Streaming 也提供 Continuous Processing 模式，从 Spark 2.3 开始就是实验特性，延迟可以做到毫秒级，但只支持 map、filter 这类无状态操作，聚合、窗口、join 都不支持，并且只提供 at-least-once 语义，Kafka source 和 sink 之外的选择很少。带窗口聚合的实时指标任务没法切到连续模式，只能接受微批。
 
-Flink 以 record-at-a-time 的方式处理事件，算子之间通过网络缓冲区流水线传递数据，延迟可以做到毫秒级到亚秒级，吞吐不够时可以用 mini-batch 之类的聚合优化换取吞吐。网络缓冲区同时提供了天然的反压：下游处理慢时缓冲区写满，反压会沿算子链一路传回 source，不需要额外机制。
+Flink 以 record-at-a-time 的方式处理事件，算子之间通过网络缓冲区流水线传递数据，延迟可以做到毫秒级到亚秒级，吞吐不够时可以用 mini-batch 之类的聚合优化换取吞吐。网络缓冲区还带来了反压：下游处理慢时缓冲区写满，反压会沿算子链一路传回 source，不需要额外机制。
 
 | 维度 | Spark Structured Streaming | Flink |
 | --- | --- | --- |
@@ -36,15 +36,15 @@ Flink 以 record-at-a-time 的方式处理事件，算子之间通过网络缓�
 
 Flink 的 watermark 由 source 按分区生成，算子取各输入通道的最小值向下游推进。窗口触发、允许迟到（allowed lateness）以及把迟到数据输出到侧输出流（side output）都控制得比较细；某个 Kafka 分区长时间没有数据时，可以用 `withIdleness` 把它排除在水位线计算之外，避免整个作业的水位线卡住。
 
-Structured Streaming 通过 `withWatermark` 定义水位线，水位线按引擎观察到的事件时间最大值减去延迟推进，只有聚合、去重这类带状态的操作才会真正使用它。晚于水位线的事件在状态操作中默认被丢弃，不再更新窗口结果，也没有 Flink 那种允许迟到的状态保留和侧输出机制。对数据质量要求高时，迟到数据需要在源端拦截，或者额外写一条流单独统计。
+Structured Streaming 通过 `withWatermark` 定义水位线，水位线按引擎观察到的事件时间最大值减去延迟推进，只有聚合、去重这类带状态的操作才会用到它。晚于水位线的事件在状态操作中默认被丢弃，不再更新窗口结果，也没有 Flink 那种允许迟到的状态保留和侧输出机制。对数据质量要求高时，迟到数据需要在源端拦截，或者额外写一条流单独统计。
 
 业务只要求分钟级窗口、乱序有限时，两者都能胜任；如果要精细处理乱序、控制窗口触发时机和分流迟到数据，Flink 的语义更完整。
 
 ## 状态与 Exactly-Once
 
-**状态**：Flink 的 Keyed State 按 key 分区保存，提供 ValueState、ListState、MapState 等结构，配 RocksDBStateBackend 时状态可以超过内存、落在本地磁盘，并开启增量 checkpoint，只上传自上次 checkpoint 以来的变更；状态大小随时间增长时可以用 StateTtlConfig 设置过期。Spark Structured Streaming 的状态存放在 checkpoint 路径下的 HDFS 兼容存储中，按 key 的哈希分区保存，状态量到几十 GB 后每次 checkpoint 和故障恢复的开销都会明显增长，需要控制状态大小或拆分作业。另外 Spark 的状态 schema、分区数（由 `spark.sql.shuffle.partitions` 决定）在重启时不能变化，否则无法从旧 checkpoint 恢复。
+Flink 的 Keyed State 按 key 分区保存，提供 ValueState、ListState、MapState 等结构，配 RocksDBStateBackend 时状态可以超过内存、落在本地磁盘，并开启增量 checkpoint，只上传自上次 checkpoint 以来的变更；状态大小随时间增长时可以用 StateTtlConfig 设置过期。Spark Structured Streaming 的状态存放在 checkpoint 路径下的 HDFS 兼容存储中，按 key 的哈希分区保存，状态量到几十 GB 后每次 checkpoint 和故障恢复的开销都会明显增长，需要控制状态大小或拆分作业。另外 Spark 的状态 schema、分区数（由 `spark.sql.shuffle.partitions` 决定）在重启时不能变化，否则无法从旧 checkpoint 恢复。
 
-**Exactly-Once**：两者的思路都是“可回放的 source + 状态快照 + 幂等或事务 sink”。Flink 依靠 checkpoint barrier 与算子状态一起做一致性快照，端到端 exactly-once 需要 sink 支持两阶段提交，或者外部系统支持幂等写入。以 Kafka sink 为例，`FlinkKafkaProducer` 的 `EXACTLY_ONCE` 语义会把事务提交绑定到 checkpoint 完成；下游消费方需要把 `isolation.level` 设为 `read_committed`，否则仍会读到未提交的消息。
+Exactly-Once 方面，两者的思路都是“可回放的 source + 状态快照 + 幂等或事务 sink”。Flink 依靠 checkpoint barrier 与算子状态一起做一致性快照，端到端 exactly-once 需要 sink 支持两阶段提交，或者外部系统支持幂等写入。以 Kafka sink 为例，`FlinkKafkaProducer` 的 `EXACTLY_ONCE` 语义会把事务提交绑定到 checkpoint 完成；下游消费方需要把 `isolation.level` 设为 `read_committed`，否则仍会读到未提交的消息。
 
 Spark Structured Streaming 通过 checkpoint 记录 offset 和状态，Kafka 的 offset 并不需要主动提交回 Kafka，故障后从 checkpoint 里的位点重新读取。`foreachBatch` 里需要自己保证一批数据重放时的幂等性，例如按主键 upsert 或写进带唯一约束的表。
 
@@ -103,13 +103,13 @@ result.writeStream
   .start()
 ```
 
-## 选型判断
+## 按延迟和状态规模选型
 
-- **选 Structured Streaming**：团队已经重度使用 Spark，离线任务、调度和监控都在同一套体系上；延迟要求是秒级到分钟级；指标以 SQL 聚合为主，希望离线口径和实时口径尽量共用同一套代码。
-- **选 Flink**：延迟要求在秒级以内；有复杂事件处理、双流 join 且状态量大、需要精细控制事件时间和乱序；或者状态规模很大、要求增量 checkpoint 和与 checkpoint 对齐的事务语义。Flink SQL 在 1.12/1.13 之后成熟度提高了很多，简单指标用 SQL 写即可。
-- **不建议新项目再用 DStream。** 这套 API 已经不再演进，新需求直接用 Structured Streaming，能复用 Catalyst 优化器，也少维护一套编程模型。
+- 团队已经重度使用 Spark，离线任务、调度和监控都在同一套体系上；延迟要求是秒级到分钟级；指标以 SQL 聚合为主，希望离线口径和实时口径尽量共用同一套代码。这种情况选 Structured Streaming。
+- 延迟要求在秒级以内；有复杂事件处理、双流 join 且状态量大、需要精细控制事件时间和乱序；或者状态规模很大、要求增量 checkpoint 与 checkpoint 对齐的事务语义。这种情况选 Flink。Flink SQL 在 1.12/1.13 之后成熟度提高了很多，简单指标用 SQL 写即可。
+- 不建议新项目再用 DStream。这套 API 已经不再演进，新需求直接用 Structured Streaming，能复用 Catalyst 优化器，也少维护一套编程模型。
 
-现实约束同样重要：Flink 虽然也能跑在 YARN 或 Kubernetes 上，但它有独立的 JobManager、TaskManager、checkpoint 存储和状态后端调优，运维门槛更高，版本升级时 savepoint 兼容性需要额外验证；Spark 则可以直接复用已有的 Spark 集群和调度体系。实时作业的 source 并行度受 Kafka 分区数限制，Flink 的 source 并行度超过分区数时会有 task 空闲。无论选哪个，把状态规模控制住、把 sink 的幂等性做扎实，比框架之争更能决定线上是否稳定。
+运维成本往往比功能对比更能左右最终决定。Flink 虽然也能跑在 YARN 或 Kubernetes 上，但它有独立的 JobManager、TaskManager、checkpoint 存储和状态后端调优，运维门槛更高，版本升级时 savepoint 兼容性需要额外验证；Spark 则可以直接复用已有的 Spark 集群和调度体系。实时作业的 source 并行度受 Kafka 分区数限制，Flink 的 source 并行度超过分区数时会有 task 空闲。无论选哪个，把状态规模控制住、把 sink 的幂等性做扎实，比框架本身的差别更能决定线上是否稳定。
 
 ## 参考文档
 

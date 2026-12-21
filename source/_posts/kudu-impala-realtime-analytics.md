@@ -11,7 +11,7 @@ tags:
 cover: /img/covers/kudu-impala-realtime-analytics.svg
 ---
 
-订单状态明细这类数据有一个典型矛盾：白天客服要按订单号查最新状态，运营又要按小时、按渠道出聚合报表。放 HBase 里按订单号点查很快，但出报表要全表扫出来在应用层算；放 Hive 里报表好写，可数据要等批量任务落分区，刚变更的订单查不到。CDH 集群里的 Kudu + Impala 就是针对这种“明细频繁更新，又要 SQL 实时分析”的场景。
+订单状态明细这类数据有一个典型矛盾：白天客服要按订单号查最新状态，运营又要按小时、按渠道出聚合报表。放 HBase 里按订单号点查很快，但出报表要全表扫出来在应用层算；放 Hive 里报表好写，可数据要等批量任务落分区，刚变更的订单查不到。CDH 集群里的 Kudu + Impala 针对的正是“明细频繁更新，又要 SQL 实时分析”这类场景。
 
 <!-- more -->
 
@@ -21,11 +21,11 @@ Kudu 是主从架构，Master 负责元数据、表位置和副本调度，Table
 
 存储层面 Kudu 常被描述为“可变随机访问”和列式扫描的结合，内部结构更接近分层 LSM。写入先进入内存中的 MemRowSet（常缩写为 MRS），它是按主键排序的行式 B-Tree，插入后立即对后续读取可见。MemRowSet 写满后刷盘变成不可变的 DiskRowSet，数据按列存成多个 CFile；Tablet 用区间树定位候选 DiskRowSet，再查每个 RowSet 的主键布隆过滤，最后在 RowSet 内定位 rowid。后续对已落盘行的更新和删除不会原地修改 CFile，而是写进内存中的 DeltaMemStore，定期刷成 DeltaFile，读的时候把基础列数据和增量记录合并；后台 compaction 再把多个 delta 合进基础数据。这个分层决定了 Kudu 的能力边界：按主键点查、更新、删除和中小范围扫描都很合适，但它不是为海量宽表全扫描而生的，大批量历史扫描的性能不如专用列存引擎。
 
-## Impala 的查询路径与元数据问题
+## Impala 的查询路径与元数据缓存
 
 Impala 的每个查询由 Coordinator 节点解析成执行计划片段，分发给各台 Impala Daemon 并行执行，直接读 HDFS 或 Kudu 上的数据块，没有 MapReduce 的作业启动和落盘开销，所以交互式延迟通常能控制在秒级。查 Kudu 表时，Impala 会把过滤条件下推到 Tablet Server，让它只返回满足条件的行和列；catalogd 负责从 Hive Metastore 收集表结构、分区和统计信息，并广播给各 Coordinator 的元数据缓存，StateStore 负责集群成员和健康状态。
 
-真正容易踩坑的是元数据缓存。Impala 不会每次查询都去问 Hive Metastore 或 Kudu Master，外部系统改了 HDFS 上的文件、分区或表结构，Impala 未必立刻知道，查询会报“表不存在”或者读不到新分区。这里要分清两条命令的职责：
+元数据缓存是最容易出错的地方。Impala 不会每次查询都去问 Hive Metastore 或 Kudu Master，外部系统改了 HDFS 上的文件、分区或表结构，Impala 未必立刻知道，查询会报“表不存在”或者读不到新分区。这里要分清两条命令的职责：
 
 - `REFRESH events`（或 `REFRESH events PARTITION (...)`）用于外部新增、删除、修改了数据文件或分区，同步重载该表的元数据并广播到所有 Coordinator，开销比全量加载小。
 - `INVALIDATE METADATA events` 用于外部执行了 `ALTER TABLE` 等表结构变更，先异步丢弃缓存元数据，下一次查询再重新加载；影响范围大，表多时不要随手执行不带表名的全局语句。
@@ -34,7 +34,7 @@ Kudu 表还有一点不同：分区的管理和数据变更由 Kudu 自己维护
 
 ## 建表、写入与查询
 
-下面的例子按天做范围分区，再对设备号做哈希分桶。范围分区让查询按时间裁剪，哈希分桶避免某一天内所有写入都落到同一个 Tablet：
+建表示例按天做范围分区，再对设备号做哈希分桶。范围分区让查询按时间裁剪，哈希分桶避免某一天内所有写入都落到同一个 Tablet：
 
 ```sql
 -- Impala 中创建 Kudu 表：主键由时间戳和设备号组成
@@ -75,7 +75,7 @@ ORDER BY peak DESC
 LIMIT 20;
 ```
 
-要注意 Kudu 的主键一旦写入就不能修改，像状态从“待支付”改成“已支付”这种变更，要么把状态放在非主键列里做更新，要么接受每次变更插一行带版本号的记录。`INSERT INTO` 和 `UPSERT INTO` 的差别也在补数时容易踩到：Impala 往 Kudu 表执行 `INSERT` 时，遇到已存在的主键会丢弃新行并给出 warning，不会报错，更不会覆盖旧行；要替换已有行必须显式用 `UPSERT INTO`，而且 `INSERT OVERWRITE` 不能用于 Kudu 表。Kudu 还依赖 WAL 和元数据目录，磁盘写入延迟直接决定提交延迟，容器或虚拟机上如果没有独立的本地盘，性能波动会很明显；Tablet Server 的内存也要预留 block cache 和写入缓冲，不然 compaction 和随机读会互相挤占。
+Kudu 的主键一旦写入就不能修改，像状态从“待支付”改成“已支付”这种变更，要么把状态放在非主键列里做更新，要么接受每次变更插一行带版本号的记录。`INSERT INTO` 和 `UPSERT INTO` 的差别也在补数时容易踩到：Impala 往 Kudu 表执行 `INSERT` 时，遇到已存在的主键会丢弃新行并给出 warning，不会报错，更不会覆盖旧行；要替换已有行必须显式用 `UPSERT INTO`，而且 `INSERT OVERWRITE` 不能用于 Kudu 表。Kudu 还依赖 WAL 和元数据目录，磁盘写入延迟直接决定提交延迟，容器或虚拟机上如果没有独立的本地盘，性能波动会很明显；Tablet Server 的内存也要预留 block cache 和写入缓冲，不然 compaction 和随机读会互相挤占。
 
 ## 和 HBase、ClickHouse 的定位区别
 

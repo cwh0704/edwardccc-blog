@@ -33,11 +33,11 @@ SELECT ctid, xmin, xmax, balance FROM t_account;
 COMMIT;
 ```
 
-另一个会话在提交前仍然看到旧版本，提交后看到新版本；想同时观察页内的新旧两条元组，可以启用 `pageinspect` 扩展，查看 `heap_page_items(get_raw_page('t_account', 0))` 里的 `t_xmin`、`t_xmax` 和 `t_ctid`。这里有两个常被追问的细节。第一，`ctid` 是物理位置，会随更新变化，不能当稳定主键使用。第二，如果更新没有修改任何带索引的列，并且当前页还有空闲空间，PostgreSQL 可以做 HOT（Heap-Only Tuple）更新：新元组和旧元组在同一个页内，索引继续指向旧元组，通过 `t_ctid` 链找到新版本，不需要插入新的索引项。这也是为什么调大 `fillfactor`（堆表默认 100）留出页面空间有时能减少索引膨胀。
+另一个会话在提交前仍然看到旧版本，提交后看到新版本；想同时观察页内的新旧两条元组，可以启用 `pageinspect` 扩展，查看 `heap_page_items(get_raw_page('t_account', 0))` 里的 `t_xmin`、`t_xmax` 和 `t_ctid`。这里有两个常被追问的细节。`ctid` 是物理位置，会随更新变化，不能当稳定主键使用。另外，如果更新没有修改任何带索引的列，并且当前页还有空闲空间，PostgreSQL 可以做 HOT（Heap-Only Tuple）更新：新元组和旧元组在同一个页内，索引继续指向旧元组，通过 `t_ctid` 链找到新版本，不需要插入新的索引项。这也是为什么调大 `fillfactor`（堆表默认 100）留出页面空间有时能减少索引膨胀。
 
-旧元组不会自己消失，需要 `VACUUM` 在确认对所有活跃快照都不可见之后回收空间。由此带来的直接问题是表膨胀：如果有一个长事务一直不提交、复制槽没有消费，或者有两阶段事务悬挂，vacuum 无法回收它们之后产生的死元组，表和索引会持续变大，查询也会变慢。长快照在 PostgreSQL 里不会撑大 undo，但会以另一种方式代价显现。
+旧元组不会自己消失，需要 `VACUUM` 在确认对所有活跃快照都不可见之后回收空间。由此带来的直接问题是表膨胀：如果有一个长事务一直不提交、复制槽没有消费，或者有两阶段事务悬挂，vacuum 无法回收它们之后产生的死元组，表和索引会持续变大，查询也会变慢。长快照在 PostgreSQL 里不会撑大 undo，但代价会以另一种方式显现出来。
 
-## 隔离级别和锁行为不是一一对应的
+## 默认隔离级别与写冲突处理
 
 两边的默认隔离级别不同，语义也有细微差别：
 
@@ -77,9 +77,9 @@ WHERE payload @> '{"type":"order_paid"}';
 
 需要提醒的是，`jsonb` 是二进制存储、键会去重并排序，写入时会解析校验，适合查询但不适合原样保留格式；只是存日志原文时，`json` 类型或直接存文本更省事。GIN 索引写入开销明显高于 B-tree，更新频繁的 JSON 列要评估写放大；`jsonb_path_ops` 对 `{"a": {}}` 这类没有叶子值的结构不建索引项，经常按空结构查询要改用默认的 `jsonb_ops`。PostgreSQL 还支持部分索引和表达式索引，按需再建。
 
-## 迁移和运维里容易踩的坑
+## 迁移前要改的 vacuum 与 SQL
 
-vacuum 配置是第一关。默认 autovacuum 的触发条件是 20% 行数变化加 50 行阈值（写入触发是 20% 加 1000 行阈值，PostgreSQL 13 及以上支持），对超大表触发偏晚，写入量大的表建议按表单独设置：
+vacuum 配置是最先要调整的。默认 autovacuum 的触发条件是 20% 行数变化加 50 行阈值（写入触发是 20% 加 1000 行阈值，PostgreSQL 13 及以上支持），对超大表触发偏晚，写入量大的表建议按表单独设置：
 
 ```sql
 ALTER TABLE t_event SET (
@@ -91,7 +91,7 @@ ALTER TABLE t_event SET (
 
 同时要监控 `pg_stat_user_tables` 中的 `n_dead_tup`、`last_autovacuum`，以及最关键的 `pg_stat_activity` 里长时间处于 `idle in transaction` 的连接；复制槽用 `pg_replication_slots` 检查是否有长期不消费的槽，两阶段事务看 `pg_prepared_xacts`。`VACUUM FULL` 会持有排他锁，业务表不要随便执行，需要在线整理空间时一般用 `pg_repack` 之类的工具，它也会在切换时短暂拿锁，要避开高峰。
 
-事务号回卷是第二关。PG 的元组事务号是 32 位循环使用的，需要 autovacuum 定期冻结老元组；如果 autovacuum 被禁用、长期存在长事务或复制槽卡住，旧的 `datfrozenxid` 年龄超过 `autovacuum_freeze_max_age`（默认 2 亿）后会强制启动防回卷 vacuum，极端情况实例会拒绝命令进入只读保护。监控每个库的 `age(datfrozenxid)` 比等报警更实际。
+事务号回卷是另一处容易忽略的问题。PG 的元组事务号是 32 位循环使用的，需要 autovacuum 定期冻结老元组；如果 autovacuum 被禁用、长期存在长事务或复制槽卡住，旧的 `datfrozenxid` 年龄超过 `autovacuum_freeze_max_age`（默认 2 亿）后会强制启动防回卷 vacuum，极端情况实例会拒绝命令进入只读保护。监控每个库的 `age(datfrozenxid)` 比等报警更实际。
 
 SQL 和连接层面的差异也要提前改：标识符不带引号时 PG 会折叠成小写，不能用反引号；`INSERT ... ON DUPLICATE KEY UPDATE` 要改成 `INSERT ... ON CONFLICT ... DO UPDATE`；`LIMIT offset, count` 改成 `LIMIT count OFFSET offset`；`IFNULL` 换成 `COALESCE`，字符串拼接用 `||`（MySQL 里 `||` 默认是逻辑或）。序列 `nextval` 和 MySQL 的 `AUTO_INCREMENT` 一样不随事务回滚，号段跳空是正常现象；`boolean` 是独立类型，不再用 `tinyint(1)` 糊弄。PG 每个连接是一个后端进程，创建成本比 MySQL 线程高，更依赖 PgBouncer 这类连接池；使用事务级连接池时要注意会话级状态、临时表、会话级 advisory lock 和预处理语句的兼容性。
 

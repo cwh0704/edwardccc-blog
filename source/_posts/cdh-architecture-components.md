@@ -20,7 +20,7 @@ CDH 把 HDFS、YARN、Hive、Spark、HBase 等组件打包成一个发行版，�
 
 Cloudera Manager 由 Server 和 Agent 两部分组成。Server 是 Web 控制台和配置管理中心，元数据存在独立的 PostgreSQL、MySQL 或 Oracle 里，对外提供 REST API；每台机器上运行的 Agent 负责心跳上报、拉起和停止本机的服务角色、汇报磁盘和网络健康状态。软件通过 Parcel 分发：打包好的二进制文件解压到 `/opt/cloudera/parcels` 下按版本并存，激活时切换软链接，再对需要更新的角色做滚动重启。Parcel 不污染操作系统的软件包管理，升级和回退相对可控。
 
-配置修改同样由 CM 统一管理。界面上保存更改后，配置先写入 CM 数据库，再执行“部署客户端配置”下发到各主机，重启受影响角色才生效。直接编辑 `/etc/hadoop/conf` 下的 XML，一方面会在下一次部署时被覆盖，另一方面 CM 会检测到配置过期并告警。临时验证可以手改，但最终一定要落到 CM 的配置项或者 Safety Valve 里，否则下次重启就“神秘失效”。
+配置修改同样由 CM 统一管理。界面上保存更改后，配置先写入 CM 数据库，再执行“部署客户端配置”下发到各主机，重启受影响角色才生效。直接编辑 `/etc/hadoop/conf` 下的 XML，下一次部署会被覆盖，同时 CM 会检测到配置过期并告警。临时验证可以手改，但最终要落到 CM 的配置项或者 Safety Valve 里，否则下次重启配置又回到旧值。
 
 典型集群会这样划分：管理节点部署 CM Server 和元数据库；主节点上分布活跃与备用的 NameNode、三个 JournalNode、三个 ZooKeeper、主备 ResourceManager、Hive Metastore 和 HBase Master；工作节点上运行 DataNode、NodeManager、RegionServer 和 Impala Daemon；另设客户端节点给提交作业的工程师使用。奇数个 JournalNode 和 ZooKeeper 是为了容忍少数节点故障，Worker 的数据盘一般做 JBOD，多块盘分别配置进 `dfs.datanode.data.dir`，靠 HDFS 多副本而不是硬件 RAID 来保证可靠性。JBOD 下某块盘坏了只会影响该盘上的副本，DataNode 不会整体下线，也比整机 RAID 更容易横向扩容。
 
@@ -42,13 +42,13 @@ yarn node -list -all
 
 计算引擎的定位要分清：Hive 基于 Metastore 和 Tez 执行批处理 SQL，稳定适合离线 ETL；Spark 适合迭代计算和复杂的批处理逻辑，数据交换尽量走内存；Impala 是常驻的 MPP 查询服务，交互式分析延迟低，但查询占用内存大，复杂 Join 或内存不足时容易失败，而且不像 MapReduce/Spark 那样天然容错，不适合长跑的批处理。几者共用同一套 Hive Metastore 时要统一管理表结构和权限，避免各引擎元数据定义不一致。
 
-HBase 适合按 RowKey 做随机读写，底层依赖 HDFS 和 ZooKeeper，写入超过内存刷写到 HFile，定期合并与分裂 Region；RowKey 设计决定数据分布，单调递增的时间戳前缀会把写入集中到最后一个 Region 形成热点，通常要加盐、哈希前缀或反转。Kafka、Flume、Sqoop、Oozie、Hue、Solr 分别承担消息、日志采集、关系库导入导出、工作流编排、可视化访问和检索，它们让平台形成闭环，但每个组件都需要独立的容量和监控规划。
+HBase 适合按 RowKey 做随机读写，底层依赖 HDFS 和 ZooKeeper，写入超过内存刷写到 HFile，定期合并与分裂 Region；RowKey 设计决定数据分布，单调递增的时间戳前缀会把写入集中到最后一个 Region 形成热点，通常要加盐、哈希前缀或反转。Kafka、Flume、Sqoop、Oozie、Hue、Solr 分别承担消息、日志采集、关系库导入导出、工作流编排、可视化访问和检索，这些组件补齐了采集、调度和检索环节，但每个都需要独立的容量和监控规划。
 
-## 资源与存储的常见问题
+## 小文件、安全模式与队列配额
 
-HDFS 的典型问题是小文件。NameNode 的内存和文件、块的数量正相关，每个文件、目录和块大约占一百多字节（随版本和实现略有差异），流式采集、频繁产生临时文件、Spark 输出分区过多都会制造大量小文件，表现为 NameNode 堆使用率只涨不降，GC 变长。解决不能只靠加大 NameNode 堆，更根本的是在写入端合并输出、按分区合理重排、对历史小文件定期做压缩合并任务。另一个高频问题是安全模式：NameNode 重启后要等 DataNode 汇报块信息，默认要等 99.9% 的块达到最小副本数、再经过 30 秒才自动退出，磁盘打满或节点不可达时可能一直卡在 safe mode。手动执行 `hdfs dfsadmin -safemode leave` 之前务必确认缺失块数量和 DataNode 状态，否则带病离开安全模式可能让上层以为数据可用。
+HDFS 的典型问题是小文件。NameNode 的内存和文件、块的数量正相关，每个文件、目录和块大约占一百多字节（随版本和实现略有差异），流式采集、频繁产生临时文件、Spark 输出分区过多都会制造大量小文件，表现为 NameNode 堆使用率只涨不降，GC 变长。解决不能只靠加大 NameNode 堆，更根本的是在写入端合并输出、按分区合理重排、对历史小文件定期做压缩合并任务。另一个高频问题是安全模式：NameNode 重启后要等 DataNode 汇报块信息，默认要等 99.9% 的块达到最小副本数、再经过 30 秒才自动退出，磁盘打满或节点不可达时可能一直卡在 safe mode。手动执行 `hdfs dfsadmin -safemode leave` 之前先确认缺失块数量和 DataNode 状态，否则带病离开安全模式可能让上层以为数据可用。
 
-YARN 队列配置不当会让作业长时间停在 ACCEPTED。Capacity Scheduler 里每个队列有容量和最大容量，同一层级的容量比例之和要凑成 100，还要关注单个用户资源上限和 ApplicationMaster 资源占比，`maximum-am-resource-percent` 默认只有 10%，并发作业多时 AM 占满配额而 Executor 申请不到资源，就会出现“作业已接受但没有 Executor”的窘境。下面是一份简化的队列划分示例，实际在 CM 中应通过 YARN 配置项或 Safety Valve 修改，而不是直接编辑被管理的 XML：
+YARN 队列配置不当会让作业长时间停在 ACCEPTED。Capacity Scheduler 里每个队列有容量和最大容量，同一层级的容量比例之和要凑成 100，还要关注单个用户资源上限和 ApplicationMaster 资源占比，`maximum-am-resource-percent` 默认只有 10%，并发作业多时 AM 占满配额而 Executor 申请不到资源，就会出现“作业已接受但没有 Executor”的窘境。看一份简化的队列划分。实际在 CM 中要写进 YARN 配置项或 Safety Valve，直接改被管理的 XML 会在部署时被覆盖：
 
 ```xml
 <configuration>
@@ -81,9 +81,9 @@ YARN 队列配置不当会让作业长时间停在 ACCEPTED。Capacity Scheduler
 
 这样白天临时查询可以借用空闲的 ETL 额度，但 etl 队列本身仍保留 60% 的保底份额。磁盘不均衡则通常来自新节点加入后的数据写入策略和大量历史目录，需要定期在低峰运行 `hdfs balancer -threshold 5`，并通过 `dfs.datanode.balance.bandwidthPerSec` 限制带宽，避免占用业务网络；如果总在个别节点写满，要检查 DataNode 的卷选择策略和是否配置了合理的保留空间。
 
-## 运维细节与选型边界
+## 节点调优与版本生命周期
 
-操作系统层面有几个常被忽略的调优点：关闭透明大页、调低 `vm.swappiness`，避免 JVM 和大数据进程出现长 GC 停顿；确认所有节点 NTP 时间同步，ZooKeeper 会话、Kerberos 票据和 HBase 都对时钟偏差敏感；按角色调高文件句柄上限，DataNode、Impala 和 HBase RegionServer 都会同时打开大量文件。示例节点可以用下面的命令检查：
+操作系统层面有几个常被忽略的调优点：关闭透明大页、调低 `vm.swappiness`，避免 JVM 和大数据进程出现长 GC 停顿；确认所有节点 NTP 时间同步，ZooKeeper 会话、Kerberos 票据和 HBase 都对时钟偏差敏感；按角色调高文件句柄上限，DataNode、Impala 和 HBase RegionServer 都会同时打开大量文件。这些项可以在节点上直接查：
 
 ```bash
 cat /sys/kernel/mm/transparent_hugepage/enabled

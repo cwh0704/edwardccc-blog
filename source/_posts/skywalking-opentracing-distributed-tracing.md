@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/skywalking-opentracing-distributed-tracing.svg
 ---
 
-一个常见的排查困境是：日志里只有几段互不关联的耗时，进入 Controller、调用下游返回、查询 Redis 返回，加起来不到 100ms，用户端却等了 1.5 秒。给服务接上 SkyWalking Agent 再压一轮，调用链会把多出来的时间定位到某次序列化或某个没打日志的远程调用上。没有 traceId 的日志像散落的拼图，链路追踪的价值也不只是画出服务拓扑，而是把一次请求的耗时拆到每个 Span 上。
+日志里几段耗时加起来不到 100ms，进入 Controller、调用下游返回、查询 Redis 返回，每一段看着都不慢，用户端却等了 1.5 秒，这是接入链路追踪前很常见的场景。给服务接上 SkyWalking Agent 再压一轮，调用链会把多出来的时间定位到某次序列化或某个没打日志的远程调用上。没有 traceId 的日志只能一段一段对时间，链路追踪除了画出服务拓扑，更实用的地方是把一次请求的耗时拆到每个 Span 上。
 
 <!-- more -->
 
@@ -18,7 +18,7 @@ cover: /img/covers/skywalking-opentracing-distributed-tracing.svg
 
 一次请求在分布式系统里经过的所有操作组成一棵 Trace 树。每个节点是一个 Span，记录操作名、开始与结束时间、标签、事件日志，以及 `traceId`、`spanId`、`parentSpanId`。Trace 把所有 Span 串起来，父子关系还原出调用顺序和耗时占比；Span 还可以标上 `span.kind`（client、server、producer、consumer），看图上就能区分是进程内计算还是跨进程调用。
 
-OpenTracing 把这些概念标准化成一组 API：`Tracer` 负责创建 Span 和注入、提取上下文，`Span` 表示一个操作，`Scope` 表示当前线程里激活的 Span，底层通常借 ThreadLocal 实现。手动埋点的写法大致如下，重点是每个 Span 必须成对 `finish`，异常也要记录，否则 Span 不会上报：
+OpenTracing 把这些概念标准化成一组 API：`Tracer` 负责创建 Span 和注入、提取上下文，`Span` 表示一个操作，`Scope` 表示当前线程里激活的 Span，底层通常借 ThreadLocal 实现。手动埋点时，每个 Span 必须成对 `finish`，异常也要记录，否则 Span 不会上报。写法很直接：
 
 ```java
 public String calculateRoute(Order order) {
@@ -79,7 +79,7 @@ Agent 还有两个限额参数容易被忽略：`agent.span_limit_per_segment` �
 </appender>
 ```
 
-有了这行 `[%tid]`，排查时可以反着来：先在链路里找到耗时异常的 Span，复制 traceId，再去日志平台过滤出这个请求的完整日志；也可以从一条报错日志出发，直接跳到对应调用链看上下文。如果日志采集链路依赖 MDC 而不是自定义 Layout，可以用 `TraceIdMDCPatternLogbackLayout` 配 `%X{tid}`，效果相同。Agent 没生效时，`%tid` 会输出 `TID: N/A`，这本身也是一个快速的健康检查信号。
+有了这行 `[%tid]`，排查时可以反着来：先在链路里找到耗时异常的 Span，复制 traceId，再去日志平台过滤出这个请求的完整日志；也可以从一条报错日志出发，直接跳到对应调用链看上下文。如果日志采集链路依赖 MDC、没有使用自定义 Layout，可以用 `TraceIdMDCPatternLogbackLayout` 配 `%X{tid}`，效果相同。Agent 没生效时，`%tid` 会输出 `TID: N/A`，这本身也是一个快速的健康检查信号。
 
 ## 链路断在哪：异步与队列
 
@@ -99,13 +99,13 @@ pool.submit(RunnableWrapper.of(() -> {
 
 还有一个常见断点是 HTTP 客户端的连接池和异步回调。比如 OkHttp 的 enqueue、Netty 的异步调用，回调执行线程和调用线程不是同一个，如果没做上下文传播，下游请求的 Span 会挂错父节点甚至独立成链。验证方法很简单：找一个经过异步线程池的接口，看链路里是否出现两条无关联的 trace，或者某一段耗时凭空消失。
 
-## 边界与取舍
+## 开销、时钟偏差与埋点顺序
 
-链路数据量随调用深度成倍增长，一个循环里每次都建 Span，或者把订单号、URL 参数原样当作操作名，很快就会把存储和查询拖垮。操作名要归一化（例如 `GET /orders/{id}`），业务 ID 放标签而不是 Span 名称；循环内的调用要么聚合，要么只对慢调用采样。Agent 的插件也不是越多越好，核心服务上可以只保留需要的插件，排除无关插件（如部分日志框架、冷门客户端），降低 CPU 和类加载开销。
+链路数据量随调用深度成倍增长，一个循环里每次都建 Span，或者把订单号、URL 参数原样当作操作名，很快就会把存储和查询拖垮。操作名要归一化（例如 `GET /orders/{id}`），业务 ID 放标签，不要塞进 Span 名称；循环内的调用要么聚合，要么只对慢调用采样。Agent 的插件也不是越多越好，核心服务上可以只保留需要的插件，排除无关插件（如部分日志框架、冷门客户端），降低 CPU 和类加载开销。
 
 跨主机时钟偏差同样会影响排障。Span 的耗时用各机器本地时钟相减，NTP 没同步时父子 Span 的时间线会对不上，甚至出现子 Span 早于父 Span 开始的情况；如果看到诡异的负耗时，先查时间同步再怀疑代码。OAP 和 Agent 的版本也尽量保持同一大版本，Agent 上报协议变了却混用旧后端，表面上数据能进来，字段缺失或聚合错误往往要到用的时候才发现。存储侧则要提前算好保留天数与索引分片，Span 的标签和日志字段越多，单条记录越胖，查询慢的时候先看是不是 Span 数量或标签基数失控。
 
-排障顺序通常可以这样走：先把 traceId 打进每一条日志、打通 HTTP 和 RPC 传播，再让 Agent 自动埋点覆盖数据库和缓存，最后只给真正的业务边界（异步任务、MQ 消费、第三方回调）补手工 Span。OpenTracing API 可以作为埋点的抽象，但不要为了“标准”重写所有代码；链路是否完整不是目的，能把一次慢请求的时间到底花在哪里说清楚才是。
+排障顺序通常可以这样走：先把 traceId 打进每一条日志、打通 HTTP 和 RPC 传播，再让 Agent 自动埋点覆盖数据库和缓存，最后只给真正的业务边界（异步任务、MQ 消费、第三方回调）补手工 Span。OpenTracing API 可以作为埋点的抽象，但不要为了“标准”重写所有代码；链路是否完整只是手段，能把一次慢请求的时间到底花在哪里说清楚才要紧。
 
 ## 参考文档
 

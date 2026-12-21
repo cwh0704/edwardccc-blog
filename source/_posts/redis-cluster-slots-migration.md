@@ -22,9 +22,9 @@ Redis Cluster 把整个键空间划分为 16384 个哈希槽，每个主节点�
 slot = CRC16(key) % 16384
 ```
 
-选 16384 而不是更大的数字，主要是为了控制心跳消息的体积：节点在 Gossip 心跳里要携带自己负责槽位的位图，16384 个槽位只占 2KB 位图；如果扩到 65536，位图会变成 8KB，集群规模变大后带宽和内存开销都不划算。16384 也意味着集群理论上最多支持 16384 个主节点，但实际部署通常建议控制在千节点以内。
+槽位数定在 16384，主要是为了控制心跳消息的体积：节点在 Gossip 心跳里要携带自己负责槽位的位图，16384 个槽位只占 2KB 位图；如果扩到 65536，位图会变成 8KB，集群规模变大后带宽和内存开销都不划算。16384 也意味着集群理论上最多支持 16384 个主节点，但实际部署通常建议控制在千节点以内。
 
-key 里如果包含 `{...}`，只对花括号之间的内容做哈希，这就是 Hash Tag。`user:{1001}:profile` 和 `order:{1001}:items` 会落在同一个槽位，用来解决需要批量操作或事务的 key 无法跨节点的问题；反过来，如果大量 key 使用同一个 tag，就会把流量挤到一个节点上，造成数据倾斜。空的花括号 `{}` 不算有效 tag，会退回对整个 key 做哈希。
+key 里如果包含 `{...}`，只对花括号之间的内容做哈希，这种写法叫 Hash Tag。`user:{1001}:profile` 和 `order:{1001}:items` 会落在同一个槽位，用来解决需要批量操作或事务的 key 无法跨节点的问题；反过来，如果大量 key 使用同一个 tag，就会把流量挤到一个节点上，造成数据倾斜。空的花括号 `{}` 不算有效 tag，会退回对整个 key 做哈希。
 
 节点之间通过集群总线端口（默认是客户端端口加 10000）交换 Gossip 消息，维护一份节点表：节点 ID、IP、端口、负责的槽位、主从关系和健康状态。新节点用 `CLUSTER MEET` 加入，槽位没有全部被覆盖时，`cluster_state` 就不是 `ok`。默认 `cluster-require-full-coverage` 是 `yes`，只要有一个槽没人负责，整个集群都会拒绝请求；如果业务能接受部分 key 不可用，可以改成 `no`，但要清楚这会让故障影响面变得更难预测。
 
@@ -38,7 +38,7 @@ key 里如果包含 `{...}`，只对花括号之间的内容做哈希，这就�
 
 ## 搭建、检查与在线迁移
 
-Redis 5 之后 `redis-cli --cluster` 已经能覆盖常见运维操作。下面都是示例地址：
+Redis 5 之后 `redis-cli --cluster` 已经能覆盖常见运维操作，命令里的地址均为示例：
 
 ```bash
 # 创建三主三从集群，--cluster-replicas 1 表示每个主节点配一个从
@@ -61,7 +61,7 @@ redis-cli -p 7000 CLUSTER NODES
 redis-cli -p 7000 CLUSTER INFO
 ```
 
-迁移一个槽大致分三步：先在源节点上把该槽设为 MIGRATING，在目标节点设为 IMPORTING；然后源节点用 `MIGRATE` 命令逐个把 key 搬过去。`MIGRATE` 内部对 key 做序列化，通过连接发给目标节点执行 `RESTORE`，收到成功确认后才删除源节点的 key，整个过程期间源节点和目标节点的事件循环都会被阻塞，大 key 会造成明显的延迟尖刺；源节点先用 `CLUSTER GETKEYSINSLOT` 拿到槽内的一批 key，再批量迁移。最后槽上的 key 搬空，通过 `SETSLOT <slot> NODE <target-id>` 把新归属通知到集群所有节点，迁移状态结束。`redis-cli --cluster reshard` 会自动循环这个流程，也支持用 `--cluster-pipeline` 控制每批迁移的 key 数量；如果只是想让槽位分布更均匀，可以用 `redis-cli --cluster rebalance`。
+迁移一个槽大致分三步：先在源节点上把该槽设为 MIGRATING，在目标节点设为 IMPORTING；然后源节点用 `MIGRATE` 命令逐个把 key 搬过去。`MIGRATE` 内部对 key 做序列化，通过连接发给目标节点执行 `RESTORE`，收到成功确认后才删除源节点的 key，整个过程期间源节点和目标节点的事件循环都会被阻塞，大 key 会造成明显的延迟尖刺；源节点先用 `CLUSTER GETKEYSINSLOT` 拿到槽内的一批 key，再批量迁移。等槽上的 key 搬空，再通过 `SETSLOT <slot> NODE <target-id>` 把新归属通知到集群所有节点，迁移状态结束。`redis-cli --cluster reshard` 会自动循环这个流程，也支持用 `--cluster-pipeline` 控制每批迁移的 key 数量；如果只是想让槽位分布更均匀，可以用 `redis-cli --cluster rebalance`。
 
 ```bash
 # 手动查看一个 key 的槽位和所属节点
@@ -73,9 +73,9 @@ redis-cli -p 7000 --scan --pattern 'order:*' | head
 redis-cli -p 7000 SCAN 0 MATCH 'order:*' COUNT 200
 ```
 
-## 客户端与运维上的边界
+## 客户端限制与运维注意点
 
-集群对命令有限制：多 key 的 `MGET`、`MSET`、`SUNION`、Lua 脚本和 `MULTI/EXEC` 事务，要求所有 key 必须在同一个槽，否则直接报 `CROSSSLOT`。这意味着用 Redis 做多 key 事务的代码迁到集群前就要改造成 Hash Tag 或业务层合并。集群只支持 0 号数据库，`SELECT` 切库不可用，所有 key 平铺在一个空间里，做隔离只能靠前缀或分实例。
+集群对命令有限制：多 key 的 `MGET`、`MSET`、`SUNION`、Lua 脚本和 `MULTI/EXEC` 事务，要求所有 key 必须在同一个槽，否则直接报 `CROSSSLOT`。用 Redis 做多 key 事务的代码迁到集群前，就要改造成 Hash Tag 或业务层合并。集群只支持 0 号数据库，`SELECT` 切库不可用，所有 key 平铺在一个空间里，做隔离只能靠前缀或分实例。
 
 客户端侧，JedisCluster 和 Lettuce 都实现了 MOVED/ASK 重定向和槽位缓存，但各自的重试次数、超时和拓扑刷新策略要确认。迁移或故障转移期间槽位映射会变，如果客户端缓存不刷新或者重定向次数上限太小，就会把 `MOVED` 异常抛到业务层。Pipeline 也要注意，同一批命令如果跨槽，客户端会按槽拆分连接，不能假设一定在一个往返里。读从节点需要在连接上发送 `READONLY`，并且接受主从异步复制带来的短暂不一致；如果业务不能接受脏读，就不要把读流量引到从节点。
 
