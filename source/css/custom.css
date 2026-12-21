@@ -343,3 +343,8 @@ html {
     letter-spacing: 0.04em;
   }
 }
+
+/* Hide the tag counter in the profile widget; keep posts and categories. */
+.widget[data-type="profile"] nav.level.is-mobile > .level-item:nth-child(3) {
+  display: none;
+}
