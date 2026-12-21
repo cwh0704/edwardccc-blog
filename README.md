@@ -37,7 +37,7 @@ npm run build       # 生成 public/
 _config.yml                站点配置（标题、URL、搜索、sitemap）
 _config.icarus.yml         主题配置（Cyberpunk、导航、组件、页脚）
 scripts/inject-custom.js   注入自定义 CSS / 本地搜索脚本
-source/_posts/             文章（Markdown，2017–2026 共 200 篇）
+source/_posts/             文章（Markdown，2017–2026 共 204 篇，含 1 篇定时发布）
 source/about/              关于页
 source/search/             本地搜索页
 source/css/custom.css      Icarus 定制样式
