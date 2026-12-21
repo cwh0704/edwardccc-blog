@@ -66,7 +66,7 @@ npx hexo new post "文章标题"
 git add . && git commit -m "post: ..." && git push
 ```
 
-推送后等待 GitHub Actions 完成即可。
+推送后等待 GitHub Actions 完成即可。发布节奏、选题排期与定时发布机制见 [WRITING-PLAN.md](WRITING-PLAN.md)。
 
 ## 部署
 

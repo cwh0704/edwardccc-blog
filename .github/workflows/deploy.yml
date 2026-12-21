@@ -3,6 +3,9 @@ name: Build and deploy
 on:
   push:
     branches: [main]
+  schedule:
+    # 22:15 Asia/Shanghai (14:15 UTC) daily: publish any post whose date has passed.
+    - cron: '15 14 * * *'
   workflow_dispatch:
 
 permissions:

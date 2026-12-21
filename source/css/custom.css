@@ -344,7 +344,7 @@ html {
   }
 }
 
-/* Show only the post counter in the profile widget. */
-.widget[data-type="profile"] nav.level.is-mobile > .level-item:not(:first-child) {
+/* Hide the counter row in the profile widget. */
+.widget[data-type="profile"] nav.level.is-mobile {
   display: none;
 }
