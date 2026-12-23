@@ -10,7 +10,6 @@ hexo.extend.filter.register('after_render:html', function (html, data) {
   const root = (this.config.root || '/').replace(/\/?$/, '/');
   const css = `<link rel="stylesheet" href="${root}css/custom.css">`;
   const js = `<script defer src="${root}js/local-search.js"></script>`;
-  const tocJs = `<script defer src="${root}js/floating-toc.js"></script>`;
 
   if (html.indexOf('/css/custom.css') === -1) {
     html = html.replace('</head>', css + '\n</head>');
@@ -28,9 +27,6 @@ hexo.extend.filter.register('after_render:html', function (html, data) {
 
   if (html.indexOf('/js/local-search.js') === -1) {
     html = html.replace('</body>', js + '\n</body>');
-  }
-  if (html.indexOf('/js/floating-toc.js') === -1) {
-    html = html.replace('</body>', tocJs + '\n</body>');
   }
   return html;
 });
