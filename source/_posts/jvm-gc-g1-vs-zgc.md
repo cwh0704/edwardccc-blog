@@ -38,14 +38,14 @@ java -Xms8g -Xmx8g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 \
 
 ## ZGC：染色指针与读屏障
 
-ZGC 从设计目标上就走另一条路：把停顿压到 10ms 以内，并且停顿时间基本不随堆大小增长，适合几十 GB 甚至更大的堆。它在 JDK 11 作为实验特性引入（JEP 333），当时只支持 Linux/x64，最大堆 4TB；JDK 14 开始支持 macOS 和 Windows，JDK 15（2020 年 9 月）转为正式产品特性（JEP 377），同时把最大堆提升到 16TB。它在当时的版本没有分代，整个堆作为一次回收周期处理。
+ZGC 从设计目标上就走另一条路：把停顿压到 10ms 以内，并且停顿时间基本不随堆大小增长，适合几十 GB 甚至更大的堆。它在 JDK 11 作为实验特性引入（JEP 333），初期只支持 Linux/x64，最大堆 4TB；JDK 13 将最大堆上限提升到 16TB，JDK 14 开始支持 macOS 和 Windows，JDK 15 转为正式产品特性（JEP 377）。在 JDK 11 与 JDK 15 中 ZGC 均未引入分代，整个堆作为一次回收周期处理。
 
 ZGC 最核心的设计是染色指针（Colored Pointer）：64 位对象引用里划出 4 位作为元数据，标记对象的回收状态（Marked0、Marked1、Remapped、Finalizable），剩下的位表示对象地址。这样 GC 不需要在对象头里额外维护标记，也能通过指针本身判断对象是否已被标记或搬移。代价是不能使用压缩指针（Compressed Oops），需要 64 位寻址；同一块物理堆还要映射到多个虚拟地址视图，用来区分不同颜色，因此堆的虚拟地址空间占用远比实际堆大。
 
 因为对象地址可能在并发标记和并发搬迁阶段变化，ZGC 在读取引用时加了读屏障（Load Barrier）：线程拿到引用后检查指针颜色，如果指向的是旧地址，就触发慢路径，在转发信息表里找到新地址、修正引用（自愈），必要时顺便完成标记。停顿只发生在根扫描等很短的阶段，绝大部分标记、搬迁都是并发的，所以堆再大，STW 停顿也只是毫秒级。反过来，读屏障作用在每一次引用读取上，吞吐量通常低于 G1 和 Parallel GC；如果业务分配速度超过并发回收速度，线程会遇到分配停顿（Allocation Stall），此时虽然 GC 停顿很短，接口延迟照样会抖。理解这一点很重要：ZGC 优化的是 GC 停顿，并不消除所有延迟抖动。
 
 ```bash
-# JDK 11：ZGC 是实验特性，需要显式解锁，且当时只支持 Linux/x64
+# JDK 11：ZGC 是实验特性，需要显式解锁，且仅支持 Linux/x64
 java -Xms16g -Xmx16g -XX:+UnlockExperimentalVMOptions -XX:+UseZGC \
   -Xlog:gc*:file=/var/log/app/zgc.log:time,uptime:filecount=3,filesize=50m \
   -jar app.jar
@@ -57,7 +57,7 @@ java -Xms16g -Xmx16g -XX:+UseZGC -Xlog:gc*:file=/var/log/app/zgc.log \
 
 ## 适用场景与选型判断
 
-| 维度 | G1 | ZGC（2020 年版本） |
+| 维度 | G1 | ZGC（JDK 15） |
 | --- | --- | --- |
 | 堆布局 | 等大 Region，分代 | 分页，无分代 |
 | 停顿目标 | 软目标，默认 200ms | 通常控制在 10ms 内，与堆大小关系小 |

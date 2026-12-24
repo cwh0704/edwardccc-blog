@@ -78,7 +78,10 @@ func (r *DemoAppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		deploy.Labels = labels
 		deploy.Spec.Replicas = &replicas
-		deploy.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
+		if deploy.CreationTimestamp.IsZero() {
+			// Selector 是不可变字段，仅在新建 Deployment 时设置
+			deploy.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
+		}
 		deploy.Spec.Template.Labels = labels
 
 		// 保留 API Server 已补全的容器字段，避免每次调谐都判定为有变更
@@ -184,11 +187,13 @@ if !controllerutil.ContainsFinalizer(&app, finalizerName) {
 	if err := r.Update(ctx, &app); err != nil {
 		return ctrl.Result{}, err
 	}
-	return ctrl.Result{}, nil
+	// 添加 finalizer 不改变 metadata.generation，挂了 GenerationChangedPredicate 时
+	// 不会收到这次 Update 事件，需显式 Requeue 才能继续创建 Deployment 等子资源
+	return ctrl.Result{Requeue: true}, nil
 }
 ```
 
-清理逻辑本身必须幂等，外部 API 超时要设置上限，权限不足或依赖服务不可用会让 finalizer 一直挂着，需要能人工移除的预案。
+清理逻辑本身必须幂等，外部 API 超时要设置上限，权限不足或依赖服务不可用会让 finalizer 一直挂着，需要能人工移除的预案。另外，写入 finalizer 只改 metadata 而不推进 `metadata.generation`，如果 `For` 上挂了 `GenerationChangedPredicate`，`r.Update` 后直接返回空结果会导致永远收不到这次更新事件、Deployment 也就不会被创建，必须显式返回 `Requeue: true` 或继续执行后续调谐逻辑。
 
 ## 状态、缓存与测试上的几个问题
 

@@ -44,6 +44,8 @@ def split_text(text: str, max_chars: int = 600, overlap: int = 80) -> list[str]:
             step = max_chars - overlap
             for i in range(0, len(piece), step):
                 chunks.append(piece[i:i + max_chars])
+                if i + max_chars >= len(piece):
+                    break
             continue
         if not buf:
             buf = piece
@@ -122,7 +124,7 @@ def rerank(question: str, candidates: list[dict], top_n: int = 5):
 ## 参考文档
 
 - [PostgreSQL 16 Documentation — Controlling Text Search](https://www.postgresql.org/docs/16/textsearch-controls.html)
-- [Elasticsearch 8.13 Reference — Reciprocal Rank Fusion](https://www.elastic.co/guide/en/elasticsearch/reference/8.13/rrf.html)
+- [Elasticsearch 8.12 Reference — Reciprocal Rank Fusion](https://www.elastic.co/guide/en/elasticsearch/reference/8.12/rrf.html)
 - [Sentence Transformers Documentation — Cross-Encoder Usage](https://www.sbert.net/docs/cross_encoder/usage/usage.html)
 - [Elasticsearch Labs — Improving Information Retrieval: Hybrid Retrieval](https://www.elastic.co/search-labs/blog/improving-information-retrieval-elastic-stack-hybrid)
 - [Microsoft Tech Community — Azure AI Search: Hybrid Retrieval and Reranking](https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/azure-ai-search-outperforming-vector-search-with-hybrid-retrieval-and-reranking/3929167)

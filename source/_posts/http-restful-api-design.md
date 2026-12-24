@@ -48,15 +48,16 @@ ETag: "list-v3"
 
 ```http
 HTTP/1.1 409 Conflict
-Content-Type: application/json; charset=utf-8
+Content-Type: application/problem+json; charset=utf-8
 
 {
+  "type": "https://api.example.com/errors/order-already-paid",
+  "title": "Order Already Paid",
+  "status": 409,
+  "detail": "订单 1001 已完成支付，不能重复支付",
+  "instance": "/api/v1/orders/1001/payments",
   "code": "ORDER_ALREADY_PAID",
-  "message": "订单已支付，不能重复支付",
-  "traceId": "a1b2c3d4e5f6",
-  "errors": [
-    { "field": "items[0].quantity", "reason": "数量必须大于 0" }
-  ]
+  "traceId": "a1b2c3d4e5f6"
 }
 ```
 

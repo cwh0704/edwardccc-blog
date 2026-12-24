@@ -32,7 +32,7 @@ Sentinel 1.7 的秒级统计落在 `ArrayMetric` 上，底层是 `LeapArray`：�
 
 流控规则里除了 QPS 和线程数两个维度，还有直接、关联、链路三种流控模式。控制效果常见的有三种：默认快速失败；Warm Up 冷启动预热，默认 `coldFactor=3`，阈值从 `count/3` 开始，在预热时长（默认 10 秒）内逐步升到 `count`，适合刚启动时缓存未热的服务；匀速排队按固定间隔放行，超时等待（默认 `maxQueueingTimeMs=500`）的请求直接拒绝。匀速排队是让调用线程 `sleep` 等名额，能保护下游，但会占用入口线程，排队时间设长了反而拖垮线程池。
 
-降级规则在 1.7 里有三种：平均 RT、异常比例、异常数量，触发后进入熔断状态，持续 `timeWindow` 秒；熔断结束时进入半开状态，放行一个探测请求，成功就闭合，失败就重新计时。
+降级规则在 1.7 里有三种：平均 RT、异常比例、异常数量。前两者默认按 1 秒窗口统计，异常数量按 1 分钟窗口统计；触发后直接进入熔断降级状态，持续 `timeWindow` 秒后自动恢复放行，不会经过半开探测阶段（使用异常数量策略时，`timeWindow` 应设得大于 60 秒，否则窗口尚未滑过可能立刻再次触发）。
 
 ```java
 // 流控：orderQuery 每秒最多 200 次，超出直接拒绝
@@ -43,17 +43,16 @@ flow.setStrategy(RuleConstant.STRATEGY_DIRECT);
 flow.setControlBehavior(RuleConstant.CONTROL_BEHAVIOR_DEFAULT);
 FlowRuleManager.loadRules(Collections.singletonList(flow));
 
-// 降级：1 秒内异常比例超过 50% 且请求数不少于 5，熔断 10 秒
+// 降级：默认 1 秒窗口内异常比例超过 50% 且请求数不少于 5，熔断 10 秒
 DegradeRule degrade = new DegradeRule("orderQuery");
 degrade.setGrade(RuleConstant.DEGRADE_GRADE_EXCEPTION_RATIO);
 degrade.setCount(0.5);
 degrade.setMinRequestAmount(5);
-degrade.setStatIntervalMs(1000);
 degrade.setTimeWindow(10);
 DegradeRuleManager.loadRules(Collections.singletonList(degrade));
 ```
 
-这里有个容易漏掉的地方：`StatisticSlot` 只有在异常穿过资源边界时才记异常。如果在方法内部 `try/catch` 后返回一个失败对象，Sentinel 会认为这次调用成功，异常比例永远是 0。要么让异常抛出去，要么用 `Tracer.trace(throwable)` 显式上报。降级规则的 `minRequestAmount` 和 `statIntervalMs` 也要一起配，保证样本量少时不会被一次偶发异常触发熔断。
+这里有个容易漏掉的地方：`StatisticSlot` 只有在异常穿过资源边界时才记异常。如果在方法内部 `try/catch` 后返回一个失败对象，Sentinel 会认为这次调用成功，异常比例永远是 0。要么让异常抛出去，要么用 `Tracer.trace(throwable)` 显式上报。异常比例和平均 RT 策略都受 `minRequestAmount`（默认 5）保护，按默认 1 秒统计窗口计算，样本量足够才会判定熔断，避免偶发异常直接打断正常流量。
 
 热点参数限流用 `ParamFlowRule`，按参数下标单独设定阈值，还能通过 `paramFlowItemList` 给某些热点值配置更低或更高的阈值。调用入口需要把参数传进统计链路，例如 `SphU.entry("orderQuery", EntryType.IN, 1, userId)`；`exit` 时也要带同样的参数 `entry.exit(1, userId)`，否则统计会对不上。1.6 起内部改用令牌桶加 LRU 缓存保存每个参数值的令牌计数，容量有限（每个参数索引默认按 4000 乘以统计窗口秒数，整体有上限），基数特别大时旧值会被淘汰，统计会失真。参数例外项和集群流控只支持基本类型和字符串，传对象时按对象的相等性做键，最好在入口就传 `userId`、`skuId` 这类标量。
 

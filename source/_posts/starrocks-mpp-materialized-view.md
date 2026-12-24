@@ -42,7 +42,7 @@ PROPERTIES ("replication_num" = "3");
 
 CREATE MATERIALIZED VIEW mv_category_daily
 DISTRIBUTED BY HASH(category_id) BUCKETS 4
-REFRESH SCHEDULE EVERY (INTERVAL 10 MINUTE)
+REFRESH ASYNC EVERY (INTERVAL 10 MINUTE)
 PROPERTIES ("query_rewrite_consistency" = "checked")
 AS
 SELECT dt, category_id, COUNT(*) AS order_cnt, SUM(amount) AS gmv
@@ -50,7 +50,7 @@ FROM dws_order_detail
 GROUP BY dt, category_id;
 ```
 
-`REFRESH ASYNC EVERY (...)` 是旧写法，新版本仍兼容，但 `SHOW CREATE MATERIALIZED VIEW` 会统一显示为 `REFRESH SCHEDULE EVERY`。创建时如果不指定刷新方式，默认是 `MANUAL`；指定 `IMMEDIATE` 会在创建后立即刷新一次，否则等第一次调度。写完可以用 `REFRESH MATERIALIZED VIEW mv_category_daily;` 手动刷新，需要等刷新完成再继续的场景可以用 `WITH SYNC MODE`。之后对原始查询执行 `EXPLAIN`，计划里如果出现对 `mv_category_daily` 的扫描，说明透明改写生效了。
+`REFRESH ASYNC EVERY (INTERVAL 10 MINUTE)` 表示按 10 分钟间隔定时异步刷新；创建时如果不指定刷新策略，`refresh_scheme` 默认是 `MANUAL`，而刷新时机（`refresh_moment`）默认是 `IMMEDIATE`（创建后立即刷新一次），显式指定 `DEFERRED` 才会推迟到首次调度或手动触发。写完可以用 `REFRESH MATERIALIZED VIEW mv_category_daily;` 手动刷新，需要等刷新完成再继续的场景可以用 `WITH SYNC MODE`。之后对原始查询执行 `EXPLAIN`，计划里如果出现对 `mv_category_daily` 的扫描，说明透明改写生效了。
 
 改写没命中时，先别急着认定视图白建了。最常见的原因是数据一致性检查：`query_rewrite_consistency` 默认值是 `checked`，只有物化视图数据和基表一致时才会被用于改写；如果基表一直在变而视图按 10 分钟定时刷新，刷新窗口内查询可能被排除。可以按业务容忍度设置 `mv_rewrite_staleness_second`，或者在基表变更不频繁的表上再启用改写。另一类原因在查询本身：多了视图没覆盖的列、过滤条件对列做了函数包裹，或者聚合表达式对不上。StarRocks 3.3 起可以在视图属性里设置 `enable_query_rewrite` 控制是否允许用于改写，但语义匹配仍受 SPJG 形式限制；基于 JDBC Catalog 的异步物化视图不支持查询改写，基于外部 Catalog 的改写也不保证强一致，这些边界要提前确认。视图元数据和系统视图里可以查上次刷新状态和刷新耗时，排查时先看这两项。
 

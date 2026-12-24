@@ -66,25 +66,25 @@ curl -s http://127.0.0.1:11434/v1/chat/completions \
 
 ## llama.cpp：需要掌控参数时直接用它
 
-如果要自己指定量化、控制 GPU 卸载层数、看详细的 token 速度，直接使用 llama.cpp 的 `llama-server` 更合适。先用 CMake 构建，有 NVIDIA 显卡时打开 CUDA 后端，然后启动服务：
+如果要自己指定量化、控制 GPU 卸载层数、看详细的 token 速度，直接使用 llama.cpp 的 `server` 更合适。先用 CMake 构建，有 NVIDIA 显卡时打开 CUDA 后端，然后启动服务：
 
 ```bash
-cmake -B build -DGGML_CUDA=ON
+cmake -B build -DLLAMA_CUDA=ON
 cmake --build build -j
 
 # 二进制路径与部分参数名会随版本变化，用 --help 确认
-./build/bin/llama-server \
+./build/bin/server \
   -m models/qwen1.5-7b-chat-q4_k_m.gguf \
   -c 8192 -ngl 99 -t 8 --flash-attn \
   --host 127.0.0.1 --port 8080
 ```
 
-`-c` 是上下文长度，`-ngl` 是卸载到 GPU 的层数，99 表示全部尝试放到显存，`-t` 是 CPU 线程数，一般设成物理核数，`--flash-attn` 在支持的 GPU 上能减少 KV 显存占用并加速长上下文注意力。`llama-server` 同样提供 OpenAI 风格的 `/v1/chat/completions` 接口，用 `curl` 或 SDK 都能接；需要注意 `-c` 是总的上下文预算，如果通过 `--parallel` 开多个并发槽位，每个请求能分到的窗口会变小，要按并发数留足余量。接入前还要确认 GGUF 里的对话模板和实际模型匹配，直接用 `/completion` 裸接口时模型不会自动套模板。
+`-c` 是上下文长度，`-ngl` 是卸载到 GPU 的层数，99 表示全部尝试放到显存，`-t` 是 CPU 线程数，一般设成物理核数，`--flash-attn` 在支持的 GPU 上能减少 KV 显存占用并加速长上下文注意力。`server` 同样提供 OpenAI 风格的 `/v1/chat/completions` 接口，用 `curl` 或 SDK 都能接；需要注意 `-c` 是总的上下文预算，如果通过 `--parallel` 开多个并发槽位，每个请求能分到的窗口会变小，要按并发数留足余量。接入前还要确认 GGUF 里的对话模板和实际模型匹配，直接用 `/completion` 裸接口时模型不会自动套模板。
 
-需要自己量化时，用 `llama-quantize` 把 F16 的 GGUF 转成 Q4_K_M、Q5_K_M 等格式；测速度可以用仓库里的 `llama-bench`，它会把 prompt 处理和生成速度分开报告，比肉眼看生成过程靠谱：
+需要自己量化时，用 `quantize` 把 F16 的 GGUF 转成 Q4_K_M、Q5_K_M 等格式；测速度可以用仓库里的 `llama-bench`，它会把 prompt 处理和生成速度分开报告，比肉眼看生成过程靠谱：
 
 ```bash
-./build/bin/llama-quantize models/Qwen1.5-7B-Chat-f16.gguf \
+./build/bin/quantize models/Qwen1.5-7B-Chat-f16.gguf \
   models/qwen1.5-7b-chat-q4_k_m.gguf Q4_K_M
 
 ./build/bin/llama-bench -m models/qwen1.5-7b-chat-q4_k_m.gguf \

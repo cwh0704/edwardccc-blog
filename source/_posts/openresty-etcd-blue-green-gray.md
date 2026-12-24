@@ -36,7 +36,7 @@ cover: /img/covers/openresty-etcd-blue-green-gray.svg
 
 ## OpenResty 侧：共享字典预加载与 balancer
 
-`balancer_by_lua_block` 阶段不能用 cosocket，也不能做阻塞操作，所以请求路径上不能直接访问 etcd。常见做法是每个 worker 用 `ngx.timer.every` 定时拉取 etcd 的 v3 HTTP 接口，解析成功后写入 `lua_shared_dict`；请求时从共享字典里读取路由并选出后端地址，再调用 `ngx.balancer.set_current_peer`。共享字典不支持持久化，进程重启会清空，因此可以在 `init_by_lua_block` 里加载磁盘上的最近一次快照，避免 etcd 短暂不可用时网关裸奔。`init_by_lua_block` 只开放了日志和共享字典 API，Lua 标准库的文件读取是允许的，因为此时阻塞 master 启动没有影响；但要注意共享字典在 `HUP` reload 时不会被清空，所以加载快照前要用一个标记位判断，避免重载时用旧快照覆盖内存里更新的配置。
+`balancer_by_lua_block` 阶段不能用 cosocket，也不能做阻塞操作，所以请求路径上不能直接访问 etcd。常见做法是在单个 worker 里用 `ngx.timer.every` 定时拉取 etcd 的 v3 HTTP 接口，校验 JSON 后将原串和版本号写入 `lua_shared_dict`；请求时按版本号懒解析到 worker 本地缓存再调用 `ngx.balancer.set_current_peer`。共享字典不支持持久化，进程重启会清空，因此可以在 `init_by_lua_block` 里加载磁盘上的最近一次快照，避免 etcd 短暂不可用时网关裸奔。`init_by_lua_block` 只开放了日志和共享字典 API，Lua 标准库的文件读取是允许的，因为此时阻塞 master 启动没有影响；但要注意共享字典在 `HUP` reload 时不会被清空，所以加载快照前要用一个标记位判断，避免重载时用旧快照覆盖内存里更新的配置。
 
 配置分成两块看。`http` 上下文里声明共享字典和同步定时器：
 
@@ -44,16 +44,19 @@ cover: /img/covers/openresty-etcd-blue-green-gray.svg
 lua_shared_dict routes 8m;
 
 init_by_lua_block {
-    -- 进程启动时从本地快照恢复最近一次可用配置；HUP reload 时共享字典仍在，不重复加载
+    -- 启动时从本地快照恢复配置；HUP reload 时共享字典仍在，不重复加载
     local cjson = require "cjson.safe"
     local routes = ngx.shared.routes
     if not routes:get("bootstrapped") then
         local f = io.open("/etc/openresty/routes.snapshot", "r")
         if f then
-            local cfg = cjson.decode(f:read("*a"))
+            local raw = f:read("*a")
             f:close()
-            if cfg then
-                routes:set("config", cfg)
+            local cfg = raw and cjson.decode(raw)
+            if cfg and cfg.rev then
+                -- shared_dict 只存标量/字符串，校验后存原串和版本号
+                routes:set("config_json", raw)
+                routes:set("rev", cfg.rev)
             end
         end
         routes:set("bootstrapped", true)
@@ -108,13 +111,23 @@ server {
 ```lua
 -- route_pick.lua 节选
 local cjson = require "cjson.safe"
-local M = {}
+local M, worker_cfg, worker_rev = {}, nil, -1
+
+local function get_config()
+    local routes = ngx.shared.routes
+    local rev = routes:get("rev")
+    if not rev then return nil end
+    if worker_cfg and worker_rev == rev then return worker_cfg end
+    local raw = routes:get("config_json")
+    local cfg = raw and cjson.decode(raw)
+    if not cfg then return nil end
+    worker_cfg, worker_rev = cfg, rev
+    return worker_cfg
+end
 
 function M.choose()
-    local cfg = ngx.shared.routes:get("config")  -- refresh 时已解析成 table 存入
-    if not cfg then
-        return nil, "empty-config"
-    end
+    local cfg = get_config()
+    if not cfg then return nil, "empty-config" end
     -- 同一个请求重试时沿用首次选定的池，避免在版本之间跳动
     local target = ngx.ctx.route_target
     if not target then
@@ -146,7 +159,7 @@ end
 return M
 ```
 
-同步模块刷新时比较 `mod_revision` 或 JSON 里的 `rev`，只有变大才覆盖共享字典并更新快照文件；拉取 etcd 的 `/v3/kv/range` 时注意请求键值是 base64 编码，响应里的 value 也要 base64 解码后再交给 `cjson`。拉取失败则保留旧配置继续服务，同时打告警日志。这样 etcd 故障时网关进入"只读旧配置"状态，业务不受影响，只是无法发布新路由。
+同步模块 `refresh` 先用 `cjson.decode` 校验并比较 `mod_revision` 或 `rev`，版本变大才将 JSON 原串写入 `config_json`、更新 `rev` 和快照文件；拉取 etcd 的 `/v3/kv/range` 时注意请求键值是 base64 编码，响应里的 value 也要 base64 解码后再交给 `cjson`。拉取失败则保留旧配置继续服务，同时打告警日志。这样 etcd 故障时网关进入"只读旧配置"状态，业务不受影响，只是无法发布新路由。
 
 ## 配置变更的原子性与回滚
 
@@ -178,7 +191,7 @@ EOF
 
 状态共享要提前设计。蓝绿之间如果 session 存在本地、上传文件落在本地磁盘、缓存 key 格式变了，切过去就会出问题。数据库结构变更要采用先兼容后清理的扩展式变更，避免新旧版本同时读写同一份数据时冲突。
 
-共享字典也不是数据库。它对所有 worker 共享，但 `get` 取出的是反序列化后的 Lua table 拷贝，配置很大时每次 `get` 都有解析开销，最好按 worker 缓存并靠版本号刷新；共享字典不持久化，快照文件必须在 master 阶段读取，且只让一个 worker 负责写快照。
+共享字典也不是数据库。`lua_shared_dict` 只支持数字、布尔和字符串等原始标量，不能直接存 Lua table；把校验后的 JSON 原串和版本号写进共享字典，由各 worker 在模块级缓存解析后的 table，请求时只比对 `rev`、变更时才 `cjson.decode` 刷新，可避免每次反序列化。共享字典不持久化，快照必须在 master 阶段读取，且只让一个 worker 写快照。
 
 同步延迟与抖动也要考虑。2 秒轮询意味着切换有秒级延迟，watch 更及时但实现复杂，要处理断线重连和事件丢失。不同实例配置版本短暂不一致无法完全避免，所以新旧版本必须能同时处理流量。
 

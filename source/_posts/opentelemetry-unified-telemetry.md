@@ -77,7 +77,7 @@ processors:
   attributes/clean:
     actions:
       - key: http.target
-        action: delete   # 去掉高基数字段，避免指标膨胀
+        action: delete   # 仅适用于 traces/logs，去掉高基数字段
       - key: user.id
         action: delete
 
@@ -96,11 +96,12 @@ service:
       exporters: [otlp/tempo]
     metrics:
       receivers: [otlp]
-      processors: [memory_limiter, attributes/clean, batch]
+      # attributes processor 不支持 metrics；清理或改写指标属性需改用 transform 或 metricstransform
+      processors: [memory_limiter, batch]
       exporters: [prometheus]
 ```
 
-几条经验：`memory_limiter` 要排在批处理之前，`batch` 在导出器之前，配合 `spike_limit_mib` 一起算内存预算，否则高流量时先 OOM；`sending_queue` 和 `retry_on_failure` 默认就开，但队列大小和磁盘/内存占用要和预算一起调。`prometheus` exporter 是拉模型，它启动一个 HTTP 端点等 Prometheus 来抓，不是主动远端写入；需要主动推送时要用 remote write 类 exporter。另外建议在 Collector 统一补资源属性，例如用 `resource` 或 `resourcedetection` 处理器加上集群名、环境名，避免每个应用各自约定标签。
+几条经验：`memory_limiter` 要排在批处理之前，`batch` 在导出器之前，配合 `spike_limit_mib` 一起算内存预算，否则高流量时先 OOM；`sending_queue` 和 `retry_on_failure` 默认就开，但队列大小和磁盘/内存占用要和预算一起调。`attributes` processor 仅支持 `traces` 和 `logs`，放进 `metrics` 管道会在启动校验时报错，如果要清理指标属性需要改用 `transform` 或 `metricstransform` processor。`prometheus` exporter 是拉模型，它启动一个 HTTP 端点等 Prometheus 来抓，不是主动远端写入；需要主动推送时要用 remote write 类 exporter。另外建议在 Collector 统一补资源属性，例如用 `resource` 或 `resourcedetection` 处理器加上集群名、环境名，避免每个应用各自约定标签。
 
 采样是成本大头：SDK 端按比例做头部采样（head sampling）实现简单，但会随机丢掉所有慢请求和错误请求。尾部采样（tail sampling）在 Collector 里等一个 trace 的 span 收齐后，按错误、耗时阈值、服务名决定保留，看起来更合理；代价是需要所有同 trace 的 span 到达同一个 Collector 实例，单机有状态，扩展要么用负载均衡导出器按 trace_id 路由，要么只让少量网关实例做尾部采样，同时 `decision_wait` 期内要占用内存。配置大致是这样：
 

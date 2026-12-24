@@ -50,10 +50,10 @@ LIMIT 20;
 
 再考虑广播小表。大表关联小维表时，让 Spark 做 `BroadcastHashJoin`，把倾斜的大表数据按分区并行处理，完全避开按关联键重新 Shuffle。可以用 Hint `/*+ BROADCAST(dim) */` 或调 `spark.sql.autoBroadcastJoinThreshold`（默认 10MB）。Spark 3.2 的 AQE 也能在运行期根据实际数据大小把 `SortMergeJoin` 转成 `BroadcastHashJoin`，对应阈值 `spark.sql.adaptive.autoBroadcastJoinThreshold` 默认与静态阈值一致。但广播表会复制到每个 Executor，并先在 driver 端收集，超过几百 MB 就要谨慎；广播超时 `spark.sql.broadcastTimeout` 默认 300 秒，常见于 driver GC 或网络拥塞，不是把超时改大就能解决。
 
-只有前两步都不够时才上盐做两阶段处理。关联倾斜时给大表每条记录加上 `0..N-1` 的随机盐，把小表按盐值扩成 N 份，按 `(key, salt)` 关联，再做一次聚合；聚合倾斜时先按 `(key, salt)` 局部聚合，再按 `key` 汇总。盐的个数要按热点大小估算，N 太小没用，太大则小表膨胀、Shuffle 放大，最好只对确认的热点 key 加盐，其他 key 走正常路径。
+只有前两步都不够时才考虑加盐，并且要把两类场景分开处理。Join 倾斜加盐（扩维表）是给大表每条记录附带 `0..N-1` 的随机盐，把维表按盐值扩成 N 份，按 `(key, salt)` 关联后每条大表记录已唯一命中维表，不需要再做二次聚合；聚合倾斜则采用两阶段聚合，先按 `(key, salt)` 做局部聚合把热点打散，去掉盐后再按原 `key` 全局汇总。盐的个数要按热点大小估算，N 太小没用，太大则小表膨胀、Shuffle 放大，最好只对确认的热点 key 加盐，其他 key 走正常路径。
 
 ```scala
-// 示例：大表关联倾斜的两阶段加盐（Scala，Spark 3.2）
+// 示例：大表 Join 倾斜加盐（扩维表，Scala，Spark 3.2）
 import org.apache.spark.sql.functions._
 
 val saltBuckets = 64
@@ -64,15 +64,12 @@ val small = smallDimDf
   .withColumn("salt", explode(sequence(lit(0), lit(saltBuckets - 1))))
   .withColumn("join_key", concat(col("shop_id").cast("string"), lit("_"), col("salt")))
 
-val joined = big.join(small, Seq("join_key"), "left")
-  .groupBy("order_id")
-  .agg(
-    first(col("dim_name"), ignoreNulls = true).as("dim_name"),
-    sum(col("pay_amount")).as("pay_amount")
-  )
+// 维表按盐值扩容后，大表每条订单已唯一匹配维表，去掉辅助列即可，无需再按 order_id 聚合
+val joined = big.join(small.drop("shop_id", "salt"), Seq("join_key"), "left")
+  .drop("join_key", "salt")
 ```
 
-Spark 3.0 起，AQE 就能在运行期拆分 `SortMergeJoin` 和 `ShuffledHashJoin` 的倾斜分区，Spark 3.2 起 AQE 本身默认开启，`spark.sql.adaptive.skewJoin.enabled` 也默认开启。但 AQE 的倾斜处理要求倾斜分区同时超过大小阈值和倍数阈值：`skewedPartitionThresholdInBytes` 默认 256MB，`skewedPartitionFactor` 默认 5（相对分区大小中位数）；两个条件不满足时不会触发，所以小规模偏移或未达到 256MB 的热点分区仍然要靠手写拆分。AQE 还负责合并过多的小分区（`coalescePartitions.enabled` 默认开启，`advisoryPartitionSizeInBytes` 默认继承 `spark.sql.adaptive.shuffle.targetPostShuffleInputSize`，为 64MB），但它主要覆盖 Shuffle 后的 Join 和分区合并，对 `groupBy` 单 key 倾斜、自定义 `partitionBy` 写出的倾斜、以及 map 端倾斜（上游文件本身不均匀）无能为力。
+Spark 3.0 起，AQE 就能在运行期拆分 `SortMergeJoin` 的倾斜分区，对 `ShuffledHashJoin` 的倾斜拆分从 Spark 3.2 起支持；同时 Spark 3.2 起 AQE 本身默认开启，`spark.sql.adaptive.skewJoin.enabled` 也默认开启。但 AQE 的倾斜处理要求倾斜分区同时超过大小阈值和倍数阈值：`skewedPartitionThresholdInBytes` 默认 256MB，`skewedPartitionFactor` 默认 5（相对分区大小中位数）；两个条件不满足时不会触发，所以小规模偏移或未达到 256MB 的热点分区仍然要靠手写拆分。AQE 还负责合并过多的小分区（`coalescePartitions.enabled` 默认开启，`advisoryPartitionSizeInBytes` 默认继承 `spark.sql.adaptive.shuffle.targetPostShuffleInputSize`，为 64MB），但它主要覆盖 Shuffle 后的 Join 和分区合并，对 `groupBy` 单 key 倾斜、自定义 `partitionBy` 写出的倾斜、以及 map 端倾斜（上游文件本身不均匀）无能为力。
 
 ## Shuffle 与内存
 

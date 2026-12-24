@@ -18,7 +18,7 @@ cover: /img/covers/embedding-model-selection.svg
 
 向量存储的账很好算：向量条数 × 维度 × 元素字节数。以 float32 为例，100 万个分块在 1536 维下大约需要 5.7 GiB，升到 3072 维就是 11.4 GiB，还没算副本、备份和 HNSW 索引本身。HNSW 图结构本身通常没想象中那么大：`M=16` 时每个节点在底层大约有 32 条邻接记录，按 4 字节整数算也就一百多字节，相比 1536 维 float32 向量的 6 KiB 只有百分之几；大头往往在原始向量、建索引时的临时内存，以及很多人顺手塞进同一个集合里的大段原文和元数据。原文应该按 chunk id 单独存，向量库只留 id 和少量过滤字段。
 
-维度也不是完全不能降。带 Matryoshka 表示学习的模型允许在写入前截取前若干维，例如 text-embedding-3-large 可以用 `dimensions` 参数从 3072 截到 1024。但截短后向量不再保证单位长度，需要重新归一化，而且召回是不是掉点必须在自己的评测集上验证，不能把宣传里“几乎无损”的结论直接搬到自己的语料上。另一个方向是用 float16 或 int8 存储向量，有些向量库支持标量量化并在查询时用原始精度重排，但那是量化，和截维度是两件事，同样要靠离线评测兜底。
+维度也不是完全不能降。带 Matryoshka 表示学习的模型允许截取前若干维，例如 text-embedding-3-large 可以用 `dimensions` 参数从 3072 降到 1024；调用 OpenAI API 传 `dimensions` 时，服务端在返回前已经完成 L2 归一化，而如果在本地对完整向量手动切片截断（如 `v[:1024]`），向量不再保证单位长度，写入或检索前必须重新做 L2 归一化。无论哪种截维方式，召回是不是掉点都必须在自己的评测集上验证，不能把宣传里“几乎无损”的结论直接搬到自己的语料上。另一个方向是用 float16 或 int8 存储向量，有些向量库支持标量量化并在查询时用原始精度重排，但那是量化，和截维度是两件事，同样要靠离线评测兜底。
 
 | 模型（2024 年初常见） | 维度 | 最大输入 token | 备注 |
 | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ def embed_in_batches(texts, model="text-embedding-3-large", dimensions=1024, bat
         # 响应按 index 对齐输入顺序，不要假设 data 数组的顺序与请求一致
         for item in sorted(resp.data, key=lambda x: x.index):
             v = np.asarray(item.embedding, dtype=np.float32)
-            # 截短维度后向量不再保证单位长度，余弦检索前要统一归一化
+            # OpenAI 传 dimensions 时服务端已完成 L2 归一化；此处统一归一化以兼容本地手动截断（如 v[:1024]）的 Matryoshka 向量
             vectors.append(v / np.linalg.norm(v))
     return np.vstack(vectors)
 ```

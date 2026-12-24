@@ -117,7 +117,7 @@ Spark 要分清几条访问路径，这是多租户隔离里最容易漏的地�
 
 认证和授权解决“能不能看”，资源隔离解决“会不会挤爆别人”。YARN 用 Capacity 或 Fair 调度器按租户分队列，配置容量、最大容量和提交 ACL，提交任务时用 `--queue` 指定队列；Capacity 调度器里还要关注单用户资源限制，例如 `minimum-user-limit-percent` 和 `user-limit-factor`，避免队列里一个账号把资源吃光。
 
-CDH 6.x 里 Ranger 的审计一般写入 Solr，审计量大时要配置保留期和清理任务，否则审计存储会先成为瓶颈。
+在基于 Hadoop + Ranger（如 HDP 或 CDP 7.x）的集群里，Ranger 的审计一般写入 Solr（CDH 6.x 时代默认配套的授权组件是 Sentry，升级到 CDP 7.x 后才统一到 Ranger）；审计量大时要配置保留期和清理任务，否则审计存储会先成为瓶颈。
 
 ## 启用顺序与容易漏配的地方
 

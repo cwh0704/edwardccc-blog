@@ -73,9 +73,8 @@ public Product getProduct(long id) {
     }
     String lockKey = "lock:" + key;
     String token = UUID.randomUUID().toString();
-    SetParams params = new SetParams().nx().px(3000);
     for (int i = 0; i < 3; i++) {
-        if ("OK".equals(jedis.set(lockKey, token, params))) {
+        if ("OK".equals(jedis.set(lockKey, token, "NX", "PX", 3000))) {
             try {
                 json = jedis.get(key);              // 拿锁后双重检查
                 if (json != null) {
@@ -105,7 +104,7 @@ public Product getProduct(long id) {
 }
 ```
 
-这里的锁用 `SET key value NX PX` 一次原子地完成加锁和设置过期时间。老写法先 `SETNX` 再 `EXPIRE`，两步之间进程崩溃就会留下永不过期的锁。释放锁时直接 `DEL` 也有隐患：业务执行超过锁租期后，其他线程可能已经拿到新锁，原线程执行完会把别人的锁删掉，所以 value 要放唯一随机串，释放时用 Lua 脚本比较并删除。锁的租期要结合业务耗时评估，不能太长也不能短到频繁被抢占。
+这里的锁在 Jedis 2.9 中通过 `jedis.set(key, value, "NX", "PX", 3000)` 对应 Redis 的 `SET key value NX PX` 命令，一次原子地完成加锁和设置过期时间。老写法先 `SETNX` 再 `EXPIRE`，两步之间进程崩溃就会留下永不过期的锁。释放锁时直接 `DEL` 也有隐患：业务执行超过锁租期后，其他线程可能已经拿到新锁，原线程执行完会把别人的锁删掉，所以 value 要放唯一随机串，释放时用 Lua 脚本比较并删除。锁的租期要结合业务耗时评估，不能太长也不能短到频繁被抢占。
 
 ## 过期回收、内存淘汰与单线程模型
 

@@ -74,7 +74,7 @@ String resp = restTemplate.getForObject(
 - Ribbon 的客户端上下文是懒加载的，第一次调用某个服务名要创建上下文、拉取实例列表，首个请求会明显偏慢。可以打开 `ribbon.eager-load.enabled=true` 并列出 `ribbon.eager-load.clients` 预热。
 - Spring Cloud 里 Ribbon 的默认连接超时和读取超时都是 1000 ms，重试默认 `MaxAutoRetries=0`、`MaxAutoRetriesNextServer=1`，也就是最多换一台实例再试一次。
 - `OkToRetryOnAllOperations` 默认为 `false`：GET 请求会在读超时等错误上重试，非 GET 请求只在连接建立失败这类情况下重试。POST 并非绝对不会被重试，非幂等接口要么显式缩小重试范围，要么用业务幂等号兜底。
-- Netflix 已经把 Ribbon 转入维护状态，社区后续的替代方向是 Spring Cloud LoadBalancer；在 Greenwich 时代 Ribbon 仍是默认实现，排查问题时先看它实际加载的规则和配置。
+- Netflix 已经把 Ribbon 转入维护状态，社区后续的替代方向是 Spring Cloud LoadBalancer；在 Greenwich 版本里 Ribbon 是默认实现，排查问题时先看它实际加载的规则和配置。
 
 ## Feign：声明式 HTTP 调用
 
@@ -111,7 +111,7 @@ public class InventoryFallbackFactory implements FallbackFactory<InventoryClient
 
 ## 超时与重试怎么配
 
-超时最容易出问题的地方在于 Feign 和 Ribbon 两套配置会叠加。Feign 默认的 `Request.Options` 是连接 10 秒、读取 60 秒，调用 Ribbon 时会作为 `configOverride` 传进去，容易和 Ribbon 自己的 1 秒超时打架，出现“配了 Ribbon 超时却不生效”的现象。比较稳妥的做法是显式配置 `feign.client.config.<name>.connectTimeout` 和 `readTimeout`。Feign 自身的重试器默认不重试，重试主要来自 Ribbon。
+超时最容易出问题的地方在于 Feign 和 Ribbon 两套配置容易互相覆盖。Feign 自身的默认 `Request.Options` 是连接 10 秒、读取 60 秒，但在 `LoadBalancerFeignClient` 里默认实例不会主动覆盖 Ribbon 的 1 秒超时；只有显式配置了 `feign.client.config.<name>.connectTimeout` / `readTimeout`，或者向容器注册了自定义的 `Request.Options` Bean 时，Feign 才会把这组超时作为 `configOverride` 传给 Ribbon，导致 Ribbon 侧的超时配置失效。比较稳妥的做法是统一通过 `feign.client.config.<name>.connectTimeout` 和 `readTimeout` 维护，避免两套配置各写各的。Feign 自身的重试器默认不重试，重试主要来自 Ribbon。
 
 如果启用了 Hystrix，其命令超时默认 1000 ms，应当覆盖 Ribbon 的最大尝试时间（连接超时 + 读取超时 + 重试预算），否则内层还在重试，外层已经熔断。没有 Hystrix 时，也要保证网关超时大于服务调用超时。多层超时从外到内递减，顺序别反。
 

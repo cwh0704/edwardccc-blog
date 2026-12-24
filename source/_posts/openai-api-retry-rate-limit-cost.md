@@ -65,6 +65,9 @@ public String chat(List<Map<String, String>> messages, int maxTokens) throws Exc
                 throw new IllegalStateException("LLM failed, status=" + resp.statusCode());
             }
             sleepBeforeRetry(attempt, resp.headers().firstValue("Retry-After"), deadlineNanos);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
         } catch (IOException e) { // 包含 HttpTimeoutException 和连接失败
             if (attempt >= maxAttempts) throw e;
             sleepBeforeRetry(attempt, Optional.empty(), deadlineNanos);
@@ -86,14 +89,19 @@ private void sleepBeforeRetry(int attempt, Optional<String> retryAfter, long dea
     if (retryAfter.isPresent() && retryAfter.get().trim().matches("\\d+")) {
         delayMs = Math.min(30_000L, Long.parseLong(retryAfter.get().trim()) * 1000L);
     } else {
-        long ceiling = Math.min(8_000L, 500L << (attempt - 1)); // 0.5s, 1s, 2s, 4s, 8s
+        long ceiling = Math.min(8_000L, 500L << Math.min(attempt - 1, 10)); // 0.5s, 1s, 2s, 4s, 8s
         // full jitter：在 [0, ceiling] 内均匀取值，避免多个实例同时重试
         delayMs = ThreadLocalRandom.current().nextLong(ceiling + 1);
     }
-    if (System.nanoTime() + delayMs * 1_000_000L > deadlineNanos) {
+    if (deadlineNanos - System.nanoTime() < delayMs * 1_000_000L) {
         throw new IllegalStateException("retry delay exceeds request budget");
     }
-    Thread.sleep(delayMs);
+    try {
+        Thread.sleep(delayMs);
+    } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw e;
+    }
 }
 ```
 

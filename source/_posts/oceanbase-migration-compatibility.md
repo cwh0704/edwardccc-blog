@@ -106,7 +106,7 @@ WHERE order_id >= 100000 AND order_id < 200000;
 
 ## 参考文档
 
-- [OceanBase Database V4.4 Documentation — Compatibility Modes](https://docs.oceanbase.com/oceanbase-database/V4.4.2-compatibility-mode)
+- [OceanBase Database V4.3 Documentation — Compatibility Modes](https://docs.oceanbase.com/oceanbase-database/V4.3.1-compatibility-mode)
 - [OceanBase Migration Service — Data Migration Overview](https://docs.oceanbase.com/oms/data-migration-overview)
 - [OMS Documentation — Migrate Data from MySQL to OceanBase MySQL Mode](https://docs.oceanbase.com/oms/migrate-data-from-mysql-to-obmysql)
 - [OMS Documentation — Migrate Data from Oracle to OceanBase Oracle Mode](https://docs.oceanbase.com/oms/migrate-data-from-oracle-to-oboracle)

@@ -35,7 +35,7 @@ Hive 把表映射为 HDFS 目录，表的元数据（列、类型、分区、存
 
 ORC（Optimized Row Columnar）是 Hive 里最常用的列式格式。一个 ORC 文件以 `ORC` 魔数开头，主体由若干 stripe 组成，文件尾部依次是元数据、footer 和 postscript：footer 记录所有 stripe 的偏移、行数和每列的 count/min/max/sum 统计，postscript 不压缩，保存压缩算法和 footer 长度等读取入口信息，所以读 ORC 实际上是从文件尾部往前解析。每个 stripe 内部依次是索引流、按列组织的数据流和 stripe footer；同一列的值连续存放，查询只读涉及的列，压缩率也高。
 
-ORC 为过滤提供了多层帮助。每个 stripe 的索引流里包含每列的 row group 索引，默认每 10000 行（`orc.row.index.stride`）记录一次行位置和该行组的 min/max；数据流本身按压缩块切分，满足条件的块可以不完整解压；对高基数列还可以通过 `orc.bloom.filter.columns` 开启 Bloom Filter（误判率由 `orc.bloom.filter.fpp` 控制），跳过 min/max 无法区分但实际不匹配的行组。配合 Hive 谓词下推，扫描阶段可以直接跳过不满足条件的 stripe 和 row group。每列还会按类型选择编码：整型常用 RLE 或增量编码，字符串基数低时用字典编码、基数高时退回直接编码，浮点用 Gorilla 之类的编码。压缩默认使用 ZLIB（`orc.compress` 可选 NONE、ZLIB、SNAPPY 等），SNAPPY 解压更快、压缩率略低，可以按 CPU 和存储的权衡选择；默认 stripe 大小 64MB，stripe 太小会增加打开文件的开销，太大则影响并行度和行组裁剪的收益。
+ORC 为过滤提供了多层帮助。每个 stripe 的索引流里包含每列的 row group 索引，默认每 10000 行（`orc.row.index.stride`）记录一次行位置和该行组的 min/max；数据流本身按压缩块切分，满足条件的块可以不完整解压；对高基数列还可以通过 `orc.bloom.filter.columns` 开启 Bloom Filter（误判率由 `orc.bloom.filter.fpp` 控制），跳过 min/max 无法区分但实际不匹配的行组。配合 Hive 谓词下推，扫描阶段可以直接跳过不满足条件的 stripe 和 row group。每列还会按类型选择编码：整型常用 RLE 或增量编码，字符串基数低时用字典编码、基数高时退回直接编码，浮点列在 ORC v1 中则直接按 IEEE 754 原始小端字节存储，再交由外层压缩块压缩。压缩默认使用 ZLIB（`orc.compress` 可选 NONE、ZLIB、SNAPPY 等），SNAPPY 解压更快、压缩率略低，可以按 CPU 和存储的权衡选择；默认 stripe 大小 64MB，stripe 太小会增加打开文件的开销，太大则影响并行度和行组裁剪的收益。
 
 列式格式与 `hive.vectorized.execution.enabled` 向量化执行结合，能一次处理一批 1024 行，降低 JVM 分支预测失败和对象装箱开销。向量化默认值随版本变化：Hive 2.x 默认关闭、需要显式打开，Hive 3.0 起默认开启，并且要求表是 ORC 格式、列类型在支持列表里，遇到不支持的类型会回退到逐行执行。
 

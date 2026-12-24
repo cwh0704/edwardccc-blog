@@ -28,7 +28,7 @@ cover: /img/covers/llm-observability-token-latency-cost.svg
 | retry_count、error_type | 暴露隐藏的重试成本与流中断 |
 | tool_call_count、price_version | Agent 场景统计与价格表版本 |
 
-OpenTelemetry 在 GenAI 方向有一套语义约定，2024 年上半年还处在实验阶段，字段名在不同版本之间改过。输入、输出 token 的常用属性现在写成 `gen_ai.usage.input_tokens` 和 `gen_ai.usage.output_tokens`，更早的约定里叫 `prompt_tokens`、`completion_tokens`，span 名称和 `gen_ai.system` 之类的属性也调整过。接入时要么锁定语义约定版本，要么先统一用一套自己的 `llm.*` 属性，再在采集侧做映射，别让业务代码直接依赖实验字段名。还要明确一条底线：默认不记录完整 prompt 和回答，里面可能有手机号、地址、合同内容；需要排查时走脱敏后的调试开关，并设置保留期限和访问权限。失败、限流和流式中断的请求同样要带这些维度，不能只在成功路径埋点。
+OpenTelemetry 在 GenAI 方向有一套语义约定，2024 年上半年仍处在实验草案阶段，字段名还在演进中。当前草案里输入、输出 token 的属性写作 `gen_ai.usage.prompt_tokens` 和 `gen_ai.usage.completion_tokens`，span 名称和 `gen_ai.system` 等属性后续仍可能调整。接入时要么锁定语义约定版本，要么先统一用一套自己的 `llm.*` 属性，再在采集侧做映射，别让业务代码直接依赖实验字段名。还要明确一条底线：默认不记录完整 prompt 和回答，里面可能有手机号、地址、合同内容；需要排查时走脱敏后的调试开关，并设置保留期限和访问权限。失败、限流和流式中断的请求同样要带这些维度，不能只在成功路径埋点。
 
 ## 用 OpenTelemetry 包住流式调用
 
@@ -51,6 +51,7 @@ def chat_stream(client, model, messages, prompt_version, feature, count_tokens):
     first_at = last_at = None
     text, finish_reason = "", None
     usage_in = usage_out = None
+    est_in_tokens = sum(count_tokens(m.get("content", "") or "") for m in messages)
     with tracer.start_as_current_span("llm.chat") as span:
         span.set_attributes({
             "gen_ai.request.model": model,
@@ -81,16 +82,18 @@ def chat_stream(client, model, messages, prompt_version, feature, count_tokens):
                 last_at = now
             if choice.finish_reason:
                 finish_reason = choice.finish_reason
-        out_tokens = usage_out
-        if out_tokens is None:
-            # 流中断或接口未返回 usage，只能用本地 tokenizer 估算
-            out_tokens = count_tokens(text)
+        in_tokens, out_tokens = usage_in, usage_out
+        if in_tokens is None or out_tokens is None:
+            # 流中断或接口未返回 usage，输入和输出均用本地 tokenizer 估算兜底
+            if in_tokens is None:
+                in_tokens = est_in_tokens
+            if out_tokens is None:
+                out_tokens = count_tokens(text)
             span.set_attribute("llm.usage_estimated", True)
-        if usage_in is not None:
-            token_counter.add(usage_in, {"model": model, "feature": feature, "direction": "input"})
-            span.set_attribute("gen_ai.usage.input_tokens", usage_in)
+        token_counter.add(in_tokens, {"model": model, "feature": feature, "direction": "input"})
+        span.set_attribute("gen_ai.usage.prompt_tokens", in_tokens)
         token_counter.add(out_tokens, {"model": model, "feature": feature, "direction": "output"})
-        span.set_attribute("gen_ai.usage.output_tokens", out_tokens)
+        span.set_attribute("gen_ai.usage.completion_tokens", out_tokens)
         span.set_attribute("llm.finish_reason", finish_reason or "unknown")
         if first_at and last_at and out_tokens > 1:
             tpot_hist.record((last_at - first_at) * 1000 / (out_tokens - 1),
@@ -123,9 +126,9 @@ location /v1/ {
 
 ## 成本归因与告警
 
-成本计算看起来简单：`输入 token × 输入单价 + 输出 token × 输出单价`。难的是输出单价通常比输入高不少、不同模型价格差异大、价格表会调整、汇率会变，而且重试和失败请求同样计费；部分供应商对缓存命中的输入 token 有折扣，价格表最好能按 token 类型拆开，至少区分输入、输出和缓存读。更稳妥的做法是把价格表做成带生效日期的配置，请求上记录 `price_version`，网关按 token 实时算一份估算成本写进结构化日志，离线数仓再按日聚合到 feature、租户和模型维度。这样某次 Prompt 改动让平均输入 token 翻倍，或者某个功能开始疯狂重试，都能在日成本上直接看出来。
+成本计算看起来简单：`输入 token × 输入单价 + 输出 token × 输出单价`。难的是输出单价通常比输入高不少、不同模型与上下文档位价格差异大、价格表会调整、汇率会变，而且重试和失败请求同样计费，价格表最好按模型版本、输入和输出分别维护。更稳妥的做法是把价格表做成带生效日期的配置，请求上记录 `price_version`，网关按 token 实时算一份估算成本写进结构化日志，离线数仓再按日聚合到 feature、租户和模型维度。这样某次 Prompt 改动让平均输入 token 翻倍，或者某个功能开始疯狂重试，都能在日成本上直接看出来。
 
-看板分两层：延迟层看 TTFT、TPOT 和端到端耗时的 p50、p95、p99，按 feature 和模型拆分；质量与成本层看每请求平均 token、`finish_reason=length` 占比、重试率、错误率、每日成本和缓存命中情况（如果有）。告警阈值不宜只设绝对延迟，还要看相对突增，比如某个 feature 的 P95 TTFT 一小时内翻倍、`length` 截断比例突然升高、日成本超出近七天均值的某个比例。链路追踪采用抽样：正常请求抽 5% 到 10%，错误请求、超时请求和慢请求全量保留，可以用尾部采样实现，同时把 trace 和指标的 exemplar 关联起来，点开异常指标能跳到具体 trace。
+看板分两层：延迟层看 TTFT、TPOT 和端到端耗时的 p50、p95、p99，按 feature 和模型拆分；质量与成本层看每请求平均 token、`finish_reason=length` 占比、重试率、错误率和每日成本。告警阈值不宜只设绝对延迟，还要看相对突增，比如某个 feature 的 P95 TTFT 一小时内翻倍、`length` 截断比例突然升高、日成本超出近七天均值的某个比例。链路追踪采用抽样：正常请求抽 5% 到 10%，错误请求、超时请求和慢请求全量保留，可以用尾部采样实现，同时把 trace 和指标的 exemplar 关联起来，点开异常指标能跳到具体 trace。
 
 ## 几个容易漏掉的埋点细节
 
@@ -135,13 +138,13 @@ location /v1/ {
 - 记录完整消息时采用白名单脱敏，字段加密存储并设置过期时间；不要把 prompt 文本拼进 span 名称，既增大存储又可能泄露内容。
 - 流式响应在 HTTP 层返回 200 之后仍可能失败，异常处理和计费都要覆盖“半截流”，不能只看状态码；被截断但已经产生 token 的回答也要按实际 usage 计费。
 - 供应商返回的 usage 和本地估算可能差几个百分点，报表时要统一口径，注明数据来源和是否估算。
-- 成本数据要能对账：按供应商账单周期抽样核对网关估算，偏差大时先查价格表版本、缓存折扣和失败重试是否漏记。
+- 成本数据要能对账：按供应商账单周期抽样核对网关估算，偏差大时先查价格表版本、流中断估算偏差和失败重试是否漏记。
 
 埋点做完之后，整条链路至少应能回答四个问题：一次请求花了多少、慢在哪一段、为什么失败、输出是否完整。这几个问题答不上来，Prompt 调整、模型切换和成本控制都只能凭感觉。
 
 ## 参考文档
 
-- [OpenTelemetry GenAI Semantic Conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/README.md)
+- [OpenTelemetry GenAI Semantic Conventions](https://github.com/open-telemetry/semantic-conventions/blob/v1.26.0/docs/gen-ai/README.md)
 - [An Introduction to Observability for LLM-based Applications Using OpenTelemetry](https://opentelemetry.io/blog/2024/llm-observability/)
 - [OpenAI API Reference — Chat](https://developers.openai.com/api/reference/resources/chat)
 - [nginx ngx_http_proxy_module — proxy_buffering](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering)

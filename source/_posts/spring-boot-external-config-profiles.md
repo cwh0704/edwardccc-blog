@@ -76,7 +76,11 @@ public class PaymentProperties {
     private Duration timeout = Duration.ofSeconds(3);
     @Min(0) @Max(5)
     private int retryTimes = 2;
-    // getter / setter 省略
+
+    public Duration getTimeout() { return timeout; }
+    public void setTimeout(Duration timeout) { this.timeout = timeout; }
+    public int getRetryTimes() { return retryTimes; }
+    public void setRetryTimes(int retryTimes) { this.retryTimes = retryTimes; }
 }
 ```
 

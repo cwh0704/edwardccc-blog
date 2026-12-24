@@ -54,8 +54,7 @@ spring:
         namespace: 3f1c2a9e-6b7d-4a1e-9c2f-0d1e2f3a4b5c
         group: ORDER_GROUP
         file-extension: yaml
-        refresh:
-          enabled: true
+        refresh-enabled: true
 ```
 
 客户端的 DataID 规则是 `${spring.application.name}.${file-extension}` 和带 profile 的 `${spring.application.name}-${profile}.${file-extension}`，比如 `order-service.yaml`、`order-service-prod.yaml`。公共配置在 2.1.x 里可以用 `spring.cloud.nacos.config.shared-dataids` 配多个逗号分隔的 DataID，再用 `refreshable-dataids` 指定其中哪些支持动态刷新；也可以用 `ext-config[0].data-id`、`ext-config[0].group`、`ext-config[0].refresh` 精确控制每个扩展配置。常规约定是基础公共配置放共享配置，应用私有配置放 `order-service[-profile].yaml`。远程配置会作为高优先级属性源覆盖本地 `application.yml`，但命令行参数和环境变量通常仍有更高优先级，排查时看 `/actuator/env` 里每个键的来源最直接。
@@ -85,19 +84,19 @@ public class ConfigController {
 
 ## 命名空间、分组与灰度
 
-多环境隔离推荐用 namespace：开发、测试、预发、生产各建一个。namespace 的 ID 是一串 UUID，配置里必须填 ID 而不是控制台显示的名称，这是接入时最常见的问题；如果混用了默认的 `public` 或 `DEFAULT_GROUP`，服务和配置两边对不上就会表现为“配置没加载”。group 可以按团队或者业务线划分，同一个本应用默认配置在不同 group 里互不影响；DataID 则承载应用和 profile 维度。三个维度最好先定一套命名约定写进文档，不然环境一多很容易乱。
+多环境隔离推荐用 namespace：开发、测试、预发、生产各建一个。namespace 的 ID 是一串 UUID，配置里必须填 ID 而不是控制台显示的名称，这是接入时最常见的问题；如果混用了默认的 `public` 或 `DEFAULT_GROUP`，服务和配置两边对不上就会表现为“配置没加载”。group 可以按团队或者业务线划分，同一个应用默认配置在不同 group 里互不影响；DataID 则承载应用和 profile 维度。三个维度最好先定一套命名约定写进文档，不然环境一多很容易乱。
 
 Nacos 控制台支持配置的历史版本、回滚和 beta 灰度发布。灰度发布可以指定若干台机器 IP，只有这些客户端会拿到新配置，其他实例继续用旧值，验证没问题再全量发布。这对限流阈值和功能开关这类配置很有用，比“改完瞬间全量生效”稳得多。使用灰度时注意客户端 IP 要能被 Nacos 正确识别，容器或 NAT 环境里注册的 IP 可能和预期不一致，灰度名单要按注册到 Nacos 的地址填。
 
 ## 集群部署与版本匹配
 
-本地学习用 standalone 模式内嵌 Derby 数据库就够了，生产需要至少三节点集群并把数据落到外部 MySQL。集群模式下各节点通过 `cluster.conf` 互相发现，每行写一个 `ip:8848`；前置一个 Nginx 或 VIP 做统一入口时，除了 8848 服务端口，节点间通信的 7848 Raft 端口也要在节点之间放通，不要只开放 8848。客户端 `server-addr` 可以直接写多个地址，也可以指向统一入口。节点时间要同步（NTP），否则心跳、Raft 选举和配置变更通知都容易出问题。
+本地学习用 standalone 模式内嵌 Derby 数据库就够了，生产需要至少三节点集群并把数据落到外部 MySQL。集群模式下各节点通过 `cluster.conf` 互相发现，每行写一个 `ip:8848`；在 Nacos 1.1.4 中，节点间的 Raft 通信与客户端接入复用同一个 8848 端口，前置 Nginx 或 VIP 做统一入口时要确保各节点之间能直接互通 8848，且 `cluster.conf` 里填写节点真实内网 IP 而不是 VIP。客户端 `server-addr` 可以直接写多个地址，也可以指向统一入口。节点时间要同步（NTP），否则心跳、Raft 选举和配置变更通知都容易出问题。
 
 这个版本的 Nacos 1.1.x 还没有内置鉴权能力，不要把 8848 直接暴露到公网，放在内网并通过防火墙或反向代理限制来源；如果确实需要认证，可以在入口层加一层认证代理。另外注意连接和心跳超时参数、JVM 内存这些默认值是按中小集群设的，实例数上来后要按实际情况调整。
 
 兼容性也值得留意：Spring Cloud Alibaba 2.1.x 对应 Spring Cloud Greenwich，绑定 Spring Boot 2.1.x，不能随便把 Spring Cloud 升到其他版本线，否则自动配置和服务注册可能直接不生效。启动时配置没生效，按顺序排查：`bootstrap.yml` 是否被加载、namespace ID 和 group 是否与服务端一致、DataID 拼写是否和 `spring.application.name` 及 `file-extension` 完全匹配、当前生效的 profile 是什么。
 
-接入 Nacos 之后，注册和配置集中到一个控制台，刷新链路也短了。容易出问题的环节通常和 starter 配置无关，更多出在命名空间 ID、分组约定、集群端口和动态刷新的边界上。上线前在测试环境把这四项逐一验证，比在控制台里点出几条配置更有用。
+接入 Nacos 之后，注册和配置集中到一个控制台，刷新链路也短了。容易出问题的环节通常和 starter 配置无关，更多出在命名空间 ID、分组约定、集群节点互通和动态刷新的边界上。上线前在测试环境把这四项逐一验证，比在控制台里点出几条配置更有用。
 
 ## 参考文档
 

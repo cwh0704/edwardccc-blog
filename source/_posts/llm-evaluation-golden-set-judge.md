@@ -41,7 +41,7 @@ cover: /img/covers/llm-evaluation-golden-set-judge.svg
 import json, re
 
 JUDGE_PROMPT = """你是严格的事实评审员。请根据给定上下文判断回答是否正确。
-只输出 JSON: {"verdict": "pass"|"fail", "evidence": "...", "reason": "..."}
+只输出 JSON: {{"verdict": "pass"|"fail", "evidence": "...", "reason": "..."}}
 判定为 pass 需同时满足：
 1) 结论与上下文一致，无捏造；
 2) 未遗漏问题要求的必答项；

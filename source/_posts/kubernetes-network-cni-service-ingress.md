@@ -76,7 +76,7 @@ ingress-nginx 默认按后端列表直接把请求发给 Pod IP，不经过 kube
 
 ## 网络策略与逐层排查
 
-NetworkPolicy 由 CNI 执行，Flannel 不支持，Calico/Cilium 支持。默认所有流量都允许；一旦某个 Pod 在某个方向上被策略选中并且 `policyTypes` 包含该方向（省略时会根据是否写了 ingress/egress 规则推断），未被明确允许的流量就会被拒绝。多条策略之间是并集关系，没有优先级顺序。常见错误是只配了 ingress 策略忘了放行 DNS egress，结果 Pod 无法解析任何域名；另外策略里的端口要按容器端口匹配，命名端口需要与容器 `ports[].name` 一致。
+NetworkPolicy 由 CNI 执行，Flannel 不支持，Calico/Cilium 支持。默认所有流量都允许；一旦某个 Pod 在某个方向上被策略选中并且 `policyTypes` 包含该方向（省略时会根据是否写了 ingress/egress 规则推断），未被明确允许的流量就会被拒绝。多条策略之间是并集关系，没有优先级顺序。常见错误是策略包含 Egress 方向（`policyTypes` 含 `Egress` 或配置了 `egress` 规则）却忘了放行到 CoreDNS 的 UDP/TCP 53 端口，结果 Pod 无法解析任何域名；如果仅配置了 `Ingress` 策略，并不会影响出站 DNS 解析。另外策略里的端口要按容器端口匹配，命名端口需要与容器 `ports[].name` 一致。
 
 ```yaml
 apiVersion: networking.k8s.io/v1

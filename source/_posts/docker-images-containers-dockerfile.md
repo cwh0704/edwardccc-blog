@@ -23,8 +23,7 @@ cover: /img/covers/docker-images-containers-dockerfile.svg
 ```bash
 docker inspect demo-app --format '{{.State.Pid}}'   # 容器主进程在宿主机上的 PID
 docker stats --no-stream demo-app                   # CPU、内存用量和限制
-cat /sys/fs/cgroup/memory/memory.limit_in_bytes     # cgroup v1 下的内存上限
-cat /sys/fs/cgroup/memory.max                       # cgroup v2 下的路径
+cat /sys/fs/cgroup/memory/memory.limit_in_bytes     # 容器的 cgroup 内存上限
 ```
 
 容器的 1 号进程是启动的应用进程本身。如果 Dockerfile 用 shell 形式写 `CMD java -jar app.jar`，1 号进程会变成 `/bin/sh -c ...`，`docker stop` 发出的 SIGTERM 发给 shell，shell 不会可靠地转发给子进程，Java 进程收不到信号，只能等十秒后被 SIGKILL 强杀，优雅停机就无从谈起。另外 PID 1 还负责回收孤儿进程，应用会 fork 子进程时，建议用 exec 形式启动，或者给容器加 `--init` 由 tini 承担 PID 1 的职责。最直接的做法是让 Java 成为 PID 1，或者在脚本里写 `exec java ...`。
@@ -59,7 +58,7 @@ EXPOSE 8080
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
 ```
 
-这里的 `ENTRYPOINT` 用 shell 形式是为了让 `$JAVA_OPTS` 展开，前面加 `exec` 后 Java 会替换 shell 成为 1 号进程。也可以直接用 exec 形式启动 Java，用 `JAVA_TOOL_OPTIONS` 环境变量注入 JVM 参数，JVM 会自动读取，但启动日志会多一行 “Picked up JAVA_TOOL_OPTIONS”，排查时要留意。
+这里的 `ENTRYPOINT` 采用 exec 形式显式调用 `sh -c`，既保留了 JSON 数组写法、又借助 shell 展开 `$JAVA_OPTS`，前面的 `exec` 会让 Java 进程替换 `sh` 成为 1 号进程。如果不经由 shell、直接用 exec 形式启动 Java，可以用 `JAVA_TOOL_OPTIONS` 环境变量注入 JVM 参数，JVM 会自动读取，但启动日志会多一行 “Picked up JAVA_TOOL_OPTIONS”，排查时要留意。
 
 如果基础镜像用 Alpine，注意它基于 musl libc 而非 glibc，依赖 JNI 本地库或需要字体渲染（导出图片、生成 Excel）的应用可能缺依赖，比如 fontconfig 或 libstdc++，报错通常表现为本地库加载失败，Java 层面看不到明确异常；这类应用更适合换 `-slim` 的 Debian 基础镜像。体积还能继续压：运行阶段只拷需要的 jar，不要拷整个 `target` 目录；`apk add` 和清理缓存放同一条 `RUN` 里，跨层删除不会减小前面那层的大小；用 `docker history` 查看每层大小，用固定版本 tag 或 digest 避免基础镜像漂移。
 

@@ -60,14 +60,14 @@ func observeRequest(route, method, status string, cost time.Duration, traceID st
 OpenMetrics 文本格式里，桶的聚合计数后面跟着一条带 TraceID 的样例：
 
 ```text
-http_server_request_duration_seconds_bucket{route="/orders/{id}",le="0.5"} 1024 # {trace_id="4bf92f3577b34da6a3ce929d0e0e4736"} 0.412 1626832800.123
+http_server_request_duration_seconds_bucket{route="/orders/{id}",method="GET",status="200",le="0.5"} 1024 # {trace_id="4bf92f3577b34da6a3ce929d0e0e4736"} 0.412 1626832800.123
 ```
 
 `route` 必须用路由模板（例如 `/orders/{id}`），不能用原始路径，否则 metric 本身的标签基数先爆了。
 
 ## 从 Span 聚合出 RED 指标
 
-另一个方向是直接从链路数据生成指标。OpenTelemetry Collector 的 contrib 发行版提供了 `spanmetrics` processor（当时还是实验性组件），它在 Collector 内统计每个服务、每个 operation 的调用次数、错误数和延迟直方图，导出一组 RED（Rate、Errors、Duration）指标。好处是调用量、错误率和延迟的维度与 trace 保持一致，排查时两边口径对得上。
+另一个方向是直接从链路数据生成指标。OpenTelemetry Collector 的 contrib 发行版提供了 `spanmetrics` processor（目前仍处于实验阶段），它在 Collector 内统计每个服务、每个 operation 的调用次数、错误数和延迟直方图，导出一组 RED（Rate、Errors、Duration）指标。好处是调用量、错误率和延迟的维度与 trace 保持一致，排查时两边口径对得上。
 
 ```yaml
 receivers:

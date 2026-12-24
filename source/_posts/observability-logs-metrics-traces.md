@@ -32,13 +32,13 @@ histogram_quantile(0.99,
   sum(rate(http_server_requests_seconds_bucket[5m])) by (le, uri))
 ```
 
-这里有两个 PromQL 细节：`rate()` 在窗口内至少要两条样本，采集间隔太长或者刚启动时曲线会断点；`histogram_quantile` 基于桶做线性插值，桶边界太稀疏时 P99 只是近似值，高精度延迟要用更细的桶或者原生直方图。另外，按 `uri` 聚合前要先确认路径已被模板化（如 `/orders/{id}`），否则每个订单 ID 一条时间序列，基数问题立刻出现。
+这里有两个 PromQL 细节：`rate()` 在窗口内至少要两条样本，采集间隔太长或者刚启动时曲线会断点；`histogram_quantile` 基于桶做线性插值，桶边界太稀疏时 P99 只是近似值，对延迟精度要求高时要围绕 SLO 区间细化桶边界，或在客户端侧用 Summary 指标直接汇报分位数（代价是不能跨实例聚合）。另外，按 `uri` 聚合前要先确认路径已被模板化（如 `/orders/{id}`），否则每个订单 ID 一条时间序列，基数问题立刻出现。
 
 三类数据分工不同：指标回答有没有异常、范围多大，链路回答哪条路径慢、哪次调用错，日志留下当时的输入、堆栈和上下文。少了任何一个，排障都会缺一块拼图。
 
 ## TraceID 串联与上下文传播
 
-链路追踪能跨服务，靠的是上下文传播。现在的通用做法是 W3C Trace Context 规范，HTTP 头里带 `traceparent`，格式是 `版本-trace id-parent id-flags`，例如 `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`；其中 trace id 是 32 位十六进制、parent id（也就是当前 span id）是 16 位，flags 的最低位表示是否采样。消息队列则把上下文放进消息头。网关在请求入口创建根 span，下游服务、RPC 客户端、数据库访问各自创建子 span；如果某跳没有正确传播，链路就会断成两截。
+链路追踪能跨服务，靠的是上下文传播。现在的通用做法是 W3C Trace Context 规范，HTTP 头里带 `traceparent`，格式是 `版本-trace id-parent id-flags`，例如 `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`；其中 trace id 是 32 位十六进制，入站请求里的 `parent-id`（16 位十六进制）是上游调用方的 span id，也就是本服务这一跳的 `parentSpanId`，接收方需要为本服务生成一个新的 16 位本地 `spanId`，再把它作为下一跳出站请求的 `parent-id` 往下传递，flags 的最低位表示是否采样。消息队列则把上下文放进消息头。网关在请求入口创建根 span，下游服务、RPC 客户端、数据库访问各自创建子 span；如果某跳没有正确传播，链路就会断成两截。
 
 还要让日志和链路对上：把 traceId、spanId 写进日志的 MDC，日志平台按 traceId 一搜就能看到这条请求的全部日志。更容易出错的是异步场景：线程池复用线程后 ThreadLocal 里的上下文丢了，或者消息消费端没有从消息头恢复上下文。完整的实现交给 OpenTelemetry 或 SkyWalking 这类链路库更省心，但要确认线程池装饰、MQ 拦截器和 JDBC 探针都安装到位。一段简化代码可以说明入口如何解析并透传 traceId，完整 span 管理仍应由链路库完成：
 
@@ -52,18 +52,20 @@ public class TraceIdFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         String traceId = UUID.randomUUID().toString().replace("-", "");
-        String spanId = null;
+        String parentSpanId = null;
         String header = request.getHeader("traceparent");
         if (header != null) {
             Matcher m = TRACEPARENT.matcher(header);
-            if (m.matches() && !m.group(1).matches("0{32}")) {
+            if (m.matches() && !m.group(1).matches("0{32}") && !m.group(2).matches("0{16}")) {
                 traceId = m.group(1);
-                spanId = m.group(2);
+                parentSpanId = m.group(2);
             }
         }
+        String spanId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         MDC.put("traceId", traceId);
-        if (spanId != null) {
-            MDC.put("spanId", spanId);
+        MDC.put("spanId", spanId);
+        if (parentSpanId != null) {
+            MDC.put("parentSpanId", parentSpanId);
         }
         response.setHeader("X-Trace-Id", traceId);
         try {
@@ -71,12 +73,13 @@ public class TraceIdFilter extends OncePerRequestFilter {
         } finally {
             MDC.remove("traceId");
             MDC.remove("spanId");
+            MDC.remove("parentSpanId");
         }
     }
 }
 ```
 
-日志格式里用 `%X{traceId}`、`%X{spanId}` 输出即可；跨线程时需要用装饰器（Spring 里可用 `TaskDecorator`）把 MDC 传过去，否则异步任务里的日志查不到 traceId。服务间调用要记得把 `traceparent` 头继续往下传，响应头里的 `X-Trace-Id` 只是方便浏览器和排障人员查看，不是标准字段。
+日志格式里用 `%X{traceId}`、`%X{spanId}`（按需补上 `%X{parentSpanId}`）输出即可；跨线程时需要用装饰器（Spring 里可用 `TaskDecorator`）把 MDC 传过去，否则异步任务里的日志查不到 traceId。服务间调用要记得用本服务的 `spanId` 拼出新的 `traceparent` 头继续往下传，响应头里的 `X-Trace-Id` 只是方便浏览器和排障人员查看，不是标准字段。
 
 ## 告警分级与 SLO
 

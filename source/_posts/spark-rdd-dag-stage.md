@@ -58,7 +58,7 @@ Shuffle 要把 map 端结果写成本地临时文件，再通过网络传给 red
 
 分区太小或太多都不好，前者并行度低，后者调度开销和 Shuffle 碎片变大。RDD 的默认并行度受运行模式影响，重要作业最好显式传分区数；调整时优先在 Shuffle 之后用 `coalesce` 合并小分区，尽量别在中间随意 `repartition`。
 
-数据倾斜时，少数 key 的数据量远大于其他 key，对应 task 成为长尾，Spark UI 上表现为少数 task 耗时远超中位数。`groupByKey` 会放大这个问题；可以把热点 key 加随机前缀做两阶段聚合，或者先采样看 key 分布。Spark 3.0 的自适应查询执行（AQE，`spark.sql.adaptive.enabled` 当时默认关闭）能处理部分 SQL 倾斜 join，通过 `spark.sql.adaptive.skewJoin.enabled` 拆分倾斜分区，但 RDD 路径不受益。
+数据倾斜时，少数 key 的数据量远大于其他 key，对应 task 成为长尾，Spark UI 上表现为少数 task 耗时远超中位数。`groupByKey` 会放大这个问题；可以把热点 key 加随机前缀做两阶段聚合，或者先采样看 key 分布。Spark 3.0 的自适应查询执行（AQE，`spark.sql.adaptive.enabled` 默认关闭，需要显式开启）能处理部分 SQL 倾斜 join，通过 `spark.sql.adaptive.skewJoin.enabled` 拆分倾斜分区，但 RDD 路径不受益。
 
 `mapPartitions` 适合复用数据库连接、批量初始化资源，但一个分区对应一个迭代器，只能消费一次；失败重试会重新执行整个分区的函数，外部副作用要幂等；分区很大时一次性物化整个迭代器还会带来内存峰值。
 

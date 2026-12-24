@@ -115,16 +115,17 @@ def compact(payload: dict, limit: int = 1500) -> str:
     return json.dumps({"truncated": True, **clipped}, ensure_ascii=False)
 ```
 
-循环本身很短：调用模型，如果返回 `tool_calls`，逐个执行并把每个结果追加为对应 `tool_call_id` 的 `tool` 消息，然后继续下一轮；没有工具调用时，`content` 就是最终答案。这里顺手加了三道防护：限制最大步数和总 deadline、检测重复调用、把回填内容限制为合法 JSON 并控制长度。`parallel_tool_calls=False` 让模型一次只发起一个调用，简化了消息回填；如果开启并行调用，必须为每个 `tool_call_id` 都回填结果并保持顺序一致。
+循环本身很短：调用模型，如果返回 `tool_calls`，逐个执行并把每个结果追加为对应 `tool_call_id` 的 `tool` 消息，然后继续下一轮；没有工具调用时，`content` 就是最终答案。这里顺手加了三道防护：限制最大步数和总 deadline、检测重复调用、把回填内容限制为合法 JSON 并控制长度。模型在单轮回复里可能返回多个 `tool_calls`，循环中需要按顺序逐个执行并为每个 `tool_call_id` 回填对应的 `tool` 消息，否则下一轮请求会因缺少工具结果而报错。
 
 ```python
 import hashlib
+import os
 import time
 
 from openai import OpenAI
 
 client = OpenAI()
-MODEL = "your-model"
+MODEL = os.getenv("OPENAI_MODEL", "gpt-4-turbo")
 
 
 def run_agent(question: str, max_steps: int = 6, deadline_s: float = 20.0) -> str:
@@ -141,7 +142,7 @@ def run_agent(question: str, max_steps: int = 6, deadline_s: float = 20.0) -> st
             return "处理超时，请稍后重试或转人工"
         resp = client.chat.completions.create(
             model=MODEL, messages=messages, tools=TOOLS,
-            tool_choice="auto", parallel_tool_calls=False, temperature=0,
+            tool_choice="auto", temperature=0,
         )
         choice = resp.choices[0]
         msg = choice.message

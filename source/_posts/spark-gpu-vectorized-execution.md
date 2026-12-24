@@ -20,7 +20,7 @@ Spark 从 1.4 开始推进 Tungsten 项目，到 Spark 2.0 全阶段代码生成
 
 不过 CPU 侧的向量化更多是“批量读、批量算”，最终代码生成仍偏向逐行循环，只是循环紧凑、分支少。它已经把单机 CPU 的吞吐推得很高，也说明了另一件事：想让 GPU 接上，数据必须以列式批的形式送进显存；如果中间某个算子不认识列式接口，就会退回 CPU 行式执行，产生昂贵的格式转换和拷贝。
 
-RAPIDS Accelerator for Apache Spark 的定位是替换物理计划里的算子。Spark 3.0 起提供插件机制，加载 `com.nvidia.spark.SQLPlugin` 后，插件在逻辑优化完成、进入物理计划阶段时做列式改写，把支持的节点换成 GPU 版本，再通过 JNI 调用基于 cuDF 的算子，在 GPU 内存里完成投影、过滤、聚合、排序、Join 和 Shuffle。它不处理直接操作 RDD 的代码；不支持的表达式、UDF 或数据类型仍然留在 CPU 上执行，所以“部分加速”才是常态。RAPIDS 的发布版本与 Spark 小版本绑定较紧，升级 Spark 前要对照兼容表，例如 2024 年底的 24.12 版本对应 Spark 3.4.4 和 3.5.3。
+RAPIDS Accelerator for Apache Spark 的定位是替换物理计划里的算子。Spark 3.0 起提供插件机制，加载 `com.nvidia.spark.SQLPlugin` 后，插件在逻辑优化完成、进入物理计划阶段时做列式改写，把支持的节点换成 GPU 版本，再通过 JNI 调用基于 cuDF 的算子，在 GPU 内存里完成投影、过滤、聚合、排序、Join 和 Shuffle。它不处理直接操作 RDD 的代码；不支持的表达式、UDF 或数据类型仍然留在 CPU 上执行，所以“部分加速”才是常态。RAPIDS 的发布版本与 Spark 小版本绑定较紧，升级 Spark 前要对照兼容表，例如 24.10 版本对应 Spark 3.4 与 3.5。
 
 ## 配置与排查：先确认算子在不在 GPU
 
@@ -82,6 +82,6 @@ result.explain("formatted")
 
 - [Apache Spark 3.5.3 Documentation — SQL Performance Tuning](https://archive.apache.org/dist/spark/docs/3.5.3/sql-performance-tuning.html)
 - [Apache Spark 3.5.3 Documentation — Tuning](https://archive.apache.org/dist/spark/docs/3.5.3/tuning.html)
-- [NVIDIA Spark RAPIDS User Guide 24.12 — Overview](https://archive.docs.nvidia.com/spark-rapids/user-guide/24.12/getting-started/overview.html)
+- [NVIDIA Spark RAPIDS User Guide 24.10 — Overview](https://archive.docs.nvidia.com/spark-rapids/user-guide/24.10/getting-started/overview.html)
 - [NVIDIA Technical Blog — GPUs for ETL? Run Faster, Less Costly Workloads with RAPIDS Accelerator](https://developer.nvidia.com/blog/gpus-for-etl-run-faster-less-costly-workloads-with-nvidia-rapids-accelerator-for-apache-spark-and-databricks/)
 - [NVIDIA Technical Blog — GPUs for ETL? Optimizing ETL Architecture for Apache Spark SQL Operations](https://developer.nvidia.com/blog/gpus-for-etl-optimizing-etl-architecture-for-apache-spark-sql-operations/)

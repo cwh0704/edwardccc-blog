@@ -32,7 +32,8 @@ KV 每 token 字节数 = 2(K 和 V) × 层数 × KV 头数 × 头维度 × 每�
 def estimate_vram_gb(params_b, weight_bits, layers, kv_heads, head_dim,
                      kv_bits=16, ctx_tokens=8192, seqs=1,
                      runtime_overhead_gb=2.0):
-    weight_gb = params_b * 1e9 * (weight_bits / 8) / 1024**3 * 1.08
+    quant_overhead = 1.08 if weight_bits < 16 else 1.0
+    weight_gb = params_b * 1e9 * (weight_bits / 8) / 1024**3 * quant_overhead
     kv_per_token = 2 * layers * kv_heads * head_dim * (kv_bits / 8)
     kv_gb = kv_per_token * ctx_tokens * seqs / 1024**3
     return {
@@ -83,8 +84,8 @@ vllm serve /models/qwen-32b-awq \
 
 ## 参考文档
 
-- [vLLM Docs — Quantized KV Cache](https://docs.vllm.ai/en/v0.8.4/features/quantization/quantized_kvcache.html)
-- [vLLM Docs — AutoAWQ](https://docs.vllm.ai/en/v0.8.4/features/quantization/auto_awq.html)
+- [vLLM Docs — Quantized KV Cache](https://docs.vllm.ai/en/v0.8.3/features/quantization/quantized_kvcache.html)
+- [vLLM Docs — AutoAWQ](https://docs.vllm.ai/en/v0.8.3/features/quantization/auto_awq.html)
 - [AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration](https://arxiv.org/abs/2306.00978)
 - [GPTQ: Accurate Post-Training Quantization for Generative Pretrained Transformers](https://arxiv.org/abs/2210.17323)
 - [Hugging Face Blog — Making LLMs even more accessible with bitsandbytes, 4-bit quantization and QLoRA](https://huggingface.co/blog/4bit-transformers-bitsandbytes)

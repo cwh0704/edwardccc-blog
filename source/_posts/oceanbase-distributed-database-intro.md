@@ -94,8 +94,9 @@ SHOW VARIABLES LIKE '%timeout%';
 
 ## 参考文档
 
-- [OceanBase Database V3.2.3 — MySQL 兼容性对比](https://www.oceanbase.com/docs/enterprise-oceanbase-database-cn-10000000000354623)
-- [OceanBase Database V4.1.0 — 数据库连接和路由概述](https://www.oceanbase.com/docs/common-oceanbase-database-cn-10000000001698970)
-- [OceanBase Database — System Architecture](https://docs.oceanbase.com/oceanbase-database/V4.6.0-system-architecture)
-- [OceanBase Database — Paxos Protocol](https://docs.oceanbase.com/oceanbase-database/V4.6.0-paxos-protocol)
+- [OceanBase Database V3.1.2 — 与 MySQL 兼容性对比](https://www.oceanbase.com/docs/community-observer-cn-10000000000014829)
+- [OceanBase Database V3.2.1 — 数据库连接和路由概述](https://www.oceanbase.com/docs/enterprise-oceanbase-database-cn-10000000000366045)
+- [OceanBase Database V3.1.2 — 整体架构](https://www.oceanbase.com/docs/enterprise-oceanbase-database-cn-10000000000358774)
+- [OceanBase Database V3.1.3 — Paxos 协议](https://www.oceanbase.com/docs/community-observer-cn-0000000000161665)
+- [Leslie Lamport — Paxos Made Simple](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf)
 - [OceanBase 社区博客 — 实战教程第四章4.1：OceanBase 的 MySQL 兼容性简介](https://open.oceanbase.com/blog/8600173)

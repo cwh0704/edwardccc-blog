@@ -25,11 +25,12 @@ Paimon 是基于 LSM 树的湖存储格式，主键表天然支持更新和删�
 CDC 数据进入 Paimon 主键表时，要关注三件事：bucket 数决定并行读写和文件数量，merge engine 决定更新方式，changelog producer 决定下游能否流式消费到变化。`changelog-producer` 有几种模式：`none` 默认不额外生成完整 changelog；`input` 要求上游本身提供完整 before/after 记录，成本最低；`lookup` 在写入或 compaction 时回查旧值生成 `-U/+U`，适合上游只有 upsert 的场景，但会增加查找开销；`full-compaction` 则在全量合并后输出差异，延迟更高。StarRocks 外部 Catalog 读取的是当前快照，并不消费 changelog，真正需要完整 changelog 的是下游 Flink 流任务。
 
 ```sql
-CREATE CATALOG paimon WITH (
+CREATE CATALOG paimon_unified WITH (
   'type' = 'paimon',
-  'warehouse' = 's3://lakehouse/paimon'
+  'metastore' = 'filesystem',
+  'warehouse' = 's3://lakehouse/unified-warehouse'
 );
-USE CATALOG paimon;
+USE CATALOG paimon_unified;
 
 CREATE DATABASE IF NOT EXISTS dwd;
 USE dwd;
@@ -66,7 +67,7 @@ CREATE EXTERNAL CATALOG paimon_catalog
 PROPERTIES (
   "type" = "paimon",
   "paimon.catalog.type" = "filesystem",
-  "paimon.catalog.warehouse" = "s3://lakehouse/paimon",
+  "paimon.catalog.warehouse" = "s3://lakehouse/unified-warehouse",
   "aws.s3.use_instance_profile" = "true",
   "aws.s3.endpoint" = "https://s3.us-west-2.amazonaws.com"
 );

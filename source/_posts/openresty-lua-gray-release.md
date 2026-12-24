@@ -122,7 +122,8 @@ end
 local res = ngx.location.capture(prefix .. ngx.var.uri, opts)
 ngx.status = res.status
 for k, v in pairs(res.header) do
-    if k ~= "transfer-encoding" and k ~= "connection" and k ~= "content-length" then
+    local lk = string.lower(k)
+    if lk ~= "transfer-encoding" and lk ~= "connection" and lk ~= "content-length" then
         ngx.header[k] = v
     end
 end

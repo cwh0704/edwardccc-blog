@@ -102,7 +102,7 @@ try (Connection conn = dataSource.getConnection();
 }
 ```
 
-数据库侧还有一个限制来自 Druid 的 PSCache。Druid 的 `poolPreparedStatements` 默认关闭，`maxPoolPreparedStatementPerConnectionSize` 默认 10，调用后者设置正数会自动打开前者。开启后每个物理连接会缓存一批 `PreparedStatement`；如果 JDBC 驱动同时开启服务端预处理（如 MySQL Connector/J 的 `useServerPrepStmts=true`），服务端也会保留执行计划并占用 `max_prepared_stmt_count` 配额（默认 16382），SQL 变体多、连接多时可能碰到 `Can't create more than max_prepared_stmt_count statements`。MySQL 场景下通常建议关掉 Druid 的 PSCache，让驱动侧的 `cachePrepStmts` 处理；客户端缓存本身也占内存，动态拼接表名、列名这类几乎没有复用价值的 SQL，命中率很低，开着反而拖慢。
+数据库侧还有一个限制来自 Druid 的 PSCache。Druid 的 `poolPreparedStatements` 默认关闭，`maxPoolPreparedStatementPerConnectionSize` 在源码里的默认值也是 `-1`（关闭），调用后者设置正数会自动打开前者；仅在显式开启 `poolPreparedStatements=true` 且未设置正数上限时，单连接缓存上限才会回落为 10。开启后每个物理连接会缓存一批 `PreparedStatement`；如果 JDBC 驱动同时开启服务端预处理（如 MySQL Connector/J 的 `useServerPrepStmts=true`），服务端也会保留执行计划并占用 `max_prepared_stmt_count` 配额（默认 16382），SQL 变体多、连接多时可能碰到 `Can't create more than max_prepared_stmt_count statements`。MySQL 场景下通常建议关掉 Druid 的 PSCache，让驱动侧的 `cachePrepStmts` 处理；客户端缓存本身也占内存，动态拼接表名、列名这类几乎没有复用价值的 SQL，命中率很低，开着反而拖慢。
 
 ## 怎么选
 

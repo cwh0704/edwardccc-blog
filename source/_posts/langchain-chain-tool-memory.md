@@ -106,8 +106,8 @@ print(chat.predict(input="刚才那个问题，如果是范围条件呢？"))
 
 ## 参考文档
 
-- [LangChain Reference — ConversationBufferWindowMemory](https://reference.langchain.com/python/langchain-classic/memory/buffer_window/ConversationBufferWindowMemory)
-- [LangChain Reference — Memory Modules](https://reference.langchain.com/python/langchain-classic/chains/conversation/memory)
-- [LangChain Docs — Tools](https://docs.langchain.com/oss/python/langchain/tools)
-- [LangChain Reference — Runnables (LCEL)](https://reference.langchain.com/python/langchain-core/runnables/)
+- [OpenAI — Function calling and other API updates](https://openai.com/index/function-calling-and-other-api-updates/)
+- [arXiv:2210.03629 — ReAct: Synergizing Reasoning and Acting in Language Models](https://arxiv.org/abs/2210.03629)
+- [LangChain v0.0.200 — ConversationBufferWindowMemory Source](https://github.com/langchain-ai/langchain/blob/v0.0.200/langchain/memory/buffer_window.py)
+- [LangChain v0.0.200 — Agent Initialization & Tools (initialize.py)](https://github.com/langchain-ai/langchain/blob/v0.0.200/langchain/agents/initialize.py)
 - [LangChain Blog — Autonomous Agents & Agent Simulations](https://www.langchain.com/blog/agents-round)

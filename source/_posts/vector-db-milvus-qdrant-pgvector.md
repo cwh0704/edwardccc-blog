@@ -18,7 +18,7 @@ cover: /img/covers/vector-db-milvus-qdrant-pgvector.svg
 
 Milvus、Qdrant 默认都提供 HNSW，pgvector 0.6 支持 HNSW 和 IVFFlat。HNSW 的本质是多层近邻图：构建时用 `M` 控制每个节点的边数、`ef_construction` 控制候选队列大小，查询时用 `ef_search` 控制搜索宽度。它召回高、延迟稳定，但图必须常驻内存，删除通常先做标记，频繁增删后要重建或等后台合并。IVF 系则是先对向量做聚类，查询时只扫描 `nprobe` 个簇，内存能省不少，用 PQ 或 SQ 压缩还能再降一个量级，代价是召回对训练集、`nprobe` 和查询分布很敏感，数据分布变了效果会漂。IVFFlat 还要求建索引时表里已经有足够的代表性数据，空表建出来的聚类没有意义。
 
-pgvector 的特别之处在于索引活在 PostgreSQL 里：0.6.0 加入了 HNSW 并行构建，同时降低了构建内存和 WAL 生成，0.6.2 又修了并行构建时的锁竞争。建 HNSW 索引受 `maintenance_work_mem` 和 `max_parallel_maintenance_workers` 影响，但增量写入和索引维护仍会跟业务表抢资源，大量写入还会放大 WAL。IVFFlat 的 `lists` 常按行数除以一千估算，查询时 `probes` 越大召回越高，而 HNSW 的 `hnsw.ef_search` 默认只有 40，调参时要显式设置。Qdrant 用 Rust 写的分段结构，payload 索引、标量量化和二值量化做得比较顺手，标量量化把 float32 压成 int8 后内存约变为四分之一，查询时用 `rescore` 和 `oversampling` 找回精度；它的过滤式 HNSW 会把 payload 索引信息编进图里，但前提是先在空集合上建好 payload 索引再灌数据，先灌数据后建索引往往要重建 HNSW 才能获得过滤优化。Milvus 2.3 是存算分离架构，单机版需要 etcd 和对象存储（MinIO 或兼容 S3 的服务），消息队列用内嵌的 RocksMQ，集群部署才换成 Pulsar 或 Kafka；集合按分片和段管理，HNSW、IVF 以及 INVERTED、BITMAP、STL_SORT、TRIE 等标量索引齐全，功能最重也最复杂，段合并（compaction）会消耗磁盘和 CPU 并影响写入延迟。
+pgvector 的特别之处在于索引活在 PostgreSQL 里：0.6.0 加入了 HNSW 并行构建，同时降低了构建内存和 WAL 生成，0.6.2 又修了并行构建时的锁竞争。建 HNSW 索引受 `maintenance_work_mem` 和 `max_parallel_maintenance_workers` 影响，但增量写入和索引维护仍会跟业务表抢资源，大量写入还会放大 WAL。IVFFlat 的 `lists` 常按行数除以一千估算，查询时 `probes` 越大召回越高，而 HNSW 的 `hnsw.ef_search` 默认只有 40，调参时要显式设置。Qdrant 用 Rust 写的分段结构，payload 索引、标量量化和二值量化做得比较顺手，标量量化把 float32 压成 int8 后内存约变为四分之一，查询时用 `rescore` 和 `oversampling` 找回精度；它的过滤式 HNSW 会把 payload 索引信息编进图里，但前提是先在空集合上建好 payload 索引再灌数据，先灌数据后建索引往往要重建 HNSW 才能获得过滤优化。Milvus 2.3 是存算分离架构，单机版需要 etcd 和对象存储（MinIO 或兼容 S3 的服务），消息队列用内嵌的 RocksMQ，集群部署才换成 Pulsar 或 Kafka；集合按分片和段管理，HNSW、IVF 等向量索引齐全，标量索引支持数值型的 `STL_SORT` 和字符串前缀的 `TRIE`，还提供 Partition Key 做分区裁剪，功能最重也最复杂，段合并（compaction）会消耗磁盘和 CPU 并影响写入延迟。
 
 ## 过滤查询才是分水岭
 
@@ -29,35 +29,35 @@ pgvector 0.6 还没有迭代式扫描，带高选择性 `WHERE` 的近似查询�
 pgvector 侧的建表、索引和查询大致是这样：
 
 ```sql
-CREATE EXTENSION IF NOT EXISTS vector;
-
-CREATE TABLE doc_chunks (
-    id         bigserial PRIMARY KEY,
-    tenant_id  bigint NOT NULL,
-    content    text NOT NULL,
-    embedding  vector(768) NOT NULL
+CREATE TABLE kb_segments (
+    seg_id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id  integer NOT NULL,
+    status     smallint NOT NULL DEFAULT 1,
+    body       text NOT NULL,
+    vec        vector(768) NOT NULL
 );
 
--- 建索引前调大工作内存；连接池里 SET 是会话级的，用完要恢复或用 SET LOCAL
-SET maintenance_work_mem = '1GB';
+-- pgvector 0.6 支持 HNSW 并行构建，先调高维护内存与并行 worker
+SET maintenance_work_mem = '2GB';
 SET max_parallel_maintenance_workers = 4;
-CREATE INDEX idx_chunks_embedding ON doc_chunks
-    USING hnsw (embedding vector_cosine_ops)
+CREATE INDEX idx_kb_segments_hnsw ON kb_segments
+    USING hnsw (vec vector_cosine_ops)
     WITH (m = 16, ef_construction = 64);
 
--- 大租户单独建部分索引；如果查询把租户作为参数传入，
--- 预编译语句生成通用计划时可能用不上，需要看执行计划
-CREATE INDEX idx_chunks_tenant_42 ON doc_chunks
-    USING hnsw (embedding vector_cosine_ops)
-    WHERE tenant_id = 42;
+-- 头部租户建部分 HNSW 索引；预编译传参走通用计划时可能不命中，需用 EXPLAIN 核对
+CREATE INDEX idx_kb_segments_t42_open ON kb_segments
+    USING hnsw (vec vector_cosine_ops)
+    WHERE tenant_id = 42 AND status = 1;
 
--- 带高选择性过滤时，这个查询可能返回少于 10 行
-SET hnsw.ef_search = 100;
-SELECT id, 1 - (embedding <=> $1) AS cosine_sim
-FROM doc_chunks
-WHERE tenant_id = 42
-ORDER BY embedding <=> $1
+-- 连接池中用事务级 SET LOCAL 控制搜索宽度，避免污染后续请求
+BEGIN;
+SET LOCAL hnsw.ef_search = 100;
+SELECT seg_id, 1 - (vec <=> $1) AS similarity
+FROM kb_segments
+WHERE tenant_id = 42 AND status = 1
+ORDER BY vec <=> $1
 LIMIT 10;
+COMMIT;
 ```
 
 每个大租户一份索引、写入放大，租户数量多时只能给头部租户建，并且写入时的 HNSW 维护成本会上升。
@@ -89,7 +89,7 @@ hits = client.search(
 )
 ```
 
-Milvus 的做法是给低基数字段建 BITMAP 标量索引、给高基数字段建 INVERTED，再用表达式把过滤条件下推到检索阶段；2.3 还专门优化了 HNSW 在混合检索中的数据过滤策略，避免标量过滤后剩余实体太少导致图索引失效。多租户场景可以把租户字段设成 Partition Key，插入时按字段哈希落到固定数量的分区，查询带上该字段的等值条件后只扫描相关分区；Partition Key 本身建议再建标量索引，否则分区内仍要逐条检查字段值。
+Milvus 2.3 的做法是给数值型过滤字段建 `STL_SORT` 标量索引、给字符串字段建 `TRIE` 索引，再用表达式把过滤条件下推到检索阶段；2.3 还专门优化了 HNSW 在混合检索中的数据过滤策略，避免标量过滤后剩余实体太少导致图索引失效。多租户场景可以把租户字段设成 Partition Key，插入时按字段哈希落到固定数量的分区，查询带上该字段的等值条件后只扫描相关分区；对分区内仍需匹配的标量字段再补建相应标量索引，避免分区内逐条检查字段值。
 
 ## 在这个规模上怎么看差异
 
@@ -107,7 +107,7 @@ Milvus 的做法是给低基数字段建 BITMAP 标量索引、给高基数字�
 
 ## 不同规模下怎么选
 
-按规模来选，大致分三种情况。向量规模在百万以内，业务数据本来就在 PostgreSQL，对事务一致性有要求，团队不想多维护一套存储时，优先 pgvector，把过滤查询的问题处理掉，它足够撑过早期阶段。百万到千万级，过滤和 payload 条件复杂，需要独立扩缩容和较省的运维，Qdrant 是比较均衡的选择，单机可垂直扩容，需要分片时再切分布式部署。千万级以上，或者同时需要稠密、稀疏、多向量混合检索，需要多副本和多种索引，Milvus 更合适，但要把 etcd、对象存储、消息队列的运维成本算进项目排期。
+按规模来选，大致分三种情况。向量规模在百万以内，业务数据本来就在 PostgreSQL，对事务一致性有要求，团队不想多维护一套存储时，优先 pgvector，把过滤查询的问题处理掉，它足够撑过早期阶段。百万到千万级，过滤和 payload 条件复杂，需要独立扩缩容和较省的运维，Qdrant 是比较均衡的选择，单机可垂直扩容，需要分片时再切分布式部署。千万级以上，或者需要存算分离下的分布式水平扩展、读写分离、多副本、Partition Key 多租户隔离以及多种索引，Milvus 更合适，但要把 etcd、对象存储、消息队列的运维成本算进项目排期。
 
 如果真的只有几万条向量，直接用 PostgreSQL 全表扫描加 `ORDER BY embedding <=> $1` 有时也有几毫秒到几十毫秒，根本不用上专门的向量库。数据库选型最怕为了“以后可能变大”提前背上复杂架构，也怕为了省事忽略已经确定会出现的过滤查询。
 

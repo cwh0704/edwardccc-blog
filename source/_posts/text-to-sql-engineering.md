@@ -60,8 +60,8 @@ FORBIDDEN_TYPES = (exp.Insert, exp.Update, exp.Delete, exp.Drop, exp.Create,
 
 def validate_sql(sql: str, dialect: str = "postgres"):
     statements = sqlglot.parse(sql, read=dialect)
-    if len(statements) != 1 or not isinstance(statements[0], exp.Select):
-        raise ValueError("只允许单条 SELECT")
+    if len(statements) != 1 or not isinstance(statements[0], exp.Query):
+        raise ValueError("只允许单条只读查询")
     tree = statements[0]
     # find 会递归搜索子查询和 CTE，嵌套的 DML 也会被拦住
     if any(tree.find(t) for t in FORBIDDEN_TYPES):

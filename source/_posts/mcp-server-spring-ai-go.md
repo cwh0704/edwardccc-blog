@@ -22,7 +22,7 @@ cover: /img/covers/mcp-server-spring-ai-go.svg
 
 ## Spring AI：复用 Spring 服务体系
 
-Spring AI 1.0.0-M 系列已经提供了基于 MCP Java SDK 的 Server Starter（`spring-ai-starter-mcp-server`），用注解定义工具、由自动配置注册到 MCP 服务端，对已有 Spring Boot 服务比较顺手。里程碑版本 API 变化较快，升级时记得看 release notes。配置里要关闭启动 banner，并确保日志不写到标准输出：
+Spring AI 1.0.0（`1.0.0-SNAPSHOT` 里程碑预览期）基于 MCP Java SDK 提供了 Server Starter（`spring-ai-mcp-server-spring-boot-starter`），用注解定义工具、由自动配置注册到 MCP 服务端，对已有 Spring Boot 服务比较顺手。里程碑版本 API 变化较快，升级时记得看 release notes。配置里要关闭启动 banner，并确保日志不写到标准输出：
 
 ```yaml
 spring:
@@ -37,7 +37,7 @@ spring:
         stdio: true
 ```
 
-`stdio` 默认为 `false`，`type` 默认就是 `SYNC`，写出来只是为了明确意图。工具方法用 `@Tool` 声明，参数用 `@ToolParam` 补充说明，两者都在 `org.springframework.ai.tool.annotation` 包下。数据源最好指向只读账号。这个工具按业务日期做聚合，参数用预编译绑定，查询超时和行数都设了上限：
+`stdio` 默认为 `false`，`type` 默认就是 `SYNC`，写出来只是为了明确意图。工具方法用 `@Tool` 声明，参数用 `@ToolParam` 补充说明（预览期由 Spring AI 基于 MCP Java SDK 封装为工具回调），两者都在 `org.springframework.ai.tool.annotation` 包下。数据源最好指向只读账号。这个工具按业务日期做聚合，参数用预编译绑定，查询超时和行数都设了上限：
 
 ```java
 @Service
@@ -122,15 +122,24 @@ func readDoc(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult,
     if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
         return mcp.NewToolResultError("路径越界"), nil
     }
+    const maxDocBytes = 64 * 1024
     info, err := os.Stat(full)
     if err != nil || !info.Mode().IsRegular() {
         return mcp.NewToolResultError("只能读取普通文件"), nil
     }
-    data, err := os.ReadFile(full)
+    if info.Size() > maxDocBytes {
+        return mcp.NewToolResultError("文档超过 64KB，请缩小范围"), nil
+    }
+    f, err := os.Open(full)
     if err != nil {
         return mcp.NewToolResultError("读取失败"), nil
     }
-    if len(data) > 64*1024 {
+    defer f.Close()
+    data, err := io.ReadAll(io.LimitReader(f, maxDocBytes+1))
+    if err != nil {
+        return mcp.NewToolResultError("读取失败"), nil
+    }
+    if len(data) > maxDocBytes {
         return mcp.NewToolResultError("文档超过 64KB，请缩小范围"), nil
     }
     return mcp.NewToolResultText(string(data)), nil
@@ -143,7 +152,7 @@ func readDoc(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult,
 
 MCP 里有两类错误，处理方式不同。参数不合法、文件不存在、查询无结果这类属于工具执行层面的问题，应该返回带 `isError` 的结果，让模型看到原因并调整下一次调用；JSON 解析失败、未知方法、请求结构不合法属于协议错误，应按 JSON-RPC 规范分别返回 `-32700`、`-32601`、`-32602` 之类的 error。把校验异常包装成协议错误会断开连接，把系统异常原样返回又可能泄露内部信息，所以处理函数里要统一收口。
 
-权限上，stdio 模式下 Server 的边界基本就是操作系统用户的权限，Roots 只是约定而不是强制限制。除了代码里的校验，还应使用独立的低权限系统用户、只读数据库账号、只允许访问白名单目录，并设置查询超时和执行用户级资源限制。远程部署走 SSE 时，当时规范还没有统一的远程授权标准，生产环境通常在网关层加 token 校验、TLS 和网络隔离。
+权限上，stdio 模式下 Server 的边界基本就是操作系统用户的权限，Roots 只是约定而不是强制限制。除了代码里的校验，还应使用独立的低权限系统用户、只读数据库账号、只允许访问白名单目录，并设置查询超时和执行用户级资源限制。远程部署走 SSE 时，当前规范还没有统一的远程授权标准，生产环境通常在网关层加 token 校验、TLS 和网络隔离。
 
 验证不要只靠手工在聊天界面点两下。可以用 MCP Inspector 观察消息，或者写一个小脚本按行发送 `initialize`、`tools/list`、`tools/call` 三个 JSON-RPC 请求，断言返回结构和错误分支。测试用例至少覆盖非法参数、路径穿越、空结果、超长输出和超时。至于选 Spring AI 还是 Go，判断标准是按服务归属选：已有 Java 服务体系就复用连接池、鉴权和监控；轻量本地工具用 Go 单二进制启动快、分发简单，但校验、审计和配置都得自己补齐。
 

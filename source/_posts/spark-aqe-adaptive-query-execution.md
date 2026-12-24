@@ -47,7 +47,7 @@ spark.sql.shuffle.partitions=400
 
 **Join 策略动态切换。** 规划阶段，如果优化器估算某一侧小于 `spark.sql.autoBroadcastJoinThreshold`（默认 10MB），就选 BroadcastHashJoin；估算错误时，可能明明只有几十 MB 的表走了 SortMergeJoin，或者相反把大表错误广播导致 driver OOM。AQE 在拿到真实 Shuffle 统计后，可以把 SortMergeJoin 转成 BroadcastHashJoin。3.2 起 AQE 有自己的广播阈值 `spark.sql.adaptive.autoBroadcastJoinThreshold`（默认沿用静态阈值），还支持在所有分区都很小时把 SortMergeJoin 转成 ShuffledHashJoin（受 `maxShuffledHashJoinLocalMapThreshold` 控制，默认 0 即关闭）。
 
-另外，如果运行期发现某个 join 侧绝大多数分区为空，AQE 会把原本计划好的广播连接降级为 SortMergeJoin，避免白广播一份空数据；不过静态阶段依据统计直接选定的广播连接，如果广播端实际远大于估算，driver OOM 的风险并没有完全消失，显式 `BROADCAST` Hint 也不会被 AQE 覆盖。动态切换让初始统计不准时仍有机会走对计划，但也带来一个副作用：同一份 SQL 在不同数据量、不同运行中可能生成不同计划，性能排查时要看最终执行的计划，而不是只看 `explain` 的初始输出。
+另外，AQE 的 `DemoteBroadcastHashJoin` 规则会在发现待关联一侧绝大多数分区为空（非空分区比例低于 `spark.sql.adaptive.nonEmptyPartitionRatioForBroadcastJoin`，默认 0.2）时，阻止该 Join 转为 BroadcastHashJoin，改走 SortMergeJoin 直接跳过空分区，避免白做广播开销；不过静态阶段依据统计直接选定的广播连接，如果广播端实际远大于估算，driver OOM 的风险并没有完全消失，显式 `BROADCAST` Hint 也不会被 AQE 覆盖。动态切换让初始统计不准时仍有机会走对计划，但也带来一个副作用：同一份 SQL 在不同数据量、不同运行中可能生成不同计划，性能排查时要看最终执行的计划，而不是只看 `explain` 的初始输出。
 
 **倾斜 Join 自动拆分。** 当一个 Shuffle 分区的数据量超过中位数的 `skewedPartitionFactor` 倍，并且绝对大小超过 `skewedPartitionThresholdInBytes` 时，AQE 会把倾斜分区拆成若干子分区分别处理，必要时只复制另一侧对应的 key，避免单个 task 拖慢整个 stage。它作用于 Shuffle 类的 Join（3.2 起 SortMergeJoin 和 ShuffledHashJoin 都支持），对纯聚合倾斜无效。实际经验是：两个阈值要一起满足才会触发，某些倾斜分区只有几十 MB 时不会触发；如果倾斜非常严重（一个 key 占了一半数据），拆分后仍可能有一个子分区较慢，必要时还得配合加盐或业务隔离。
 

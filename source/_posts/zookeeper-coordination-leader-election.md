@@ -36,7 +36,7 @@ ZooKeeper 的写请求全部交给 leader。leader 把事务包装成提案发�
 - 只通知“变了”，不携带新值，回调里需要重新读取数据。
 - 事件按顺序投递，客户端会先看到 watch 事件再读到新数据，但两次读取之间节点可能又变了，不要把 watcher 当成完整的状态流。
 
-另外，断连期间 watch 不会推送，重连后客户端会重新注册；但 `exists` 监听的节点如果恰好在断连期间创建又被删除，这个事件可能丢失，因此关键逻辑不能只靠 watcher 保证不漏。
+另外，短暂断连且在 `sessionTimeout` 内重连后，客户端会自动重注册 watch（但 `exists` 监听的节点若在断连期间创建又删除，该事件仍可能丢失）；发生 `SessionExpired` 后，旧会话的 watch 永久失效且不自动恢复，必须重建客户端并重新拉取状态，因此关键逻辑不能只靠 watcher。
 
 如果几百个实例同时 watch 同一个节点，节点一变化，所有实例被一起唤醒去查询和抢锁，这就是羊群效应（herd effect）。选主场景的解决办法是不 watch 公共节点，而是只 watch 排在自己前面的那个候选节点。
 
@@ -63,17 +63,20 @@ public void joinElection() throws Exception {
             return;
         }
         CountDownLatch latch = new CountDownLatch(1);
+        AtomicBoolean expired = new AtomicBoolean(false);
         String prev = "/election/" + children.get(index - 1);
-        Stat stat = zk.exists(prev, event -> {
-            if (event.getType() == Watcher.Event.EventType.NodeDeleted) {
+        Stat stat = zk.exists(prev, e -> {
+            if (e.getState() == Watcher.Event.KeeperState.Expired) {
+                expired.set(true);
+                latch.countDown();
+            } else if (e.getType() == Watcher.Event.EventType.NodeDeleted
+                    || e.getState() == Watcher.Event.KeeperState.Disconnected) {
                 latch.countDown();
             }
         });
-        if (stat == null) {
-            // 前一个节点可能刚被删除，立即重新检查
-            continue;
-        }
+        if (stat == null) continue; // 前驱已删除，立即重查
         latch.await();
+        if (expired.get()) throw new IllegalStateException("会话已过期");
     }
 }
 ```

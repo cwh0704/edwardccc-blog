@@ -44,7 +44,7 @@ Structured Streaming 通过 `withWatermark` 定义水位线，水位线按引擎
 
 Flink 的 Keyed State 按 key 分区保存，提供 ValueState、ListState、MapState 等结构，配 RocksDBStateBackend 时状态可以超过内存、落在本地磁盘，并开启增量 checkpoint，只上传自上次 checkpoint 以来的变更；状态大小随时间增长时可以用 StateTtlConfig 设置过期。Spark Structured Streaming 的状态存放在 checkpoint 路径下的 HDFS 兼容存储中，按 key 的哈希分区保存，状态量到几十 GB 后每次 checkpoint 和故障恢复的开销都会明显增长，需要控制状态大小或拆分作业。另外 Spark 的状态 schema、分区数（由 `spark.sql.shuffle.partitions` 决定）在重启时不能变化，否则无法从旧 checkpoint 恢复。
 
-Exactly-Once 方面，两者的思路都是“可回放的 source + 状态快照 + 幂等或事务 sink”。Flink 依靠 checkpoint barrier 与算子状态一起做一致性快照，端到端 exactly-once 需要 sink 支持两阶段提交，或者外部系统支持幂等写入。以 Kafka sink 为例，`FlinkKafkaProducer` 的 `EXACTLY_ONCE` 语义会把事务提交绑定到 checkpoint 完成；下游消费方需要把 `isolation.level` 设为 `read_committed`，否则仍会读到未提交的消息。
+Exactly-Once 方面，两者的思路都是“可回放的 source + 状态快照 + 幂等或事务 sink”。Flink 依靠 checkpoint barrier 与算子状态一起做一致性快照，端到端 exactly-once 需要 sink 支持两阶段提交，或者外部系统支持幂等写入。以 Kafka sink 为例，`FlinkKafkaProducer` 的 `EXACTLY_ONCE` 语义会把事务提交绑定到 checkpoint 完成，而且 Flink 默认把生产者事务超时设为 1 小时，大于 Kafka Broker 默认的 `transaction.max.timeout.ms`（15 分钟），不显式把 `transaction.timeout.ms` 调小到 15 分钟以内（同时大于 checkpoint 间隔加最大停机恢复时间），作业启动就会直接报错；下游消费方也需要把 `isolation.level` 设为 `read_committed`，否则仍会读到未提交的消息。
 
 Spark Structured Streaming 通过 checkpoint 记录 offset 和状态，Kafka 的 offset 并不需要主动提交回 Kafka，故障后从 checkpoint 里的位点重新读取。`foreachBatch` 里需要自己保证一批数据重放时的幂等性，例如按主键 upsert 或写进带唯一约束的表。
 
@@ -56,12 +56,17 @@ env.enableCheckpointing(30_000, CheckpointingMode.EXACTLY_ONCE);
 env.getCheckpointConfig().setMinPauseBetweenCheckpoints(10_000);
 env.setStateBackend(new RocksDBStateBackend("hdfs:///flink/checkpoints", true));
 
-Properties props = new Properties();
-props.setProperty("bootstrap.servers", "127.0.0.1:9092");
-props.setProperty("group.id", "order-gmv-job");
+Properties consumerProps = new Properties();
+consumerProps.setProperty("bootstrap.servers", "127.0.0.1:9092");
+consumerProps.setProperty("group.id", "order-gmv-job");
+
+Properties producerProps = new Properties();
+producerProps.setProperty("bootstrap.servers", "127.0.0.1:9092");
+// Flink 默认 1 小时，必须小于 Kafka Broker 的 transaction.max.timeout.ms（默认 15 分钟）
+producerProps.setProperty("transaction.timeout.ms", "600000");
 
 DataStream<OrderEvent> events = env
-    .addSource(new FlinkKafkaConsumer<>("order-events", new OrderEventSchema(), props))
+    .addSource(new FlinkKafkaConsumer<>("order-events", new OrderEventSchema(), consumerProps))
     .assignTimestampsAndWatermarks(WatermarkStrategy
         .<OrderEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
         .withTimestampAssigner((e, ts) -> e.getEventTime())
@@ -72,7 +77,7 @@ events.keyBy(OrderEvent::getShopId)
     .aggregate(new GmvAgg(), new WindowResult())
     // 事务提交与 checkpoint 绑定，下游需 read_committed
     .addSink(new FlinkKafkaProducer<>(
-        "order-gmv", new GmvResultSchema(), props,
+        "order-gmv", new GmvResultSchema(), producerProps,
         FlinkKafkaProducer.Semantic.EXACTLY_ONCE));
 ```
 
@@ -90,7 +95,7 @@ val result = spark.readStream
   .selectExpr("CAST(value AS STRING) AS json")
   .select(from_json($"json", orderSchema).as("e"))
   .select($"e.shopId", $"e.amount", $"e.eventTime")
-  .withWatermark("eventTime", "5 minutes")
+  .withWatermark("eventTime", "5 seconds")
   .groupBy(window($"eventTime", "1 minute"), $"shopId")
   .agg(sum("amount").as("gmv"))
 
@@ -106,15 +111,15 @@ result.writeStream
 ## 按延迟和状态规模选型
 
 - 团队已经重度使用 Spark，离线任务、调度和监控都在同一套体系上；延迟要求是秒级到分钟级；指标以 SQL 聚合为主，希望离线口径和实时口径尽量共用同一套代码。这种情况选 Structured Streaming。
-- 延迟要求在秒级以内；有复杂事件处理、双流 join 且状态量大、需要精细控制事件时间和乱序；或者状态规模很大、要求增量 checkpoint 与 checkpoint 对齐的事务语义。这种情况选 Flink。Flink SQL 在 1.12/1.13 之后成熟度提高了很多，简单指标用 SQL 写即可。
+- 延迟要求在秒级以内；有复杂事件处理、双流 join 且状态量大、需要精细控制事件时间和乱序；或者状态规模很大、要求增量 checkpoint 与 checkpoint 对齐的事务语义。这种情况选 Flink。Flink SQL 在 1.11/1.12 版本里成熟度提高了很多，简单指标用 SQL 写即可。
 - 不建议新项目再用 DStream。这套 API 已经不再演进，新需求直接用 Structured Streaming，能复用 Catalyst 优化器，也少维护一套编程模型。
 
 运维成本往往比功能对比更能左右最终决定。Flink 虽然也能跑在 YARN 或 Kubernetes 上，但它有独立的 JobManager、TaskManager、checkpoint 存储和状态后端调优，运维门槛更高，版本升级时 savepoint 兼容性需要额外验证；Spark 则可以直接复用已有的 Spark 集群和调度体系。实时作业的 source 并行度受 Kafka 分区数限制，Flink 的 source 并行度超过分区数时会有 task 空闲。无论选哪个，把状态规模控制住、把 sink 的幂等性做扎实，比框架本身的差别更能决定线上是否稳定。
 
 ## 参考文档
 
-- [Apache Flink 1.13 Documentation — Stateful Stream Processing](https://nightlies.apache.org/flink/flink-docs-release-1.13/docs/concepts/stateful-stream-processing/)
-- [Apache Flink 1.13 Documentation — Checkpoints](https://nightlies.apache.org/flink/flink-docs-release-1.13/docs/ops/state/checkpoints/)
+- [Apache Flink 1.12 Documentation — Stateful Stream Processing](https://nightlies.apache.org/flink/flink-docs-release-1.12/concepts/stateful-stream-processing.html)
+- [Apache Flink 1.12 Documentation — Checkpoints](https://nightlies.apache.org/flink/flink-docs-release-1.12/ops/state/checkpoints.html)
 - [An Overview of End-to-End Exactly-Once Processing in Apache Flink](https://flink.apache.org/2018/02/28/an-overview-of-end-to-end-exactly-once-processing-in-apache-flink-with-apache-kafka-too/)
 - [Structured Streaming Programming Guide — Spark 3.1.1 Documentation](https://archive.apache.org/dist/spark/docs/3.1.1/structured-streaming-programming-guide.html)
 - [Event time processing in Apache Spark and Apache Flink (codecentric Blog)](https://www.codecentric.de/en/knowledge-hub/blog/event-time-processing-apache-spark-apache-flink)

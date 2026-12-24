@@ -16,7 +16,7 @@ cover: /img/covers/rancher-multi-cluster-management.svg
 
 ## 纳管方式：Rancher Server 与下游集群
 
-Rancher Server 自身跑在管理集群或单机环境里，下游集群通过 Agent 注册。Rancher 创建的集群（RKE、RKE2、K3s）和导入的已有集群架构略有差别：每个下游集群都有 `cattle-cluster-agent`（Deployment）主动向 Rancher Server 的 cluster controller 建立隧道，节点上还有以 DaemonSet 运行的 `cattle-node-agent`，负责升级、快照恢复这类节点操作，也是 cluster agent 不可用时的回退通道。Agent 是主动连接 Rancher 的，下游集群因此不需要暴露公网入口，放在 NAT 或防火墙后面也能纳管。
+Rancher Server 自身跑在管理集群或单机环境里，下游集群通过 Agent 注册。不同类型下游集群的 Agent 形态有明显差别：所有下游集群都会部署 `cattle-cluster-agent`（Deployment），主动向 Rancher Server 的 cluster controller 建立隧道；其中 RKE1 集群还会在各节点以 DaemonSet 运行 `cattle-node-agent`，负责升级、快照恢复等节点操作，并在 cluster agent 不可用时充当回退通道；RKE2 和 K3s 集群不再使用 `cattle-node-agent`，改为在宿主机上运行主机级的 `rancher-system-agent` 服务来执行节点配置与升级；导入的已有集群和云托管集群通常只运行 `cattle-cluster-agent`。这些 Agent 都是主动连接 Rancher 的，下游集群因此不需要暴露公网入口，放在 NAT 或防火墙后面也能纳管。
 
 这种架构决定了它的故障边界：Rancher Server 挂掉时，下游集群的业务和直接使用 kubeconfig 的操作不受影响，受影响的只是 UI、Rancher API、应用商店和经由 Rancher 下发的变更。因此不要把它当成业务数据面，也别把 CI/CD 的唯一凭据绑在 Rancher 上。Rancher 2.6 可以纳管和创建多种集群（RKE、RKE2、K3s 以及云托管集群），但版本兼容矩阵要提前核对：Rancher 对下游 Kubernetes 版本有支持上限，升级前先看矩阵，别拿生产环境试兼容性。Rancher Server 自身的管理数据也要备份，2.6 提供的 `rancher-backup` operator 用 Backup/Restore/ResourceSet 这些 CRD 打包恢复 Rancher 应用数据，和下游集群的 etcd 快照是两套独立机制。
 
@@ -50,8 +50,10 @@ spec:
 # 按提示登录并选择 context
 rancher login https://rancher.example.com --token "$RANCHER_TOKEN"
 
-# 查看并切换下游集群
-rancher context list
+# 查看集群、项目与当前上下文，再切换到目标项目
+rancher clusters ls
+rancher projects ls
+rancher context current
 rancher context switch prod-a
 
 # 通过 Rancher 的凭据执行 kubectl

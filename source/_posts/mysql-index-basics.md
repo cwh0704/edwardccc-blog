@@ -90,8 +90,8 @@ ORDER BY o.created_at DESC, o.id DESC;
 
 ## 参考文档
 
-- [MySQL 8.0 Reference Manual — How MySQL Uses Indexes](https://dev.mysql.com/doc/refman/8.0/en/mysql-indexes.html)
-- [MySQL 8.0 Reference Manual — EXPLAIN Output Format](https://dev.mysql.com/doc/refman/8.0/en/explain-output.html)
-- [MySQL 8.0 Reference Manual — Index Condition Pushdown Optimization](https://dev.mysql.com/doc/refman/8.0/en/index-condition-pushdown-optimization.html)
+- [MySQL 5.7 Reference Manual — How MySQL Uses Indexes](https://dev.mysql.com/doc/refman/5.7/en/mysql-indexes.html)
+- [MySQL 5.7 Reference Manual — EXPLAIN Output Format](https://dev.mysql.com/doc/refman/5.7/en/explain-output.html)
+- [MySQL 5.7 Reference Manual — Index Condition Pushdown Optimization](https://dev.mysql.com/doc/refman/5.7/en/index-condition-pushdown-optimization.html)
 - [Use The Index, Luke — The right column order in multi-column indexes](https://use-the-index-luke.com/sql/where-clause/the-equals-operator/concatenated-keys)
 - [Use The Index, Luke — Anatomy of an SQL Index](https://use-the-index-luke.com/sql/anatomy)

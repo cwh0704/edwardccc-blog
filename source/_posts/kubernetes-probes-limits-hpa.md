@@ -14,15 +14,34 @@ cover: /img/covers/kubernetes-probes-limits-hpa.svg
 
 <!-- more -->
 
-## 三类探针各自判断什么
+## 探针分层与优雅停机全链路
 
-`readinessProbe` 决定 Pod 是否准备好接收流量。失败时只是把 Pod IP 从 Service 对应的 Endpoint 中摘除，不会重启容器；适合检查应用预热、依赖连接和启动阶段的状态。
+### 三类探针的职责边界与超时陷阱
 
-`livenessProbe` 决定容器是否存活。连续失败达到阈值后，kubelet 按重启策略重启容器。它只应该反映进程自身是否卡死，比如死锁、线程池耗尽，不应依赖外部系统：数据库抖动时所有 Pod 同时 liveness 失败重启，会把小故障放大成雪崩。
+把流量控制与进程存活性混在同一个健康检查接口上，是线上雪崩最常见的导火索。`readinessProbe` 负责告诉 kube-proxy 和 Ingress 当前 Pod 能否接收新请求，失败后只从 Endpoints 摘除 IP，不会杀进程，适合校验依赖连接与缓存预热。`livenessProbe` 决定 kubelet 何时重启容器，应当只反映进程自身是否死锁或核心线程耗尽，绝不能去探测数据库或下游 RPC，否则下游一次短暂抖动就会让所有副本同时被杀并陷入重启风暴。
 
-`startupProbe` 专门给启动慢的应用用。启动期间 liveness 和 readiness 都不会执行，成功一次后交给它们接管；失败次数超过阈值同样会重启容器。K8s 1.20 起正式稳定，适合 Java 服务这类启动要几十秒的应用。
+启动耗时几十秒的 Java 服务，从 K8s 1.20 起应当直接启用已经稳定的 `startupProbe`。启动阶段由它独立探测，期间 liveness 和 readiness 均处于暂停状态，一旦首次成功便交由后两者接管，既避免了给 liveness 设过长的 `initialDelaySeconds`，又不会在启动期误杀进程。
 
-探针的几个默认值经常被忽略：`periodSeconds` 默认 10 秒，`timeoutSeconds` 默认 1 秒，`failureThreshold` 默认 3，`successThreshold` 默认 1，`initialDelaySeconds` 默认 0。`timeoutSeconds` 只有 1 秒是最常见的问题，Full GC 或 CPU 被限流时探针接口稍微慢一点就被判定失败。启动慢的服务如果既没配 startupProbe 也没调高 `initialDelaySeconds` 和 `failureThreshold`，liveness 会在启动阶段直接杀掉进程，形成反复重启。
+探针的几个默认值在压测或 GC 期间极易踩空：`periodSeconds` 默认 10 秒，`timeoutSeconds` 只有 1 秒，`failureThreshold` 默认 3。只要发生一次超过 1 秒的 Full GC 或节点 CPU 抢占，默认 1 秒超时就会把健康实例记为失败，生产环境通常需要把 `timeoutSeconds` 放宽到 2 至 3 秒，并把 `/healthz`（存活）和 `/readyz`（就绪）拆成独立端点。
+
+### 优雅停机时序与完整部署配置
+
+滚动更新或缩容时经常出现短暂 502/504，根源在于删除 Pod 时，控制面摘除流量与 kubelet 停止容器是并行触发的，两者之间没有强同步屏障：
+
+```text
+  t=0s  kubectl delete / 滚动更新触发，Pod 进入 Terminating 状态
+        ├── 控制面路径（异步）: Endpoints Controller 移除 Pod IP
+        │        └─> 各节点 kube-proxy 刷新 iptables/IPVS、Ingress 更新 upstream（耗时约 1~5s）
+        └── 节点路径（并行）: kubelet 立即执行 preStop 钩子（sleep 15s）
+                 ├─ t=0~15s:  仍在路上的旧流量继续由进程正常处理，不产生 502
+                 ├─ t=15s:    preStop 结束，kubelet 发送 SIGTERM 给主进程
+                 ├─ t=15~40s: Spring Boot 拒绝新连接，等待在途请求完成（最长 25s）
+                 └─ t=45s:    若进程仍未退出，terminationGracePeriodSeconds 到期，发送 SIGKILL
+```
+
+如果没有 `preStop` 延迟，kubelet 在 `t=0s` 就会发 `SIGTERM`，应用立刻关闭监听端口，而此时其他节点的 iptables 规则或 Ingress 代理还没同步完，后续 1 到 5 秒内的新请求仍会被转发过来并直接撞上连接拒绝。
+
+把探针分层、JVM 容器内存限制、优雅停机时间预算整合进同一份 Deployment 清单，注意时间预算必须满足 `preStop 休眠时间 + 应用优雅停机超时 < terminationGracePeriodSeconds`：
 
 ```yaml
 apiVersion: apps/v1
@@ -37,7 +56,7 @@ spec:
     metadata:
       labels: {app: order-api}
     spec:
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 45
       containers:
         - name: order-api
           image: registry.example.com/order-api:1.0.3
@@ -46,6 +65,14 @@ spec:
           env:
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=70.0 -XX:InitialRAMPercentage=40.0 -XX:MaxMetaspaceSize=128m"
+            - name: SERVER_SHUTDOWN
+              value: "graceful"
+            - name: SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE
+              value: "25s"
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 15"]
           resources:
             requests: {cpu: "500m", memory: "768Mi"}
             limits:   {cpu: "1",    memory: "1Gi"}
@@ -65,32 +92,94 @@ spec:
             failureThreshold: 3
 ```
 
-探针路径最好分开：`/healthz` 只检查进程和关键线程状态，保证轻量、不查数据库；`/readyz` 可以检查依赖和预热状态。滚动更新时，新 Pod 没通过 readiness 就不会接流；旧 Pod 被删除时，Endpoints 摘除和 Envoy 配置更新有延迟，应用可以先让 `/readyz` 返回失败，配合 `preStop` 短暂等待和 `terminationGracePeriodSeconds` 处理完存量请求再退出，减少 5xx。
+这里 Spring Boot 2.3 以上版本支持的 `server.shutdown=graceful` 会在收到 `SIGTERM` 后停止接收新请求，并在 `25s` 窗口内等待已进入的请求处理完毕。另外还要留意容器镜像的 `ENTRYPOINT`：务必用 exec 数组形式启动 `java`，不要经过一层没有信号转发能力的 shell，否则 `SIGTERM` 传不到 JVM 进程，容器只能硬等到 45 秒被 `SIGKILL` 强杀。
 
-## requests、limits 与 QoS
+## 资源配额、QoS 与 JVM 内存边界
 
-`requests` 用于调度，K8s 按它寻找有足够可分配资源的节点；CPU requests 同时还是 CFS 权重和 HPA 计算利用率的基准，memory requests 则影响驱逐排序和 OOM 评分。`limits` 是运行时上限。CPU limits 通过 CFS quota 实现，达到上限时进程被 throttle 而不是被杀，表现是延迟抖动，监控上可以看到 `container_cpu_cfs_throttled_periods_total` 增长；对延迟敏感的服务，有的团队只设置 CPU requests 而不设 CPU limits，把限制交给节点争抢时的调度策略，这是需要结合业务评估的取舍，并不是所有服务都适用。内存 limit 则不同，超过会被内核 OOM kill，容器退出码通常是 137，事件里显示 `OOMKilled`。
+### CFS 限流、OOMKilled 与 QoS 分级
 
-Java 应用要特别注意容器感知：JDK 8u191 之前以及 Java 10 之前的版本不识别 cgroup 内存限制，默认按宿主机内存计算堆上限。JDK 10 引入并向后移植到 8u191 的 `-XX:+UseContainerSupport` 默认开启，JVM 会读取 cgroup 限制，同时引入了 `-XX:MaxRAMPercentage`（默认 25%）和 `-XX:InitialRAMPercentage`（默认 1.5625%）。limit 为 1Gi 又不做任何配置时，最大堆只有约 256Mi，很多服务要么堆太小，要么误用了旧的 `-Xmx` 直接顶破容器限制。比较稳妥的做法是用百分比控制堆，比如 `MaxRAMPercentage=70`，剩余空间留给元空间、线程栈、直接内存（Netty 等 NIO 缓冲）、code cache 和 GC 自身结构；`-Xmx` 一旦显式设置会覆盖百分比参数。上线前可以在容器里用 `java -XX:+PrintFlagsFinal -version | grep -E 'MaxRAMPercentage|MaxHeapSize|UseContainerSupport'` 或 `-XshowSettings:vm` 确认 JVM 实际看到的内存和堆大小，监控容器内存时看 `container_memory_working_set_bytes`，比只看 RSS 更接近调度和驱逐口径。
+`requests` 决定调度器能把 Pod 放到哪台节点，也是 CPU CFS 份额权重和 HPA 计算利用率的基准；`limits` 则是内核 cgroup 施加的运行天花板。CPU 超限时内核按 CFS 周期（默认 100ms）节流，进程不会被杀但会出现明显长尾延迟，监控上表现为 `container_cpu_cfs_throttled_periods_total` 攀升。内存超限则没有缓冲余地，内核直接触发 OOM killer，容器退出码为 137，事件里记作 `OOMKilled`。
 
-QoS 等级由 requests 和 limits 的关系决定：每个容器 CPU 和内存都设置了 requests 且等于 limits 为 Guaranteed；部分设置或两者不相等为 Burstable；完全没设置为 BestEffort。节点资源不足时，kubelet 驱逐和内核 OOM 评分会优先处理 BestEffort，其次是超出 requests 较多的 Burstable，Guaranteed 最后；同样是 Burstable，实际用量超出 requests 越多越先被驱逐。命名空间层面用 ResourceQuota 限制总量，用 LimitRange 给未显式配置的容器注入默认 requests/limits，避免某个应用无限申请资源，也能防止忘记配置 requests 导致 HPA 失效。
+kubelet 按 Pod 中所有容器的 `requests` 与 `limits` 关系自动划分三个 QoS 等级，并在节点内存吃紧时决定驱逐顺序：
 
-## HPA 的工作原理与前提
+| QoS 等级 | 判定条件 | 驱逐与 OOM 优先级 | 典型适用负载 |
+| --- | --- | --- | --- |
+| Guaranteed | 所有容器 CPU 与内存均设置且 `requests == limits` | 最后被驱逐，OOM 分数最低 | 核心交易接口、有状态中间件 |
+| Burstable | 至少一个容器设置了 `requests` 或 `limits`，但不满足 Guaranteed | 中等，超出 requests 越多越先被驱逐 | 常规微服务、允许突发借用算力的应用 |
+| BestEffort | 所有容器均未设置任何 `requests` 与 `limits` | 最先被驱逐，OOM 分数最高 | 可随时重跑的离线批处理任务 |
 
-Horizontal Pod Autoscaler 根据指标计算期望副本数，计算公式是 `ceil(currentReplicas × 当前指标 / 目标指标)`。控制循环默认每 15 秒同步一次，当比值在 1 附近、处于默认 10% 容差内时不做扩缩容，避免指标小幅波动引起抖动；配置多个指标时取计算结果最大的那个。默认的资源指标是 CPU 利用率，而 CPU 利用率是相对于 requests 计算的，所以 Deployment 必须设置 CPU requests，否则 HPA 拿不到有效利用率，状态里会报缺少 request 或指标 `<unknown>`。延迟、QPS 或队列长度这类自定义指标需要部署对应的适配器，例如用 Prometheus Adapter 把监控数据通过 `custom.metrics.k8s.io` 或 `external.metrics.k8s.io` 暴露给 HPA。
+Java 应用要格外核对容器感知参数。JDK 10 引入并向后移植到 JDK 8u191 的 `-XX:+UseContainerSupport` 默认开启，让 JVM 按 cgroup 限额换算堆大小，但默认的 `MaxRAMPercentage` 只有 25%。如果容器内存 limit 为 1Gi 又未配置堆占比，最大堆只有约 256Mi；反之若沿用旧的 `-Xmx1g`，堆加上元空间、线程栈、Netty 堆外直接内存与 CodeCache 很快就会顶破 1Gi 触发 OOMKilled。
+
+稳妥做法是把 `MaxRAMPercentage` 控制在 65% 到 70% 左右，给元空间、线程栈、Netty 直接内存和 GC 结构留足三成缓冲；如果显式传了 `-Xmx`，它会直接覆盖百分比配置。
+
+镜像上线前，可以在容器里跑一次 `java -XX:+PrintFlagsFinal -version | grep -E 'MaxRAMPercentage|MaxHeapSize|UseContainerSupport'` 核验实际生效值。日常观测容器内存水位应当看 `container_memory_working_set_bytes`，这是 kubelet 判定驱逐的真实口径，比普通 RSS 更准确。
+
+至于 CPU limits 是否必须设置，线上存在明显取舍：对尾延迟敏感的核心 API，设定过严的 CPU limits 往往在突发并发下触发频繁 CFS 节流，哪怕宿主机还有大量空闲核也会拉高 P99 延迟。部分集群选择只设准确的 CPU requests 并通过节点隔离或配额控总量，内存则无论如何必须设死 `requests` 与 `limits`，绝不放开内存上限。
+
+### 命名空间级 LimitRange 与 ResourceQuota
+
+在多团队共享集群里，靠自觉给每个 Deployment 填齐资源参数很难持久。命名空间层面通常把 `ResourceQuota` 与 `LimitRange` 配套下发，前者卡死命名空间总预算，后者给未显式声明资源的容器自动注入默认值：
+
+```yaml
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: team-order-quota
+  namespace: order-prod
+spec:
+  hard:
+    pods: "40"
+    requests.cpu: "20"
+    limits.cpu: "40"
+    requests.memory: "32Gi"
+    limits.memory: "64Gi"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-container-limits
+  namespace: order-prod
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "1"
+        memory: "1Gi"
+      defaultRequest:
+        cpu: "250m"
+        memory: "512Mi"
+      max:
+        cpu: "4"
+        memory: "8Gi"
+```
+
+这里有一个很容易踩空的联动规则：一旦命名空间创建了包含 `requests.cpu`、`limits.memory` 等计算资源限制的 `ResourceQuota`，API Server 的准入控制器就会强制要求该命名空间内所有新建 Pod 必须携带对应的 `requests` 或 `limits`。
+
+如果没有配套的 `LimitRange` 自动补齐默认值，任何漏写资源字段的 Pod 都会在创建阶段直接被拒绝，ReplicaSet 事件里会持续报错 `failed quota: must specify limits.cpu, limits.memory`。配齐 `LimitRange` 既堵住了拒绝调度的漏洞，也能顺带兜底，避免业务漏写 CPU requests 导致 HPA 失效。
+
+## HPA 自定义指标、防抖与排查路径
+
+### 多指标扩缩容与 behavior 防抖配置
+
+HPA 默认每 15 秒同步一次，期望副本数按 `ceil(currentReplicas × 当前指标 / 目标指标)` 计算，当比值落在默认 10% 容差带内时按兵不动；同时配置多个指标时，控制器取各自算出的最大值，保证短板指标总能驱动扩容。
+
+对于 IO 密集或线程池先于 CPU 打满的 Web 服务，单靠 CPU 利用率往往触发太慢。通过 Prometheus Adapter 把业务指标暴露到 `custom.metrics.k8s.io` 后，就可以在 `autoscaling/v2beta2` 中组合资源指标与 QPS 指标，避免 CPU 还没涨起来、上游请求已经排队超时。
+
+从 K8s 1.18 开始提供的 `behavior` 字段能精细控制扩缩容速率，防止流量尖峰退去后副本数反复震荡：
 
 ```yaml
 apiVersion: autoscaling/v2beta2
 kind: HorizontalPodAutoscaler
 metadata:
   name: order-api
+  namespace: order-prod
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
     name: order-api
   minReplicas: 3
-  maxReplicas: 12
+  maxReplicas: 15
   metrics:
     - type: Resource
       resource:
@@ -98,20 +187,97 @@ spec:
         target:
           type: Utilization
           averageUtilization: 60
+    - type: Pods
+      pods:
+        metric:
+          name: http_requests_per_second
+        target:
+          type: AverageValue
+          averageValue: "120"
   behavior:
-    scaleDown:
-      stabilizationWindowSeconds: 300
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      selectPolicy: Max
       policies:
         - type: Percent
-          value: 50
+          value: 100
+          periodSeconds: 60
+        - type: Pods
+          value: 4
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      selectPolicy: Min
+      policies:
+        - type: Percent
+          value: 20
+          periodSeconds: 60
+        - type: Pods
+          value: 2
           periodSeconds: 60
 ```
 
-（2021 年集群上普遍使用 `autoscaling/v2beta2`，`behavior` 字段从 K8s 1.18 开始提供；`autoscaling/v1` 只支持 CPU 利用率。）
+这套策略的核心意图是“快扩慢缩”：扩容阶段只观望 30 秒，且按 `selectPolicy: Max` 允许单分钟翻倍或一次补足 4 个副本，抢占应对突增流量的窗口；缩容阶段强制保留 300 秒稳定窗口，窗口内始终取最高推荐值，且按 `selectPolicy: Min` 限制每分钟最多缩掉 20% 或 2 个副本中较小的那个数值，避免业务波谷刚过又被迫紧急拉新 Pod。
 
-扩缩容的延迟也要算进去：扩容比较快，但指标采集间隔（metrics-server 默认约 60 秒）、HPA 同步周期、调度、拉镜像、JVM 启动和 readiness 预热加起来可能超过一分钟，突发流量下 HPA 往往来不及。缩容默认有 300 秒稳定窗口，取窗口内最高的推荐副本数，避免指标短时下降就立刻缩容导致反复振荡，`behavior` 里可以更细地控制缩容步长。CPU 利用率也不是万能的扩展信号：IO 密集或线程池打满但 CPU 不高的服务，CPU 升不上去就不会扩容，用请求数、队列长度这类业务指标更贴近真实瓶颈。
+### 排查 HPA 指标显示 `<unknown>`
 
-HPA 只扩 Pod 不扩节点。当集群没有足够可调度资源时，新 Pod 会停留在 Pending，需要 Cluster Autoscaler 或提前预留节点容量；节点缩容时也要靠 PDB 等机制保证不会一次驱逐过多副本。配合合理的 `minReplicas`、readiness 预热和 startupProbe，扩出来的 Pod 才有时间通过启动和预热检查；再加上节点层的自动扩缩容，HPA 的效果才不会受限于集群容量。
+生产上启用 HPA 后，最常碰到的异常是 `TARGETS` 列一直显示 `<unknown>/60%`。在本地测试集群中故意去掉容器 CPU requests 并查看详情，一次典型诊断输出类似这样：
+
+```text
+$ kubectl describe hpa order-api -n order-prod
+Name:                                                  order-api
+Namespace:                                             order-prod
+Reference:                                             Deployment/order-api
+Metrics:                                               ( current / target )
+  resource cpu on pods  (as a percentage of request):  <unknown> / 60%
+  "http_requests_per_second" on pods:                  <unknown> / 120
+Min replicas:                                          3
+Max replicas:                                          15
+Deployment pods:                                       3 current / 3 desired
+Conditions:
+  Type           Status  Reason                   Message
+  ----           ------  ------                   -------
+  AbleToScale    True    SucceededGetScale        the HPA controller was able to get the target's current scale
+  ScalingActive  False   FailedGetResourceMetric  the HPA was unable to compute the replica count: failed to get cpu utilization: missing request for cpu
+Events:
+  Type     Reason                   Age   From                       Message
+  ----     ------                   ----  ----                       -------
+  Warning  FailedGetResourceMetric  32s   horizontal-pod-autoscaler  failed to get cpu utilization: missing request for cpu
+  Warning  FailedComputeMetricsReplicas 32s horizontal-pod-autoscaler invalid metrics (2 invalid out of 2), first error is: failed to get cpu utilization: missing request for cpu
+```
+
+排查 `<unknown>` 可以顺着指标链路自底向上收敛。先看 `Conditions` 和 `Events` 里是否出现 `missing request for cpu`，若命中则逐一核对 Pod 模板中所有容器（包含日志收集或代理类 Sidecar）是否都声明了 CPU requests，同 Pod 内只要漏配一个容器，整组利用率就会失效。
+
+确认 requests 齐全后，先执行 `kubectl top pods -n order-prod` 检验 metrics-server 自身是否健康。如果基础资源指标正常但自定义指标依旧是 `<unknown>`，就转去检查适配器链路。
+
+此时先用 `kubectl get apiservice v1beta1.custom.metrics.k8s.io` 确认 Prometheus Adapter 的聚合 API 处于 `Available=True`，再执行 `kubectl get --raw "/apis/custom.metrics.k8s.io/v1beta1/namespaces/order-prod/pods/*/http_requests_per_second"` 拉取原始样本，核对指标名与标签是否对齐。
+
+评估弹性效果时，还必须把整条冷启动反应链路算清楚：metrics-server 默认采集周期约 60 秒，叠加 HPA 15 秒同步间隔、调度器分配、镜像拉取、JVM 启动以及 `readinessProbe` 连续通过时间，从流量突增到新副本真正接流往往需要 90 秒以上。秒杀或瞬时峰值不能指望 HPA 临时救火，仍需提前抬高 `minReplicas` 或配合定时预热。
+
+## PDB 与集群节点缩容的联动边界
+
+HPA 只负责增减 Pod 副本，底层的节点扩容与回收要靠 Cluster Autoscaler。当运维执行 `kubectl drain` 升级节点，或者 Cluster Autoscaler 准备下线低负载节点时，如果没有 `PodDisruptionBudget`（PDB）约束，节点上所有副本可能同时被驱逐导致服务断档。在 K8s 1.21 起正式毕业的 `policy/v1` API 中（1.20 及更早集群使用 `policy/v1beta1`），可以给核心工作负载补上最小可用预算：
+
+```yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-api-pdb
+  namespace: order-prod
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: order-api
+```
+
+配置 PDB 必须与 Deployment 副本数、HPA 的 `minReplicas` 联合校验，不能孤立设置。最隐蔽的运维故障出现在把 `minAvailable: 1`（或 `maxUnavailable: 0`）套在单副本应用或 `minReplicas: 1` 的服务上。
+
+在这种错配下，`kubectl get pdb` 里看到的 `ALLOWED DISRUPTIONS` 永远是 `0`。无论执行 `kubectl drain` 做内核升级，还是 Cluster Autoscaler 试图缩减空余节点，驱逐接口都会被 API Server 持续返回 `429 Too Many Requests`，整个节点卡死在 `SchedulingDisabled` 状态无法下线，节点池账单也会白白空转。
+
+稳妥的实践是：单副本服务绝不配置 `minAvailable: 1` 或 `maxUnavailable: 0`；多副本核心服务保持 `HPA minReplicas >= 3` 并配合 `maxUnavailable: 1` 或 `minAvailable: "60%"`，保证任意时刻至少留出 1 个允许中断配额。
+
+探针、优雅停机、资源配额、HPA 防抖与 PDB 并不是彼此独立的孤立清单。把它们的超时预算、资源基准和副本下限作为一个整体对齐，集群在滚动发版、突发流量与节点维护三种高频变更里才能稳住服务可用性。
 
 ## 参考文档
 

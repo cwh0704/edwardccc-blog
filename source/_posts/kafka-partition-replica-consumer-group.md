@@ -49,7 +49,7 @@ kafka-consumer-groups.sh --bootstrap-server 127.0.0.1:9092 \
 
 一个 Consumer Group 由若干消费者组成，组内分区分配策略由 `partition.assignment.strategy` 决定。2.1 版本默认是 `RangeAssignor`（按 Topic 逐个分配，每个 Topic 内按字典序排消费者再切分分区）；`RoundRobinAssignor` 把所有 Topic 的分区放在一起轮询分配；`StickyAssignor` 尽量保持已有分配不变，重平衡时搬动的分区更少。消费者通过心跳线程向 group coordinator 报活，`heartbeat.interval.ms` 默认 3 秒，`session.timeout.ms` 默认 10 秒，超过后 broker 认为消费者死亡并触发重平衡。另一个参数 `max.poll.interval.ms` 默认 5 分钟，限制两次调用 `poll()` 的最大间隔：业务处理太慢超过这个时间，即使心跳还在发，消费者也会被踢出组。
 
-2019 年常见的重平衡协议是 eager 模式：重平衡发生时组内所有消费者先停止消费、放弃全部分区，再统一重新分配，期间吞吐归零，还会产生重复消费（已拉取处理但没提交 offset 的消息会被新分配者重新拉取）。要避免在 `poll()` 之后跑长任务，必要时调小 `max.poll.records`（默认 500），或者把耗时处理丢给线程池，由自己控制 offset 提交。
+当前默认的重平衡协议是 eager 模式：重平衡发生时组内所有消费者先停止消费、放弃全部分区，再统一重新分配，期间吞吐归零，还会产生重复消费（已拉取处理但没提交 offset 的消息会被新分配者重新拉取）。要避免在 `poll()` 之后跑长任务，必要时调小 `max.poll.records`（默认 500），或者把耗时处理丢给线程池，由自己控制 offset 提交。
 
 ```java
 Properties props = new Properties();

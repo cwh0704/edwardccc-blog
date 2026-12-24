@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/ebpf-cilium-cloud-native-network-security.svg
 ---
 
-排查跨命名空间调用超时，常见的一幕是应用日志里只有一句 connection timed out，Hubble 按目的端口过滤后却显示流量的裁决为 DENIED，源身份显示为 world，和预期的调用方 Pod 对不上。继续追下去，调用方往往是节点上的 hostNetwork 采集组件或者集群外客户端。这个例子能说明，用 Cilium 做网络和安全之前，得先清楚它在哪一层工作、看到的“谁”到底是谁。
+排查跨命名空间调用超时，常见的一幕是应用日志里只有一句 connection timed out，Hubble 按目的端口过滤后却显示流量的裁决为 DROPPED，源身份显示为 world，和预期的调用方 Pod 对不上。继续追下去，调用方往往是节点上的 hostNetwork 采集组件或者集群外客户端。这个例子能说明，用 Cilium 做网络和安全之前，得先清楚它在哪一层工作、看到的“谁”到底是谁。
 
 Cilium 把转发、网络策略和观测都放进了 eBPF 数据面。能力很强，前提是理解清楚它的身份模型和策略语义，否则排障时会一直在错误的方向上找原因。
 
@@ -127,10 +127,10 @@ spec:
               values: ["/etc/shadow", "/var/run/secrets/"]
             - index: 1
               operator: "Equal"
-              values: ["4"]   # MAY_READ
+              values: ["4", "6"]   # MAY_READ(4) 与 MAY_READ|MAY_WRITE(6，对应 O_RDWR)
 ```
 
-注意 `security_file_permission` 的参数 1 是访问掩码，4 表示 `MAY_READ`；只看读取行为时把这个条件加上，能减少写操作带来的噪音。生产上更常用 `returnArgAction` 在函数返回时记录结果，或者配合 enforcement 动作阻断；阻断前要确认策略不会误伤正常进程，先从观测和告警跑一段时间更稳妥。
+注意 `security_file_permission` 的参数 1 是访问掩码，`4` 表示 `MAY_READ`，`6` 表示同时含读写（对应 `O_RDWR`，即 `MAY_READ|MAY_WRITE`）；同时匹配 `4` 和 `6` 能覆盖读写方式打开敏感文件的场景，又能过滤纯写操作带来的噪音。生产上更常用 `returnArgAction` 在函数返回时记录结果，或者配合 enforcement 动作阻断；阻断前要确认策略不会误伤正常进程，先从观测和告警跑一段时间更稳妥。
 
 ## 策略上线前要确认的几件事
 

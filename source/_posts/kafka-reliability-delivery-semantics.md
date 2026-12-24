@@ -97,8 +97,8 @@ Kafka 只保证**分区内有序**。要保证同一订单的事件按顺序处�
 
 ## 参考文档
 
-- [Apache Kafka Documentation: Design - Message Delivery Semantics](https://kafka.apache.org/44/design/design/#message-delivery-semantics)
-- [Apache Kafka Documentation: Producer Configs](https://kafka.apache.org/44/configuration/producer-configs/)
-- [Apache Kafka Documentation: Consumer Configs](https://kafka.apache.org/44/configuration/consumer-configs/)
+- [Apache Kafka 2.5 Documentation: Message Delivery Semantics](https://kafka.apache.org/25/documentation.html#semantics)
+- [Apache Kafka 2.5 Documentation: Producer Configs](https://kafka.apache.org/25/documentation.html#producerconfigs)
+- [Apache Kafka 2.5 Documentation: Consumer Configs](https://kafka.apache.org/25/documentation.html#consumerconfigs)
 - [KIP-98: Exactly Once Delivery and Transactional Messaging](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/66854913/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging)
 - [Confluent Blog: Exactly-once Semantics is Possible](https://www.confluent.io/blog/exactly-once-semantics-are-possible-heres-how-apache-kafka-does-it/)

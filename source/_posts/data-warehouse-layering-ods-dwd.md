@@ -50,8 +50,12 @@ FROM (
            ROW_NUMBER() OVER (PARTITION BY order_id
                               ORDER BY update_time DESC, etl_time DESC) AS rn
     FROM ods_trade_order_df o
-    WHERE dt = '${bizdate}'
-      AND shop_id NOT IN (SELECT shop_id FROM dim_test_shop) -- 示例：剔除测试店铺
+    WHERE o.dt = '${bizdate}'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM dim_test_shop s
+          WHERE s.shop_id = o.shop_id
+      ) -- 示例：剔除测试店铺，避开子查询含 NULL 时 NOT IN 静默返回空集
 ) t
 WHERE rn = 1;
 ```
@@ -69,6 +73,7 @@ FROM dwd_trade_order_df
 WHERE dt = '${bizdate}'
   AND order_status IN ('PAID', 'SHIPPED', 'FINISHED')
   AND pay_time IS NOT NULL
+  AND to_date(pay_time) = '${bizdate}'
 GROUP BY shop_id, channel;
 ```
 

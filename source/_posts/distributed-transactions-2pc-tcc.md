@@ -113,8 +113,8 @@ Saga 适合流程长、参与方多的业务，例如旅行预订里的机票、
 
 ## 参考文档
 
-- [ShardingSphere 4.0.0 文档 — XA](https://shardingsphere.apache.org/document/4.0.0/en/features/transaction/concept/xa/)
+- [MySQL 8.0 Reference Manual — XA Transactions](https://dev.mysql.com/doc/refman/8.0/en/xa.html)
 - [Azure Architecture Center — Compensating Transaction Pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction)
-- [Apache Seata Blog — Comprehensive Explanation of Distributed Transaction Seata and Its Three Modes](https://seata.apache.org/blog/seata-at-tcc-saga/)
+- [Hector Garcia-Molina & Kenneth Salem — Sagas (ACM SIGMOD 1987)](https://www.cs.cornell.edu/andru/cs711/2002fa/reading/sagas.pdf)
 - [Debezium Blog — Reliable Microservices Data Exchange With the Outbox Pattern](https://debezium.io/blog/2019/02/19/reliable-microservices-data-exchange-with-the-outbox-pattern/)
 - [microservices.io — Pattern: Saga](https://microservices.io/patterns/data/saga.html)

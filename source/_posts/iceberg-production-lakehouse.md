@@ -61,7 +61,7 @@ CALL lake.system.rewrite_data_files(
 );
 
 -- 合并碎片化的 manifest
-CALL lake.system.rewrite_manifest(table => 'db.orders');
+CALL lake.system.rewrite_manifests(table => 'db.orders');
 
 -- 清理旧快照，保留最近 10 个，同时保留 7 天内的时间旅行能力
 CALL lake.system.expire_snapshots(

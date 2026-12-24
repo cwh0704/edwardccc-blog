@@ -12,7 +12,7 @@ cover: /img/covers/redis7-multi-level-cache.svg
 
 商品详情、配置中心这类读多写少的接口，数据量不大，单靠 Redis 通常也扛得住；更难受的是网络往返、序列化和 Redis 单线程出口带宽带来的固定延迟，以及热点 key 把某个分片打满。引入本地缓存作为一级缓存后，延迟和回源量都会明显下降，但很快会遇到新问题：后台改了一条配置，各实例本地副本的过期时间不一致，用户刷新几次才看到新值。
 
-多级缓存麻烦的地方在失效通知和一致性边界，把数据拷一份到内存反而简单。Redis 7.0 引入了客户端缓存和 Lua 函数，7.4 又补上了哈希字段过期，这几项能力给多级缓存提供了更多工具，但各有前提，先按链路拆开看。
+多级缓存麻烦的地方在失效通知和一致性边界，把数据拷一份到内存反而简单。Redis 6.0 起引入的客户端缓存（`CLIENT TRACKING`）与 RESP3，加上 Redis 7.0 的 Redis Functions、Sharded Pub/Sub 与 Multi-Part AOF，以及 7.4 补上的哈希字段过期，给多级缓存提供了更多工具，但各有前提，先按链路拆开看。
 
 <!-- more -->
 
@@ -24,9 +24,9 @@ cover: /img/covers/redis7-multi-level-cache.svg
 
 Pub/Sub 不持久化，实例断线重连期间的消息会丢，所以订阅端必须有重连并重新订阅的逻辑，同时接受“靠 L1 短 TTL 收敛”的设计。如果业务对失效延迟极其敏感，可以用 Redis Streams 或监听 binlog 变更的方案替换 Pub/Sub，换取可重放能力，代价是消费位点管理和运维复杂度上升。
 
-## Redis 7 的三个能力点
+## 客户端缓存、Functions 与字段过期
 
-**客户端缓存（Client-side Caching）** 是 Redis 7.0 配合 RESP3 引入的能力。客户端执行 `CLIENT TRACKING ON` 后，服务端记录该客户端读过的 key；当这些 key 被修改时，服务端推送失效消息，客户端就可以安全地缓存查询结果。RESP2 连接不能直接接收推送，需要配合 `CLIENT TRACKING ON REDIRECT <client-id>` 把失效消息重定向到一条订阅了 `__redis__:invalidate` 的 Pub/Sub 连接。另一种是 BCAST 模式，按前缀广播失效，不需要服务端为每个 key 维护追踪表：
+**客户端缓存（Client-side Caching）** 引入于 Redis 6.0（配合 RESP3 协议），在 Redis 7.x 里仍是服务端辅助本地缓存失效的主要机制。客户端执行 `CLIENT TRACKING ON` 后，服务端记录该客户端读过的 key；当这些 key 被修改时，服务端推送失效消息，客户端就可以安全地缓存查询结果。RESP2 连接不能直接接收推送，需要配合 `CLIENT TRACKING ON REDIRECT <client-id>` 把失效消息重定向到一条订阅了 `__redis__:invalidate` 的 Pub/Sub 连接。另一种是 BCAST 模式，按前缀广播失效，不需要服务端为每个 key 维护追踪表：
 
 ```bash
 # RESP3 连接：只跟踪本连接读过的 key
@@ -38,7 +38,7 @@ CLIENT TRACKINGINFO
 
 普通模式下追踪表受 `tracking-table-max-keys` 限制，默认 100 万个 key，超过后服务端会提前淘汰追踪记录，表现为额外的失效通知；BCAST 模式不占追踪表内存，但失效消息按前缀广播，无法精细到具体 key。另外，连接池里任意一条连接断开时，客户端应清空本地缓存，因为服务端忘记该连接的追踪状态，断线期间不会补发失效消息。不同客户端库对 RESP3 跟踪的支持进度差异较大，接入前要确认所用版本和连接池管理方式。
 
-**Redis Functions** 也是 7.0 加入的，用来替代 `EVAL`/`SCRIPT LOAD` 的脚本管理方式。函数库通过 `FUNCTION LOAD` 加载后会随 RDB 和 AOF 持久化，并自动复制到副本，不会出现主从切换或重启后 `NOSCRIPT` 找不到脚本的问题。这段函数实现了“值等于预期版本才删除”的原子操作，适合缓存失效防覆盖：
+**Redis Functions** 在 Redis 7.0 加入（同版本还引入了 Sharded Pub/Sub 与 Multi-Part AOF），用来替代 `EVAL`/`SCRIPT LOAD` 的脚本管理方式。函数库通过 `FUNCTION LOAD` 加载后会随 RDB 和 AOF 持久化，并自动复制到副本，不会出现主从切换或重启后 `NOSCRIPT` 找不到脚本的问题。这段函数实现了“值等于预期版本才删除”的原子操作，适合缓存失效防覆盖：
 
 ```lua
 #!lua name=cache

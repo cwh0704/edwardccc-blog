@@ -16,7 +16,7 @@ cover: /img/covers/istio-sidecar-traffic-management.svg
 
 ## Sidecar 如何劫持一个 Pod 的流量
 
-在 Istio 1.6/1.7 这套版本里，控制面已经合并为单一的 `istiod`：它把流量配置通过 xDS 下发给数据面的 Envoy，同时承担证书签发与分发、Sidecar 注入等职责。回顾版本变化：Istio 1.5 引入 `istiod`，把 Pilot、Citadel、Galley 和 sidecar injector 的功能收拢到一起，并弃用 Mixer，遥测改由 Envoy 直接产生；1.6 移除了 Citadel、Galley、sidecar injector 等独立部署，正式完成合并；Mixer 相关功能一直保留到 1.7 的维护期，到 1.8 才被彻底移除。数据面则是每个业务 Pod 注入的 `istio-proxy` 容器，以及一个在业务容器启动前运行的 `istio-init` 初始化容器。init 容器写入 iptables 规则，把出站 TCP 流量重定向到 Envoy 的 15001 端口，入站流量重定向到 15006 端口，业务进程本身完全不知道代理的存在；Envoy 侧还有 15000 的管理端口和 15021 的就绪探针端口（1.6 起从 15020 改过来）。
+在 Istio 1.6/1.7 这套版本里，控制面已经合并为单一的 `istiod`：它把流量配置通过 xDS 下发给数据面的 Envoy，同时承担证书签发与分发、Sidecar 注入等职责。从版本演进看，Istio 1.5 引入 `istiod`，把 Pilot、Citadel、Galley 和 sidecar injector 收拢到一起，并弃用 Mixer，遥测改由 Envoy 直接产生；1.6 移除了 Citadel、Galley、sidecar injector 等独立组件；目前 1.7 仍在维护期内保留 Mixer 兼容，1.8 则已彻底移除 Mixer。数据面则是每个业务 Pod 注入的 `istio-proxy` 容器，以及一个在业务容器启动前运行的 `istio-init` 初始化容器。init 容器写入 iptables 规则，把出站 TCP 流量重定向到 Envoy 的 15001 端口，入站流量重定向到 15006 端口，业务进程本身完全不知道代理的存在；Envoy 侧还有 15000 的管理端口和 15021 的就绪探针端口（1.6 起从 15020 改过来）。
 
 所以一次服务间调用实际路径是：调用方应用 → 本机 iptables → 调用方 Envoy →（启用 mTLS 时加密）→ 被调方 Envoy → 本机应用。多出来的两跳代理带来延迟、CPU 和内存开销，也让每个 Pod 需要额外配置 sidecar 的资源 request/limit。好处是治理逻辑从各语言 SDK 里抽离出来：Java、Go、Python 服务不需要各自实现重试、熔断和双向 TLS，改一份 YAML 就能统一生效。
 

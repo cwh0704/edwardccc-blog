@@ -36,7 +36,7 @@ Spring 的入口在 `AbstractPlatformTransactionManager#getTransaction`，它会
 
 最常被误解的是 REQUIRES_NEW 和 NESTED。REQUIRES_NEW 会挂起外层事务，再从连接池拿一条新连接；外层的锁和未提交数据在另一个事务里看不到，内层提交后也不会随外层回滚。如果外层本身持有一条连接，内层又要求一条，高并发下连接池很容易被占满，所有请求都在等连接，形成类似死锁的僵局。还要注意，内层如果已经提交，外层后续失败回滚并不会撤销它，审计、日志这类“独立留痕”场景才适合这样做。
 
-NESTED 共用同一条连接，通过 JDBC Savepoint 实现，内层抛异常时只回滚到保存点，外层可以选择继续提交。它要求事务管理器支持嵌套事务：`DataSourceTransactionManager` 默认 `nestedTransactionAllowed=true`，只要 JDBC 驱动支持 Savepoint 即可；`JtaTransactionManager` 不支持 NESTED，会直接抛出 `NestedTransactionNotSupportedException`，不会退化成 REQUIRED；`JpaTransactionManager` 默认关闭嵌套事务，需要手动 `setNestedTransactionAllowed(true)`，并且保存点只作用于同一连接上的 JDBC 操作，JPA 的 EntityManager 缓存不参与回滚。接入前要按实际事务管理器确认。
+NESTED 共用同一条连接，通过 JDBC Savepoint 实现，内层抛异常时只回滚到保存点，外层可以选择继续提交。它要求事务管理器和底层方言同时支持保存点：`DataSourceTransactionManager` 默认 `nestedTransactionAllowed=true`，只要 JDBC 驱动支持 Savepoint 即可；`JtaTransactionManager` 不支持 NESTED，会直接抛出 `NestedTransactionNotSupportedException`，不会退化成 REQUIRED；`JpaTransactionManager` 默认关闭嵌套事务，且 Spring 默认的 `HibernateJpaDialect` 并不支持 JDBC Savepoint，即使手动开启 `setNestedTransactionAllowed(true)`，调用 `NESTED` 仍会抛出 `NestedTransactionNotSupportedException`（除非自定义支持保存点的 `JpaDialect`，而即便如此，JPA 的 `EntityManager` 一级缓存也不会随保存点回滚）。接入前要按实际事务管理器实测确认。
 
 ## 回滚规则：默认只认两类异常
 
@@ -108,6 +108,6 @@ transactionTemplate.executeWithoutResult(status -> {
 
 - [Spring Framework 5.3 Reference — Transaction Propagation](https://docs.spring.io/spring-framework/docs/5.3.x/reference/html/data-access.html#tx-propagation)
 - [Spring Framework 5.3 Reference — Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/docs/5.3.x/reference/html/data-access.html#transaction-declarative-rolling-back)
-- [Spring Framework 5.3 API — @Transactional](https://docs.spring.io/spring-framework/docs/5.3.39/javadoc-api/org/springframework/transaction/annotation/Transactional.html)
-- [Spring Framework 5.3 API — Propagation](https://docs.spring.io/spring-framework/docs/5.3.39/javadoc-api/org/springframework/transaction/annotation/Propagation.html)
+- [Spring Framework 5.3.14 API — @Transactional](https://docs.spring.io/spring-framework/docs/5.3.14/javadoc-api/org/springframework/transaction/annotation/Transactional.html)
+- [Spring Framework 5.3.14 API — Propagation](https://docs.spring.io/spring-framework/docs/5.3.14/javadoc-api/org/springframework/transaction/annotation/Propagation.html)
 - [Baeldung — Transaction Propagation and Isolation in Spring @Transactional](https://www.baeldung.com/spring-transactional-propagation-isolation#transaction-propagations)

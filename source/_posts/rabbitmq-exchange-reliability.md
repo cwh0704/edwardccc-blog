@@ -42,7 +42,7 @@ channel.queueBind("order.notify.queue", "order.exchange", "order.*.paid");
 
 “消息不丢”需要在生产端、Broker 和消费端各自做好，漏掉任何一段都会出现缺口。
 
-生产端：交换机和队列声明为 durable，消息设置 `deliveryMode=2`（`MessageProperties.PERSISTENT_TEXT_PLAIN`），否则重启后队列和消息都没了。但只靠持久化还不够，Broker 需要确认接管了消息，靠的是 publisher confirm。开启 confirm 后，Broker 对每条消息回 `basic.ack` 或 `basic.nack`；对发往 durable 队列的持久化消息，ack 要等消息批量写入磁盘之后才返回，持续写入时延迟可能到几百毫秒。需要留意的是经典队列在发送 ack 前并不保证 `fsync`，因此主机掉电仍有丢失已确认消息的可能；对数据安全要求更高的场景要额外评估，不能把 confirm 当成绝对保险。
+生产端：交换机和队列声明为 durable，消息设置 `deliveryMode=2`（`MessageProperties.PERSISTENT_TEXT_PLAIN`），否则重启后队列和消息都没了。但只靠持久化还不够，Broker 需要确认接管了消息，靠的是 publisher confirm。开启 confirm 后，Broker 对每条消息回 `basic.ack` 或 `basic.nack`；对发往 durable 队列的持久化消息，ack 要等消息批量写入磁盘之后才返回，持续写入时延迟可能到几百毫秒。需要留意的是 RabbitMQ 队列在发送 ack 前并不保证 `fsync`，因此主机掉电仍有丢失已确认消息的可能；对数据安全要求更高的场景要额外评估，不能把 confirm 当成绝对保险。
 
 ```java
 channel.confirmSelect();
@@ -50,7 +50,8 @@ channel.addConfirmListener(
     (seq, multiple) -> System.out.println("ack seq=" + seq),
     (seq, multiple) -> System.out.println("nack seq=" + seq));
 
-channel.basicPublish("order.exchange", "order.paid",
+// 路由键 order.domestic.paid 匹配上面 topic 绑定键 order.*.paid（* 匹配中间一个单词）
+channel.basicPublish("order.exchange", "order.domestic.paid",
         MessageProperties.PERSISTENT_TEXT_PLAIN, payload);
 ```
 
@@ -69,7 +70,7 @@ channel.basicConsume("order.notify.queue", false, (consumerTag, delivery) -> {
         // 不重回队列，由死信交换机接管
         channel.basicNack(tag, false, false);
     }
-});
+}, consumerTag -> {});
 ```
 
 ## 死信队列、TTL 与重复投递
@@ -83,7 +84,7 @@ args.put("x-dead-letter-routing-key", "order.dead");
 channel.queueDeclare("order.notify.queue", true, false, false, args);
 ```
 
-用 TTL 加死信可以实现延迟消息，但按消息设置的 TTL（`expiration` 属性）在经典队列里只会在消息到达队头时检查是否过期：如果先入队一条长 TTL 消息，后面短 TTL 的消息只能排队等着，被堵到长消息过期为止，延迟并不准确。需要较精确的延迟投递时，可以按固定延迟拆成多个队列，或者使用 `rabbitmq_delayed_message_exchange` 插件，再或者退回到业务侧的定时表扫描。
+用 TTL 加死信可以实现延迟消息，但按消息设置的 TTL（`expiration` 属性）在队列里只会在消息到达队头时检查是否过期：如果先入队一条长 TTL 消息，后面短 TTL 的消息只能排队等着，被堵到长消息过期为止，延迟并不准确。需要较精确的延迟投递时，可以按固定延迟拆成多个队列，或者使用 `rabbitmq_delayed_message_exchange` 插件，再或者退回到业务侧的定时表扫描。
 
 消息重复是常态：生产者超时重发、消费者处理完还没来得及 ack 连接就断开、网络抖动都可能造成重投。RabbitMQ 提供的是 at-least-once 语义，业务侧必须自己保证幂等，常见做法是数据库唯一索引或去重表，记录业务唯一键和处理状态。不要在 MQ 层追求 exactly-once。
 
@@ -91,7 +92,7 @@ channel.queueDeclare("order.notify.queue", true, false, false, args);
 
 队列堆积时先看 `rabbitmqctl list_queues name messages messages_ready messages_unacknowledged consumers`，区分是没人消费还是消费太慢。`unacknowledged` 持续上涨而 `consumers` 不为零，多半是消费者卡在某个远程调用上或者忘记 ack。也可以用 `rabbitmqctl list_consumers`、`list_channels` 查看消费者和通道状态。
 
-`Connection` 和 `Channel` 都不是线程安全的，尤其是 `Channel`，多个线程共用一个 Channel 并发发布会出现帧交错和各种奇怪的 channel 错误，应该每个线程或每次操作单独获取 Channel，并复用连接。消息体也别太大，几十 KB 以上就要考虑改成传对象存储地址。
+`Connection` 是线程安全的，推荐在进程内作为长连接复用；非线程安全的是 `Channel`，多个线程共用一个 Channel 并发发布会出现帧交错和各种 channel 协议错误，应该每个线程或每次操作单独获取 Channel。消息体也别太大，几十 KB 以上就要考虑改成传对象存储地址。
 
 还有两个容易忽略的系统级行为：磁盘或内存触发告警时，RabbitMQ 会阻塞所有发布连接，表现是生产者卡住而消费者正常；队列、交换机名打错或 binding key 不匹配时消息会被静默丢弃。每引入一个交换机和重试路径，都要把积压告警、死信告警和消息重放手段一起设计好，否则真出问题时只能手工从日志里捞消息。
 

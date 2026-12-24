@@ -50,8 +50,8 @@ resp = client.messages.create(
                "content": "tenant=t-42\n订单 A1001 还没发货"}],
 )
 u = resp.usage
-total = u.input_tokens + u.cache_creation_input_tokens + u.cache_read_input_tokens
-print(u.cache_read_input_tokens / total, u.cache_creation_input_tokens)
+total = u.input_tokens + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0)
+print((u.cache_read_input_tokens or 0) / total, u.cache_creation_input_tokens or 0)
 ```
 
 ## 提示词、工具与模型变更的发布方式
@@ -62,7 +62,7 @@ Claude 的缓存层级是 tools → system → messages，改动上层会让该�
 
 ## 成本、命中率与毛利核算
 
-先算回本所需的复用次数：写入倍率 `w`、读取倍率 `r` 时，`w + (n-1)r < n` 才算省，1.25 倍写入配 0.1 倍读取要复用 2 次，2 倍或 2.5 倍写入要 3 次。Anthropic 的 5 分钟 TTL 每次命中免费续期，请求间隔在 5 分钟内的密集流量用默认档；间隔超过 5 分钟、一小时内能复用三次以上，1 小时档才低于不用缓存，一小时内只跑两次反而更贵。
+先算回本所需的总调用次数 `n`（首轮写入 1 次加后续缓存复用 `n-1` 次）：写入倍率 `w`、读取倍率 `r` 时，`w + (n-1)r < n` 才算省。按读取 0.1 倍计，1.25 倍写入总跑 2 次（复用 1 次）就能回本，2 倍或 2.5 倍写入要总跑 3 次（复用 2 次）才划算。Anthropic 的 5 分钟 TTL 每次命中免费续期，请求间隔在 5 分钟内的密集流量用默认档；间隔超过 5 分钟、一小时内能跑满 3 次以上（复用 2 次以上），1 小时档才低于不用缓存，一小时内只跑两次反而更贵。
 
 命中率要按 token 算，分母是读、写和未命中三部分之和，请求命中率会掩盖长前缀的收益。读/写比太低说明前缀里混进了每轮变化的内容，写入费吃掉了折扣。稳态模型可以按 `前缀 × (命中率 × 读倍率 + (1 - 命中率) × 写倍率) + 新增输入` 算出等效输入 token，乘以基础单价即成本；输出不受缓存影响。40k 前缀、90% 命中、基础价 $3/M 输入和 $15/M 输出时，单次成本约从 $0.131 降到 $0.037；按每次 $0.15 收费，毛利从 12% 升到 75%。
 
@@ -75,7 +75,8 @@ def per_call(prefix: int, suffix: int, out: int, hit: float,
     cost = in_cost + out * out_price / 1e6
     return cost, 1 - cost / price
 
-def min_reuses(write: float, read: float = 0.1) -> int:
+def min_total_calls(write: float, read: float = 0.1) -> int:
+    # 返回首次写入加后续缓存复用的最少总调用次数（对应缓存复用 n - 1 次）
     n = 1
     while write + (n - 1) * read >= n:
         n += 1
@@ -83,7 +84,7 @@ def min_reuses(write: float, read: float = 0.1) -> int:
 
 cost, margin = per_call(40_000, 800, 600, hit=0.9)
 print(f"${cost:.4f}/call, margin {margin:.0%}")   # $0.0372/call, margin 75%
-print(min_reuses(1.25), min_reuses(2.0), min_reuses(2.5))  # 2 3 3
+print(min_total_calls(1.25), min_total_calls(2.0), min_total_calls(2.5))  # 2 3 3
 ```
 
 ## 多租户、流式与监控口径

@@ -16,7 +16,7 @@ cover: /img/covers/mysql-transaction-isolation.svg
 
 ## 脏读、不可重复读与幻读
 
-脏读是事务 A 读到了事务 B 还没提交的数据，B 一旦回滚，A 读到的就是无效值。不可重复读是事务 A 内两次读同一行，中间事务 B 修改并提交，两次结果不同，针对的是已有行的更新。幻读则是事务 A 按同一条件查询两次，中间事务 B 插入或删除了符合条件的行，第二次结果集多出或少了记录。SQL 标准定义的隔离级别依次是读未提交、读已提交、可重复读、串行化，允许的并发异常逐级减少。InnoDB 默认是 REPEATABLE READ；很多互联网应用会主动改成 READ COMMITTED 来减少间隙锁和死锁，但切换前要确认 `binlog_format` 为 ROW，否则基于语句的复制在主从环境下可能产生不一致。
+脏读是事务 A 读到了事务 B 还没提交的数据，B 一旦回滚，A 读到的就是无效值。不可重复读是事务 A 内两次读同一行，中间事务 B 修改并提交，两次结果不同，针对的是已有行的更新。幻读则是事务 A 按同一条件查询两次，中间事务 B 插入或删除了符合条件的行，第二次结果集多出或少了记录。SQL 标准定义的隔离级别依次是读未提交、读已提交、可重复读、串行化，允许的并发异常逐级减少。InnoDB 默认是 REPEATABLE READ；很多互联网应用会主动改成 READ COMMITTED 来减少间隙锁和死锁，但切换前要确认 `binlog_format` 为 ROW（或 MIXED）：在开启 binlog 时，MySQL 5.7 禁止在 RC 隔离级别下使用 `STATEMENT` 格式执行更新，会直接报错拒绝，因为基于语句的复制无法保证主从数据一致。
 
 先用两个会话看快照读的差异，本地示例表只放一条数据方便观察：
 
@@ -92,8 +92,8 @@ SHOW ENGINE INNODB STATUS\G
 
 ## 参考文档
 
-- [MySQL 8.0 Reference Manual — Transaction Isolation Levels](https://dev.mysql.com/doc/refman/8.0/en/innodb-transaction-isolation-levels.html)
-- [MySQL 8.0 Reference Manual — Consistent Nonlocking Reads](https://dev.mysql.com/doc/refman/8.0/en/innodb-consistent-read.html)
-- [MySQL 8.0 Reference Manual — InnoDB Locking](https://dev.mysql.com/doc/refman/8.0/en/innodb-locking.html)
-- [MySQL 8.0 Reference Manual — Deadlocks in InnoDB](https://dev.mysql.com/doc/refman/8.0/en/innodb-deadlocks.html)
+- [MySQL 5.7 Reference Manual — Transaction Isolation Levels](https://dev.mysql.com/doc/refman/5.7/en/innodb-transaction-isolation-levels.html)
+- [MySQL 5.7 Reference Manual — Consistent Nonlocking Reads](https://dev.mysql.com/doc/refman/5.7/en/innodb-consistent-read.html)
+- [MySQL 5.7 Reference Manual — InnoDB Locking](https://dev.mysql.com/doc/refman/5.7/en/innodb-locking.html)
+- [MySQL 5.7 Reference Manual — Deadlocks in InnoDB](https://dev.mysql.com/doc/refman/5.7/en/innodb-deadlocks.html)
 - [Percona Blog — MySQL Performance Implications: InnoDB Isolation Modes](https://www.percona.com/blog/mysql-performance-implications-of-innodb-isolation-modes/)

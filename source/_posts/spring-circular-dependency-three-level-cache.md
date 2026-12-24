@@ -99,7 +99,7 @@ public class OrderService {
 ## 参考文档
 
 - [Spring Framework 5.3 Reference — Dependency Injection](https://docs.spring.io/spring-framework/docs/5.3.x/reference/html/core.html#beans-dependencies)
-- [Spring Framework 5.3 API — DefaultSingletonBeanRegistry](https://docs.spring.io/spring-framework/docs/5.3.39/javadoc-api/org/springframework/beans/factory/support/DefaultSingletonBeanRegistry.html)
-- [Spring Framework 5.3 API — AbstractAutowireCapableBeanFactory](https://docs.spring.io/spring-framework/docs/5.3.39/javadoc-api/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.html#setAllowCircularReferences-boolean-)
+- [Spring Framework 5.3.15 API — DefaultSingletonBeanRegistry](https://docs.spring.io/spring-framework/docs/5.3.15/javadoc-api/org/springframework/beans/factory/support/DefaultSingletonBeanRegistry.html)
+- [Spring Framework 5.3.15 API — AbstractAutowireCapableBeanFactory](https://docs.spring.io/spring-framework/docs/5.3.15/javadoc-api/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.html#setAllowCircularReferences-boolean-)
 - [Spring Boot 2.6 Release Notes — Circular References Prohibited by Default](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-2.6-Release-Notes#circular-references-prohibited-by-default)
 - [Baeldung — Circular Dependencies in Spring](https://www.baeldung.com/circular-dependencies-in-spring#Workarounds)

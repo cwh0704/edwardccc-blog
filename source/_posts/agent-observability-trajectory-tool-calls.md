@@ -90,4 +90,4 @@ ORDER BY runs DESC;
 - [OpenTelemetry Docs — Sampling](https://opentelemetry.io/docs/concepts/sampling/)
 - [OpenTelemetry Docs — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/)
 - [W3C Trace Context](https://www.w3.org/TR/trace-context/)
-- [OpenTelemetry GenAI Semantic Conventions — Client Inference](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-inference.md)
+- [OpenTelemetry Semantic Conventions v1.37.0 — GenAI Agent Spans](https://github.com/open-telemetry/semantic-conventions/blob/v1.37.0/docs/gen-ai/gen-ai-agent-spans.md)

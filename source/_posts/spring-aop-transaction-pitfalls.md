@@ -27,11 +27,11 @@ Spring Boot 2.0 起默认把 `spring.aop.proxy-target-class` 设为 `true`，统
 平时碰到的问题大致有这几类：
 
 1. **自调用**：同类里 `this.method()` 或直接调方法名。把被调方法拆到另一个 Bean，或者注入自身代理、使用 `AopContext.currentProxy()`（需要 `@EnableAspectJAutoProxy(exposeProxy = true)`）。后两种会让代码和 Spring 耦合，拆服务更干净。
-2. **非 public 方法**：Spring 5 及之前，事务属性解析默认只看 `public` 方法，`protected`、包可见、`private` 上的 `@Transactional` 会被直接忽略，启动时也不会报错。CGLIB 虽然能继承 `protected` 方法，但注解不会被解析，不要依赖这种未定义行为。
+2. **非 public 方法**：Spring 中，事务属性解析默认只看 `public` 方法，`protected`、包可见、`private` 上的 `@Transactional` 会被直接忽略，启动时也不会报错。CGLIB 虽然能继承 `protected` 方法，但注解不会被解析，不要依赖这种未定义行为。
 3. **异常被吞**：方法里 `try/catch` 后没有继续抛出，拦截器看到正常返回，事务提交。
 4. **回滚规则不对**：默认只对 `RuntimeException` 和 `Error` 回滚，受检异常（比如 `IOException`、自定义 `Exception`）不会触发回滚，需要 `rollbackFor = Exception.class`。
 5. **传播行为理解错**：`REQUIRES_NEW` 会挂起外层事务、另开一个连接；如果外层已经锁住某行，内层又去更新同一行，就会自己等自己直到锁超时。
-6. **多数据源下用错事务管理器**：`@Transactional` 默认按类型查找唯一的事务管理器，有多个数据源又没有通过 `transactionManager` 属性（或 `@Transactional` 所在配置类上的 `@Primary`）指定时，可能连事务管理器都没绑定上。
+6. **多数据源下用错事务管理器**：`@Transactional` 默认按类型查找唯一的事务管理器，有多个数据源又没有通过 `transactionManager` 属性（或在默认 `PlatformTransactionManager` 的 `@Bean` 定义上标注 `@Primary`）指定时，可能连事务管理器都没绑定上。
 7. **跨线程调用**：事务上下文挂在 `ThreadLocal`（`TransactionSynchronizationManager`）上，`@Async`、线程池或手工 `new Thread` 里执行的方法不会继承外层事务。
 8. **存储引擎不支持事务**：表是 MyISAM 或者走的是非事务表，注解再正确也回滚不了。现在少见，接手老库时仍然会遇到。
 

@@ -62,6 +62,7 @@ kind: Pod
 metadata:
   name: gpu-inference-demo
 spec:
+  restartPolicy: Never
   nodeSelector:
     nvidia.com/gpu.product: NVIDIA-A100-SXM4-80GB
   tolerations:

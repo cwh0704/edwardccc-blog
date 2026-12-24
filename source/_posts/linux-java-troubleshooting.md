@@ -90,7 +90,7 @@ Java 8 的 GC 日志还是这套 `PrintGCDetails` 参数；统一日志（`-Xlog
 
 这些命令都跑在生产机器上，代价要心里有数。`jstack` 依赖安全点，正在做长时间 JNI 调用或大内存拷贝的线程可能等很久；`jmap -dump:live` 先触发 Full GC 再把堆写出去，堆越大停顿越长；`jmap -histo:live` 同样会 Full GC。比较稳的做法是低峰期抓两次对比，或者从多个实例里挑一台摘掉流量再操作，并确认磁盘有足够空间。
 
-容器环境还要多一层判断。Docker 下 JVM 退出码 137 表示被内核 SIGKILL（128+9），多半是超过 cgroup 内存上限被 `OOMKilled`，而不是 Java 层抛了 `OutOfMemoryError`，所以日志和堆转储里什么都没有。2018 年常见的问题是较老的 8 版本按宿主机内存计算默认堆：8u131 之后能自动识别 Docker 的 CPU 限制，内存限制则需要显式打开实验开关 `-XX:+UnlockExperimentalVMOptions -XX:+UseCGroupMemoryLimitForHeap`，配合 `-XX:MaxRAMFraction`（默认 4，即上限的四分之一）估算堆；或者直接显式写死 `-Xmx`。`docker inspect` 看 `OOMKilled` 和退出码，再看容器 limit 与 `-Xmx` 的差值，比盲猜快得多。
+容器环境还要多一层判断。Docker 下 JVM 退出码 137 表示被内核 SIGKILL（128+9），多半是超过 cgroup 内存上限被 `OOMKilled`，而不是 Java 层抛了 `OutOfMemoryError`，所以日志和堆转储里什么都没有。目前常见的问题是较老的 8 版本按宿主机内存计算默认堆：8u131 之后能自动识别 Docker 的 CPU 限制，内存限制则需要显式打开实验开关 `-XX:+UnlockExperimentalVMOptions -XX:+UseCGroupMemoryLimitForHeap`，配合 `-XX:MaxRAMFraction`（默认 4，即上限的四分之一）估算堆；或者直接显式写死 `-Xmx`。`docker inspect` 看 `OOMKilled` 和退出码，再看容器 limit 与 `-Xmx` 的差值，比盲猜快得多。
 
 线上 CPU 飙高时能做的决策其实不多：抓两三次栈、看一次 GC 趋势、判断是业务代码还是 GC，然后决定重启、限流还是摘节点，剩下的交给本地复现。省时间的办法是在平时把 GC 日志、堆转储目录和基础监控准备好，等告警响了再上机器敲命令，往往来不及。
 

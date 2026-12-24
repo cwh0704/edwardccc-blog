@@ -59,6 +59,7 @@ Ray Serve 的 Deployment 用 Python 类描述，直接声明副本数、GPU 需�
 ```python
 from ray import serve
 from ray.serve.handle import DeploymentHandle
+from starlette.requests import Request
 
 
 @serve.deployment(num_replicas=2, ray_actor_options={"num_gpus": 1})
@@ -76,8 +77,9 @@ class Pipeline:
     def __init__(self, generator: DeploymentHandle):
         self.generator = generator
 
-    async def __call__(self, request: dict) -> str:
-        prompt = request["prompt"].strip()
+    async def __call__(self, request: Request) -> str:
+        payload = await request.json()
+        prompt = payload["prompt"].strip()
         return await self.generator.generate.remote(prompt)
 
 

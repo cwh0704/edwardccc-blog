@@ -71,7 +71,6 @@ general_settings:
 ```python
 import json
 import httpx
-from fastapi.responses import StreamingResponse
 
 UPSTREAM = "http://provider.example.com/v1/chat/completions"
 

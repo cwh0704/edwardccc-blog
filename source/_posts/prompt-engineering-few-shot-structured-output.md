@@ -24,7 +24,7 @@ cover: /img/covers/prompt-engineering-few-shot-structured-output.svg
 
 2024 年做结构化输出基本有三种做法。最直接的是纯 Prompt 约束，在提示里写清 JSON 字段并让模型只输出 JSON，最灵活也最脆弱。严谨一点用 JSON 模式，例如 Chat Completions 的 `response_format={"type": "json_object"}`，能保证返回的是合法 JSON，但字段是否齐全、枚举是否合法仍需自己校验；而且当时要求对话里必须出现 `json` 字样，否则请求直接返回错误，输出被 `max_tokens` 截断时也只会得到不完整的 JSON，必须检查 `finish_reason`。更稳的是工具调用：把 JSON Schema 放进工具的 `parameters` 里，让模型调用工具，参数天然是一个 JSON 字符串，通常比纯文本约束可靠。还可以把 `tool_choice` 指定到具体函数，避免模型只回复一段自然语言而没调用工具。
 
-即便用工具调用，也必须假设模型会给出不合法的参数。我习惯用工具 Schema 定义结构、用 Pydantic 做二次校验，校验失败时把错误信息作为工具结果回给模型修正一次，但设置重试上限。当时各平台对 JSON Schema 的支持还是子集，`anyOf`、可空类型和嵌套结构的表现并不一致，所以 Schema 里尽量用扁平对象和 `enum`，缺失值用空字符串表示，进代码后再转成 `None`。另外要设置 `parallel_tool_calls=False`，或者完整处理每个 `tool_call_id`，不要只取第一个调用然后漏掉其余调用的回填。
+即便用工具调用，也必须假设模型会给出不合法的参数。我习惯用工具 Schema 定义结构、用 Pydantic 做二次校验，校验失败时把错误信息作为工具结果回给模型修正一次，但设置重试上限。当时各平台对 JSON Schema 的支持还是子集，`anyOf`、可空类型和嵌套结构的表现并不一致，所以 Schema 里尽量用扁平对象和 `enum`，缺失值用空字符串表示，进代码后再转成 `None`。另外，模型在单轮回复里可能返回多个 `tool_calls`，客户端需要显式校验数量并在超出一条时拒绝（或仅取首个完成单次抽取），若需要继续多轮回填，则必须为每个 `tool_call_id` 都补齐 `tool` 消息，不要只取第一个调用然后漏掉其余调用的回填。
 
 ```python
 import json
@@ -78,8 +78,7 @@ def extract_ticket(user_text: str, max_retries: int = 2) -> Ticket:
     for _ in range(max_retries + 1):
         resp = client.chat.completions.create(
             model=MODEL, messages=messages, tools=[TOOL],
-            tool_choice=tool_choice, parallel_tool_calls=False,
-            temperature=0, max_tokens=256,
+            tool_choice=tool_choice, temperature=0, max_tokens=256,
         )
         choice = resp.choices[0]
         if choice.finish_reason == "length":

@@ -104,7 +104,7 @@ for i in $(seq 1 20); do
     --data-urlencode 'query=histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{app="order",env="staging"}[2m])))' \
     | python3 -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(r[0]["value"][1] if r else "NaN")')
   err=$(curl -sG 'http://127.0.0.1:9090/api/v1/query' \
-    --data-urlencode 'query=sum(rate(http_server_requests_seconds_count{app="order",status=~"5.."}[2m])) / sum(rate(http_server_requests_seconds_count{app="order"}[2m]))' \
+    --data-urlencode 'query=(sum(rate(http_server_requests_seconds_count{app="order",status=~"5.."}[2m])) or vector(0)) / sum(rate(http_server_requests_seconds_count{app="order"}[2m]))' \
     | python3 -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(r[0]["value"][1] if r else "NaN")')
   echo "$(date +%T) p99=${p99}s error_rate=${err}"
   if [ "$err" = "NaN" ] || [ "$p99" = "NaN" ]; then

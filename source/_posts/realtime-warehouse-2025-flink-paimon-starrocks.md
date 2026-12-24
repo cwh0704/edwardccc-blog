@@ -34,7 +34,7 @@ source:
   port: 3306
   username: cdc_user
   password: cdc_pass
-  tables: 'app\.orders, app\.refunds'
+  tables: app.orders, app.refunds
   server-id: 5400-5404
   server-time-zone: Asia/Shanghai
 
@@ -45,9 +45,9 @@ sink:
   catalog.properties.warehouse: s3://lakehouse/warehouse
 
 route:
-  - source-table: 'app\.orders'
+  - source-table: app.orders
     sink-table: ods.ods_orders
-  - source-table: 'app\.refunds'
+  - source-table: app.refunds
     sink-table: ods.ods_refunds
 
 pipeline:

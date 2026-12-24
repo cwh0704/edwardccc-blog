@@ -90,8 +90,8 @@ String putUrl = client.getPresignedObjectUrl(
 
 ## 参考文档
 
-- [MinIO Documentation — Erasure Coding](https://docs.min.io/aistor/operations/core-concepts/erasure-coding/)
-- [MinIO Documentation — Access Control with Policy Management](https://docs.min.io/aistor/administration/iam/access/)
+- [MinIO GitHub Docs — Erasure Code Quickstart Guide](https://github.com/minio/minio/blob/RELEASE.2021-11-05T09-16-26Z/docs/erasure/README.md)
+- [MinIO GitHub Docs — Multi-user Quickstart Guide (IAM & Policies)](https://github.com/minio/minio/blob/RELEASE.2021-11-05T09-16-26Z/docs/multi-user/README.md)
 - [Amazon S3 User Guide — Uploading objects using multipart upload](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)
 - [Amazon S3 User Guide — Download and upload objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
 - [MinIO Blog — Object Locking, Versioning, Legal Holds and Modes in MinIO](https://www.min.io/blog/object-locking-versioning-and-holds-in-minio)

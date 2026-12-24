@@ -76,6 +76,7 @@ jobs:
           ignore-unfixed: true
       - uses: sigstore/cosign-installer@v3
       - run: cosign sign --yes registry.example.com/team/order-api@${{ steps.build.outputs.digest }}
+      - uses: anchore/sbom-action/download-syft@v0
       - name: Attest SBOM
         run: |
           syft registry.example.com/team/order-api@${{ steps.build.outputs.digest }} \

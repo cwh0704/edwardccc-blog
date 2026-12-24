@@ -31,10 +31,10 @@ val result = events
   .filter($"event_type" === "pay" && $"amount" > 100)
   .select($"user_id", $"amount")
 
-result.explain("formatted")
+result.explain("extended")
 ```
 
-`explain("formatted")` 是 Spark 3.x 里比较直观的输出格式，会分别展示解析后的逻辑计划、优化后的逻辑计划和最终物理计划。排查问题时最该看的是物理计划里的 `FileScan` 节点：`PartitionFilters`、`PushedFilters`、`ReadSchema` 三个字段直接对应分区裁剪、谓词下推和列裁剪是否生效。注意 `PushedFilters` 只是把条件下发给读取器做跳过，Spark 仍会在扫描节点之上保留一个 `Filter` 做正确性兜底，所以“下推了”不等于“执行计划里没有 Filter”。
+`explain("extended")` 会完整输出 Parsed Logical Plan、Analyzed Logical Plan、Optimized Logical Plan 和 Physical Plan 四段计划，适合对照规则改写前后的变化；如果只想看物理计划，可以用 `explain("formatted")`，它只输出编号算子树和逐节点明细形式的物理计划，在算子很多时更易扫读。排查问题时最该看的是物理计划里的 `FileScan` 节点：`PartitionFilters`、`PushedFilters`、`ReadSchema` 三个字段直接对应分区裁剪、谓词下推和列裁剪是否生效。注意 `PushedFilters` 只是把条件下发给读取器做跳过，Spark 仍会在扫描节点之上保留一个 `Filter` 做正确性兜底，所以“下推了”不等于“执行计划里没有 Filter”。
 
 ## 列式存储减少读取量的方式
 
@@ -42,20 +42,20 @@ Parquet 和 ORC 都是按列组织数据的。一个文件先切成若干 Row Gr
 
 这带来三个直接收益。列裁剪：查询只用到 `user_id` 和 `amount` 两列时，读取器只读这两列的 Chunk，其他列的 IO 完全省掉。谓词下推：对于带统计信息的列，读取器在 Row Group 甚至 Page 级别判断 `amount > 100` 是否可能命中，不可能命中的整块跳过；Spark 3.4 的向量化读取器会利用 Parquet 的列索引做页级过滤，文件里没有页索引时至少还能按 Row Group 的 min/max 跳过。压缩效率：同一列的数据类型一致、重复度高，字典编码加 RLE 再用 Snappy 或 Zstd 压缩，体积通常远小于行存。
 
-物理计划里常见这样的片段：
+上面查询通过 `explain("extended")` 打印出的物理计划片段是这样：
 
 ```text
 == Physical Plan ==
 *(1) Project [user_id#12, amount#13]
-+- *(1) Filter (isnotnull(amount#13) AND (amount#13 > 100.0))
++- *(1) Filter ((isnotnull(event_type#14) AND isnotnull(amount#13)) AND ((event_type#14 = pay) AND (amount#13 > 100.0)))
    +- *(1) ColumnarToRow
-      +- FileScan parquet events[user_id#12,amount#13,dt#5]
+      +- FileScan parquet dwd.user_events[user_id#12,amount#13,event_type#14,dt#5]
          PartitionFilters: [isnotnull(dt#5), (dt#5 = 2023-08-06)]
-         PushedFilters: [IsNotNull(amount), GreaterThan(amount,100.0)]
-         ReadSchema: struct<user_id:string,amount:double>
+         PushedFilters: [IsNotNull(event_type), IsNotNull(amount), EqualTo(event_type,pay), GreaterThan(amount,100.0)]
+         ReadSchema: struct<user_id:string,amount:double,event_type:string>
 ```
 
-其中 `PartitionFilters` 表示目录分区被裁剪，只扫描 `dt=2023-08-06` 目录；`PushedFilters` 表示过滤条件下发到 Parquet 读取器，结合 Row Group 的 min/max 跳过数据块；`ReadSchema` 只有两列，说明列裁剪生效。`ColumnarToRow` 是列式扫描和后面的行式算子之间的转换，因为 Filter 和 Project 走 Whole-Stage Codegen 的行式处理，并不代表前面的列式扫描没有优化。
+其中 `PartitionFilters` 表示目录分区被裁剪，只扫描 `dt=2023-08-06` 目录；`PushedFilters` 表示过滤条件下发到 Parquet 读取器，结合 Row Group 的 min/max 跳过数据块；`ReadSchema` 只包含查询实际用到的三列，说明列裁剪生效。`ColumnarToRow` 是列式扫描和后面的行式算子之间的转换，因为 Filter 和 Project 走 Whole-Stage Codegen 的行式处理，并不代表前面的列式扫描没有优化。
 
 ## 让优化器真正生效
 

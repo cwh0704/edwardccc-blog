@@ -18,7 +18,7 @@ cover: /img/covers/pulsar-compute-storage-separation.svg
 
 在 Pulsar 中，一个 topic 的消息并不落在处理它的 Broker 本地磁盘上，而是写入 Apache BookKeeper 的 Bookie 节点。Broker 负责连接管理、协议解析、分发、游标（cursor）和元数据协调，本身接近无状态；topic 在存储上由多个 Managed Ledger 组成，每个 Ledger 是一段只追加、单写者的复制日志，会按大小或时间滚动关闭并创建新的 Ledger。Ledger 的副本按 Ensemble 分布到多个 Bookie 上，写入时每条消息写入 WriteQuorum 个 Bookie，收到 AckQuorum 个确认就向生产者返回。
 
-Bookie 的存储由三部分组成：journal 是顺序追加的预写日志，负责崩溃恢复，通常要求单独的高性能磁盘；entry log 保存实际的 Ledger 条目；index 记录每个 Ledger 在 entry log 中的位置索引。读取旧消息时 Broker 从 Bookie 取；如果消息还在 Broker 的 Managed Ledger 读缓存里，就直接从内存分发，backlog 很大时才回落到 Bookie 读盘。持久化消息和订阅游标都存在 BookKeeper 里，ZooKeeper 在当时的默认部署中保存集群配置、Ledger 元数据、topic 归属等协调信息。
+Bookie 的存储由三部分组成：journal 是顺序追加的预写日志，负责崩溃恢复，通常要求单独的高性能磁盘；entry log 保存实际的 Ledger 条目；index 记录每个 Ledger 在 entry log 中的位置索引。读取旧消息时 Broker 从 Bookie 取；如果消息还在 Broker 的 Managed Ledger 读缓存里，就直接从内存分发，backlog 很大时才回落到 Bookie 读盘。持久化消息和订阅游标都存在 BookKeeper 里，ZooKeeper 负责保存集群配置、Ledger 元数据、topic 归属等协调信息。
 
 这样带来两个直接结果。扩存储只加 Bookie，扩连接和吞吐只加 Broker，两者不用一起搬数据；Broker 宕掉后，它持有的分区由其他 Broker 接管，新 Broker 直接从 BookKeeper 读取 Ledger，不依赖本地磁盘上的副本。另一层变化在分区本身：Ledger 滚转后天然打散到不同 Bookie，单个大分区也不会把某块盘写满；把 WriteQuorum 设得小于 Ensemble 时，条目还会按 entry id 对 Ensemble 取模做条带化写入，进一步均衡各 Bookie 的 I/O。
 
@@ -53,7 +53,7 @@ bin/pulsar-admin topics stats persistent://example/ns/order-events
 - `Exclusive`：一个订阅只允许一个消费者连接，第二个消费者接入会报错。所有消息按发布顺序交给这一个消费者，适合必须严格串行处理、或者单消费者吞吐足够的场景。
 - `Failover`：允许多个消费者连接同一个订阅，但同一时刻只有一个主消费者在工作，其余按消费者名字排序待命。主消费者断开后，待命者接管并从未确认的位置继续，顺序不丢。它解决的是消费端高可用，并行吞吐不在它的范围内。
 - `Shared`：消息轮询分发给订阅内的多个消费者，吞吐能横向扩展，但消息之间没有顺序保证。某条消息处理失败不确认，会在超时后重新投递给其他消费者，因此业务需要能接受乱序和重复。
-- `Key_Shared`：介于两者之间。带有相同 key 或 orderingKey 的消息始终交给同一个消费者，从而做到按 key 有序、消费者之间并行。它要求生产者为消息设置 key，且消费组 rebalance 时 key 的归属会变化，正在处理的消息需要靠超时重投兜底；Key_Shared 当时也不支持累计确认，生产者需要关闭批量发送或使用按 key 分批的 batch builder，否则不同 key 混在一批里会让顺序语义变得难以验证。
+- `Key_Shared`：介于两者之间。带有相同 key 或 orderingKey 的消息始终交给同一个消费者，从而做到按 key 有序、消费者之间并行。它要求生产者为消息设置 key，且消费组 rebalance 时 key 的归属会变化，正在处理的消息需要靠超时重投兜底；Key_Shared 目前不支持累计确认，生产者需要关闭批量发送或使用按 key 分批的 batch builder，否则不同 key 混在一批里会让顺序语义变得难以验证。
 
 对比下来，Failover 保证的是“这份订阅一直有人干活”，Shared 追求的是“大家一起把量吃完”，Key_Shared 想在并行和局部有序之间折中。很多团队从 Kafka 迁过来，最不习惯的就是 Kafka 用分区天然保证同 key 有序，而 Pulsar 的 Shared 订阅默认不保证顺序；如果业务依赖订单号有序，就必须显式选 Key_Shared 或自己按 key 做分发。
 
@@ -82,7 +82,7 @@ while (running) {
 }
 ```
 
-生产端相应地调用 `producer.newMessage().key(orderId).value(payload).send()`。Key_Shared 当时还在快速演进，升级小版本前最好在测试环境确认 key 分配、批量发送和 rebalance 的行为。
+生产端相应地调用 `producer.newMessage().key(orderId).value(payload).send()`。Key_Shared 仍在快速演进，升级小版本前最好在测试环境确认 key 分配、批量发送和 rebalance 的行为。
 
 ## 容量、重启与保留策略
 

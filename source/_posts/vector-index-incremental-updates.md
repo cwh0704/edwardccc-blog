@@ -81,6 +81,10 @@ BEGIN;
 SET LOCAL hnsw.ef_search = 100;
 SET LOCAL hnsw.max_scan_tuples = 40000;
 SET LOCAL hnsw.iterative_scan = relaxed_order;
+SELECT id, content FROM knowledge_chunk
+WHERE tenant_id = $2
+ORDER BY embedding <=> $1
+LIMIT 10;
 COMMIT;
 ```
 

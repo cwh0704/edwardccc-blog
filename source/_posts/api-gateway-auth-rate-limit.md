@@ -79,7 +79,7 @@ public class IdentityHeaderFilter implements GlobalFilter, Ordered {
 如果要全集群精确限流，通常用 Redis 加 Lua 脚本保证原子性。先看一个按固定时间桶计数的简化实现，逻辑短，但有窗口边界突发，严格场景应换成记录时间戳的滑动窗口或令牌桶：
 
 ```lua
--- KEYS[1]: 当前时间桶的完整 key，例如 rate:{user:42}:1730000000
+-- KEYS[1]: 当前时间桶的完整 key，例如 rate:{user:42}:1668585600
 -- ARGV[1]: 窗口毫秒数, ARGV[2]: 上限
 -- 返回 1 放行，0 拒绝
 local count = redis.call("INCR", KEYS[1])
@@ -118,6 +118,6 @@ return 1
 
 - [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html)
 - [RFC 6585 — Additional HTTP Status Codes (429 Too Many Requests)](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
-- [Spring Cloud Gateway 3.1.9 Reference — Retry GatewayFilter Factory](https://docs.spring.io/spring-cloud-gateway/docs/3.1.9/reference/html/#the-retry-gatewayfilter-factory)
-- [Spring Cloud Gateway 3.1.9 Reference — RequestRateLimiter GatewayFilter Factory](https://docs.spring.io/spring-cloud-gateway/docs/3.1.9/reference/html/#the-requestratelimiter-gatewayfilter-factory)
+- [Spring Cloud Gateway 3.1.4 Reference — Retry GatewayFilter Factory](https://docs.spring.io/spring-cloud-gateway/docs/3.1.4/reference/html/#the-retry-gatewayfilter-factory)
+- [Spring Cloud Gateway 3.1.4 Reference — RequestRateLimiter GatewayFilter Factory](https://docs.spring.io/spring-cloud-gateway/docs/3.1.4/reference/html/#the-requestratelimiter-gatewayfilter-factory)
 - [NGINX Blog — Rate Limiting with NGINX](https://blog.nginx.org/blog/rate-limiting-nginx)

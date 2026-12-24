@@ -41,7 +41,7 @@ public String calculateRoute(Order order) {
 
 以 SkyWalking 的 `sw8` 为例，头里的值是 8 段以小横线连接的字符串，除采样标记和父 Span 编号外，Trace ID、段 ID、父服务名、父实例名、父端点、客户端目标地址等字段都做了 Base64 编码。这种看起来啰嗦的格式是为了让 OAP 做聚合和拓扑分析时不必再解压整条链路。除了 `sw8`，还有承载扩展信息的 `sw8-x` 和承载业务透传键值对的 `sw8-correlation`，后者可以用来把租户号、灰度标之类的上下文带到下游。
 
-OpenTracing 本身只定义接口，需要绑定具体实现。2019 年 OpenTracing 与 OpenCensus 合并成立了 OpenTelemetry，但站在 2020 年的工程视角，OpenTelemetry 的 API 和 SDK 还在快速迭代，现网已有系统直接用厂商 Agent 或者沿用 OpenTracing 工具包更现实。把业务代码对 OpenTracing API 的依赖控制在埋点边界内，将来切换实现才不会牵一发动全身。
+OpenTracing 本身只定义接口，需要绑定具体实现。OpenTracing 与 OpenCensus 已经合并为 OpenTelemetry，但 OpenTelemetry 的规范与 SDK 目前仍在快速迭代，现网已有系统直接用厂商 Agent 或者沿用 OpenTracing 工具包更稳妥。把业务代码对 OpenTracing API 的依赖控制在埋点边界内，将来切换实现才不会牵一发动全身。
 
 ## 接入 SkyWalking 8 与日志关联
 
@@ -57,7 +57,7 @@ java -javaagent:/opt/skywalking/agent/skywalking-agent.jar \
 
 `sample_n_per_3_secs=50` 表示每个服务实例每 3 秒最多采样 50 个入口 TraceSegment，负数或 0 表示不启用这个限制，也就是全量采样。采样决策发生在入口，结果写进 `sw8` 的采样位，下游按同一决策继续记录，这样一条链路不会出现一半有一半无。这种头部采样的局限也很明显：高流量时被采掉的请求里可能恰好有那条报错或慢请求，事后无法补回。通常的做法是低流量服务全采样，高流量服务按比例采样，同时确保错误日志里打印 traceId，至少能从日志定位到具体请求。
 
-Agent 还有两个限额参数容易被忽略：`agent.span_limit_per_segment` 默认 300，限制单个 TraceSegment 里的 Span 数；`agent.ignore_suffix` 可以按后缀跳过静态资源入口，避免把下载、图片请求也卷一进来。这些参数是在 Agent 内存和上报带宽之间做取舍，链路埋得越细，越要留意。
+Agent 还有两个限额参数容易被忽略：`agent.span_limit_per_segment` 默认 300，限制单个 TraceSegment 里的 Span 数；`agent.ignore_suffix` 可以按后缀跳过静态资源入口，避免把下载、图片请求也卷进来。这些参数是在 Agent 内存和上报带宽之间做取舍，链路埋得越细，越要留意。
 
 让日志和链路对上，是在 Logback 里引入 SkyWalking 的日志工具包，把 `%tid` 放进 pattern：
 

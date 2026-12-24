@@ -57,6 +57,7 @@ CREATE TABLE pay_order (
   user_id     BIGINT NOT NULL,
   amount      INT NOT NULL COMMENT '金额，单位分',
   status      TINYINT NOT NULL DEFAULT 0 COMMENT '0-待支付 1-已支付 2-已关闭',
+  paid_at     DATETIME NULL,
   created_at  DATETIME NOT NULL,
   UNIQUE KEY uk_order_no (order_no)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -116,4 +117,4 @@ WHERE order_no = 'ORD201911230001'
 - [Redis Docs — SET](https://redis.io/docs/latest/commands/set/)
 - [RFC 7231 — HTTP/1.1 Semantics and Content, Section 4.2.2 Idempotent Methods](https://www.rfc-editor.org/rfc/rfc7231.html#section-4.2.2)
 - [Stripe Blog — Designing robust and predictable APIs with idempotency](https://stripe.com/blog/idempotency)
-- [Amazon Builders' Library — Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
+- [MySQL 5.7 Reference Manual — InnoDB Locking](https://dev.mysql.com/doc/refman/5.7/en/innodb-locking.html)

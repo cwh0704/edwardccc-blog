@@ -41,7 +41,7 @@ local now = tonumber(t[1]) + tonumber(t[2]) / 1000000
 local data = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
 local tokens = tonumber(data[1]) or capacity
 local ts = tonumber(data[2]) or now
-tokens = math.min(capacity, tokens + (now - ts) * rate)
+tokens = math.min(capacity, tokens + math.max(0, now - ts) * rate)
 
 if tokens < 1 then
     redis.call('HMSET', KEYS[1], 'tokens', tokens, 'ts', now)
@@ -94,7 +94,7 @@ public String queryOrder(String orderId) {
 
 这段代码有两个容易忽略的细节。`future.get(300, MILLISECONDS)` 超时只会让当前线程不再等待，任务本身还在池子里跑；`CompletableFuture.cancel(true)` 的 `mayInterruptIfRunning` 参数在实现里并不生效，它只是把 Future 标成取消，不会去中断线程。要真正中断任务，得用 `ExecutorService.submit` 返回的普通 `Future`，或者更实际地在 HTTP/RPC 客户端上设置连接和读取超时，让阻塞调用自己退出，否则超时请求会持续占用线程并耗尽线程池。另一个细节是拒绝策略：`AbortPolicy` 抛出的 `RejectedExecutionException` 也要在调用方捕获并走降级，别让异常直接穿透到用户。
 
-超时、重试和熔断要配套。超时时间要逐层收敛，上游等下游的时间必须大于下游正常处理时间但小于上游自己的超时；重试只用于幂等请求，并且要有次数上限、指数退避和抖动，最好全链路有重试预算，否则下游一抖动，三层服务各自重试三次就是 27 倍流量。2020 年做熔断可以用 Resilience4j 或 Sentinel，但比选库更要紧的是提前定义好降级结果：返回缓存旧值、返回默认值、隐藏非核心功能，或者把同步写转成异步受理，每种降级都要在非核心链路演练过。
+超时、重试和熔断要配套。超时时间要逐层收敛，上游等下游的时间必须大于下游正常处理时间但小于上游自己的超时；重试只用于幂等请求，并且要有次数上限、指数退避和抖动，最好全链路有重试预算，否则下游一抖动，三层服务各自最多尝试三次（重试两次）就会把流量放大到 27 倍，若各自重试三次则是 64 倍。熔断组件可以选 Resilience4j 或 Sentinel，但比选库更要紧的是提前定义好降级结果：返回缓存旧值、返回默认值、隐藏非核心功能，或者把同步写转成异步受理，每种降级都要在非核心链路演练过。
 
 ## 大促前按什么顺序核对
 

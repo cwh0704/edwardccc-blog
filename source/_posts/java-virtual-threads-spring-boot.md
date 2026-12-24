@@ -44,7 +44,7 @@ server:
       max: 200   # 开启虚拟线程后不再作为并发上限
 ```
 
-这个开关影响的不只是 Web 容器。Boot 3.2 会把 `applicationTaskExecutor` 换成基于虚拟线程的 `SimpleAsyncTaskExecutor`，`@Async`、Spring MVC 异步请求和 WebFlux 的阻塞执行都会走到它；`taskScheduler` 也会换成 `SimpleAsyncTaskScheduler`，Kafka 和 RabbitMQ 监听容器、Redis 集群执行器同样会改用虚拟线程执行器。要注意 `spring.task.execution.*` 里那些线程池参数会失效，如果你定义了自定义的 `AsyncTaskExecutor` Bean，自动配置会退让，虚拟线程改造就需要自己接上。另外虚拟线程都是守护线程，如果需要靠非守护线程撑住 JVM，可以设置 `spring.main.keep-alive=true`。
+这个开关影响的不只是 Web 容器。Boot 3.2 会把 `applicationTaskExecutor` 换成基于虚拟线程的 `SimpleAsyncTaskExecutor`，`@Async` 和 Spring MVC 异步请求都会走到它；不过 WebFlux 的阻塞调度走的是 Reactor 的 `Schedulers.boundedElastic()`，不会随这个开关自动切到虚拟线程，需要单独配置 JVM 参数 `-Dreactor.schedulers.defaultBoundedElasticOnVirtualThreads=true`。`taskScheduler` 也会换成 `SimpleAsyncTaskScheduler`，Kafka 和 RabbitMQ 监听容器、Redis 集群执行器同样会改用虚拟线程执行器。要注意 `spring.task.execution.*` 里那些线程池参数会失效，如果你定义了自定义的 `AsyncTaskExecutor` Bean，自动配置会退让，虚拟线程改造就需要自己接上。另外虚拟线程都是守护线程，如果需要靠非守护线程撑住 JVM，可以设置 `spring.main.keep-alive=true`。
 
 打开开关之后，`server.tomcat.threads.max` 不再限制并发请求数，Tomcat 会为每个请求建一个虚拟线程。不做限制的话，瞬间涌入的大量请求会一起冲向连接池和下游服务，把对方打垮，自己则在获取连接时排到超时。并发控制要做在资源入口，限制虚拟线程数量没有用：
 
@@ -92,7 +92,7 @@ try {
 }
 ```
 
-原生方法和 JNI 调用也会 pin 住载体线程，类初始化、静态块里的锁竞争同样要留意。JDBC 驱动和老框架是重点排查对象：比较新的 PostgreSQL JDBC、MySQL Connector/J 8.2 等已经减少了热路径上的 `synchronized`，老版本则可能每一行查询都踩中 pinning。改造原则很直接：临界区里不要做阻塞 IO，必须互斥时优先用 `ReentrantLock`，并且升级能升级的驱动和工具库。
+原生方法和 JNI 调用也会 pin 住载体线程，类初始化、静态块里的锁竞争同样要留意。JDBC 驱动和老框架是重点排查对象：比较新的 PostgreSQL JDBC 已经减少了热路径上的 `synchronized`，而 MySQL Connector/J 8.2 内部核心通信路径仍存在 `synchronized` 导致的 pinning，上线前必须用 JFR 或 `jdk.tracePinnedThreads` 对真实查询链路实测。改造原则很直接：临界区里不要做阻塞 IO，必须互斥时优先用 `ReentrantLock`，持续升级驱动和工具库，并结合连接池上限与压测评估 pinning 影响。
 
 排查 pinning 可以从三个工具入手。启动时加 `-Djdk.tracePinnedThreads=full`，发生 pinning 时会在日志里打印调用栈，适合在测试环境快速定位；JFR 的 `jdk.VirtualThreadPinned` 事件默认开启，阈值为 20 毫秒，可以录制分析；`jcmd <pid> Thread.dump_to_file -format=json <file>` 能导出包含平台线程和虚拟线程的线程转储，而且不会暂停应用，适合线上抓现场。async-profiler 之类的工具也能看载体线程到底耗在什么调用上。
 

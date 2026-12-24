@@ -110,7 +110,7 @@ kubectl rollout undo deployment/demo-web --to-revision=2
 
 有一个容易记错的行为：只写了 limit 没写 request 时，Kubernetes 会把同一个值复制给对应的 request，不会当成零。只设内存 limit 时，内存 request 等于 limit，CPU 没设则按 0 算，这个 Pod 的 QoS 是 Burstable。QoS 的规则是：所有容器都同时设置了 CPU 和内存的 request 与 limit 且两者相等，才是 Guaranteed；至少有一个容器设置了任一 request 或 limit 但不满足 Guaranteed，就是 Burstable；什么都没设才是 BestEffort。节点资源紧张时按 BestEffort、Burstable、Guaranteed 的顺序驱逐，后两类里优先驱逐使用量超过 request 的 Pod。结果是只设了 limit 的 Pod 调度时会按 limit 占位，节点上看起来已经很满，换节点也可能被卡住，这种配置在小集群里很隐蔽。
 
-Java 应用尤其要注意容器内存感知。8u191 之前的 JDK 8 不读取 cgroup 限制，仍按宿主机内存计算默认最大堆，容器很容易被 OOM 杀掉；8u191 起默认启用容器感知，默认最大堆是容器 limit 的 25%，可以显式设 `-Xmx` 或 `-XX:MaxRAMPercentage=75.0`，同时保证堆加元空间、线程栈、直接内存等不超过 limit。2020 年前后不少基础镜像仍停留在旧版本 8u，不确定时显式写 `-Xmx` 最保险。
+Java 应用尤其要注意容器内存感知。8u191 之前的 JDK 8 不读取 cgroup 限制，仍按宿主机内存计算默认最大堆，容器很容易被 OOM 杀掉；8u191 起默认启用容器感知，默认最大堆是容器 limit 的 25%，可以显式设 `-Xmx` 或 `-XX:MaxRAMPercentage=75.0`，同时保证堆加元空间、线程栈、直接内存等不超过 limit。目前不少基础镜像仍停留在旧版本 8u，不确定时显式写 `-Xmx` 最保险。
 
 ## Events 与常用排查命令
 

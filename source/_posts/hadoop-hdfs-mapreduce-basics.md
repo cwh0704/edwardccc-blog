@@ -106,7 +106,7 @@ System.exit(job.waitForCompletion(true) ? 0 : 1);
 - **推测执行**。`mapreduce.map.speculative` 默认开启，慢节点上的任务会被复制到其他节点执行，缓解长尾；但对有外部副作用的操作要确保幂等，否则同一条记录可能被处理两次。
 - **fetch 失败**。日志里反复出现 fetch failure，多半不是单个 reduce 的问题，源头通常在某个 map 节点的磁盘或网络异常，输出取不到；框架重跑 map 后依然失败时要检查节点健康和本地磁盘空间。
 
-到了 2020 年，日常的分析查询大多通过 Hive 这类上层引擎提交到 YARN，直接手写 MapReduce 作业的场景已经不多，但 split 怎么切、shuffle 怎么排序落盘、reduce 为什么会拖尾，这些机制在更高层引擎里只是被封装了，并没有消失。先把 HDFS 和 MapReduce 的模型跑通，再排查上层作业慢或倾斜时，心里会有一张清晰的数据流图。
+如今日常的分析查询大多通过 Hive 这类上层引擎提交到 YARN，直接手写 MapReduce 作业的场景已经不多，但 split 怎么切、shuffle 怎么排序落盘、reduce 为什么会拖尾，这些机制在更高层引擎里只是被封装了，并没有消失。先把 HDFS 和 MapReduce 的模型跑通，再排查上层作业慢或倾斜时，心里会有一张清晰的数据流图。
 
 ## 参考文档
 

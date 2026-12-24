@@ -51,10 +51,18 @@ jobs:
         run: ./mvnw -q spotless:check checkstyle:check
       - name: Unit and integration tests
         run: ./mvnw -q verify
-      - name: Dependency and secret scan
+      - name: Dependency scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+      - name: Secret scan
         run: |
-          trivy fs --exit-code 1 --severity HIGH,CRITICAL .
-          gitleaks dir --exit-code 1 .
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz \
+            | tar -xz -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" dir --exit-code 1 .
 ```
 
 门禁要快而稳定：跑一轮要半小时的检查会被绕过或重跑，flaky test 要单独治理，不能靠“再点一次通过”混过去。密钥扫描用 `gitleaks dir`（旧版的 `detect --no-git` 已不推荐），如果涉及历史提交还得走 `gitleaks git` 扫描提交范围。PR 模板则提醒作者补充评审需要、但工具判断不了的信息：

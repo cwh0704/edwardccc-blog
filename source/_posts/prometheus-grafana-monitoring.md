@@ -29,7 +29,7 @@ Prometheus 的核心是拉取（pull）：它按配置定期访问目标的 `/me
 | Histogram | 客户端按预设桶统计分布，暴露 `_bucket`、`_sum`、`_count` | 桶边界由客户端决定，服务端用 `histogram_quantile` 近似分位数，多个实例的同一指标可以聚合后再算 |
 | Summary | 客户端直接算出分位数（如 P99） | 不能跨实例聚合，因为分位数本身不可加；多副本服务想看整体 P99，优先用 Histogram |
 
-Java 服务在 2020 年主流是 Spring Boot 2.2/2.3，接入 Micrometer 后暴露 Prometheus 格式，比单独维护 JMX Exporter 省事；老项目或非 Spring 的 JVM 进程仍然常用 `jmx_exporter`。在 `pom.xml` 里加入 `micrometer-registry-prometheus`，再把端点打开：
+目前 Java 服务主流使用 Spring Boot 2.2/2.3，接入 Micrometer 后暴露 Prometheus 格式，比单独维护 JMX Exporter 省事；老项目或非 Spring 的 JVM 进程仍然常用 `jmx_exporter`。在 `pom.xml` 里加入 `micrometer-registry-prometheus`，再把端点打开：
 
 ```yaml
 # application.yml（示例，Spring Boot 2.3 写法）

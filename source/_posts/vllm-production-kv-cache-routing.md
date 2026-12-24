@@ -20,7 +20,7 @@ vLLM 的核心是 PagedAttention：把 KV Cache 切成固定大小的块，用�
 
 理解机制之后，启动参数的含义就清楚了。`gpu_memory_utilization` 决定 vLLM 可以占用多少显卡显存来做权重加载和 KV 块池，默认在 0.9 左右，留得太满会让 CUDA 运行时和临时缓冲没有余地，一般设 0.85 到 0.92；`max_model_len` 限定单条请求最大长度；`max_num_seqs` 控制同时在跑的序列数；`max_num_batched_tokens` 影响单步处理的 token 预算。前缀缓存对共享前缀的请求复用已经算好的 KV 块，在 V0 引擎里要通过 `--enable-prefix-caching` 打开。
 
-版本差异值得留意：从 v0.8.0 起，vLLM 默认启用 V1 引擎，V1 里 chunked prefill 始终开启、前缀缓存默认打开，不再需要手动传旧开关；如果显式传入 `--enable-chunked-prefill` 或 `--num-scheduler-steps` 之类的 V0 参数，反而会触发回退到旧引擎。还有一个明显区别是抢占后的处理：V0 可以把被抢占请求的 KV 换出到 CPU 内存再换入，V1 已弃用这条路径，显存不足时被抢占的请求通常需要重新 prefill。无论哪个版本，KV 块池耗尽都会在指标上表现为等待请求数上升、P95 延迟尖刺。所以扩容决策不能只看 GPU 利用率，那个指标在负载上来后经常长期接近 100%，但实际早就开始在排队了。
+版本差异值得留意：从 v0.8.0 起，vLLM 默认启用 V1 引擎，V1 里 chunked prefill 始终开启、前缀缓存默认打开，原生支持 `--enable-chunked-prefill`；如果显式关闭它（`--no-enable-chunked-prefill`），或传入 `--num-scheduler-steps > 1` 这类 V0 专有参数，才会触发回退到旧引擎。还有一个明显区别是抢占后的处理：V0 可以把被抢占请求的 KV 换出到 CPU 内存再换入，V1 已弃用这条路径，显存不足时被抢占的请求通常需要重新 prefill。无论哪个版本，KV 块池耗尽都会在指标上表现为等待请求数上升、P95 延迟尖刺。所以扩容决策不能只看 GPU 利用率，那个指标在负载上来后经常长期接近 100%，但实际早就开始在排队了。
 
 ## 多副本路由：别再用纯轮询
 

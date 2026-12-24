@@ -64,8 +64,9 @@ func startWorkers(ctx context.Context, jobs <-chan Job, workers int) <-chan Resu
                     if !ok {
                         return // 生产者已关闭 jobs，不会再有新任务
                     }
+                    res := process(ctx, job)
                     select {
-                    case results <- process(job):
+                    case results <- res:
                     case <-ctx.Done():
                         return
                     }
@@ -81,7 +82,7 @@ func startWorkers(ctx context.Context, jobs <-chan Job, workers int) <-chan Resu
 }
 ```
 
-这里的要点是每一次阻塞都可能变成永久等待：从 `jobs` 接收、向 `results` 发送，都用 select 同时盯着 `ctx.Done()`。还有两个容易漏掉的点：`process(job)` 如果可能长时间阻塞，Context 取消不会打断它，需要把 ctx 传进去或保证它有内部超时；消费者如果提前放弃读取 results，必须 cancel ctx，否则缓冲区写满后 worker 会卡在发送上，结果 channel 永远不关闭。缓冲区大小只是削峰，不解决背压，给 `make(chan Job, 100000)` 再大的容量也只是把延迟问题变成内存问题。请求内需要并发调用多个依赖时，`golang.org/x/sync/errgroup` 的 `errgroup.WithContext` 会更方便，任一任务返回错误就会取消其余任务。
+这里的要点是每一次阻塞都可能变成永久等待：从 `jobs` 接收、向 `results` 发送，都用 select 同时盯着 `ctx.Done()`。另外要把 `process(ctx, job)` 放到 `select` 之外执行并传入 `ctx`：Go 在进入 `select` 前会先对所有 `case` 表达式求值，把耗时调用直接写在 `case results <- ...` 里无法在执行阶段响应取消，需要显式传 `ctx` 或保证内部有超时；消费者如果提前放弃读取 results，必须 cancel ctx，否则缓冲区写满后 worker 会卡在发送上，结果 channel 永远不关闭。缓冲区大小只是削峰，不解决背压，给 `make(chan Job, 100000)` 再大的容量也只是把延迟问题变成内存问题。请求内需要并发调用多个依赖时，`golang.org/x/sync/errgroup` 的 `errgroup.WithContext` 会更方便，任一任务返回错误就会取消其余任务。
 
 ## Context：取消信号如何传播
 
@@ -121,7 +122,7 @@ Go 1.16 中 `time.NewTicker` 同样需要 `Stop()`，不能创建后用完就丢
 
 ## 泄漏的几种典型形态
 
-最常见的泄漏是“发送方不知道没人再接了”。左半边这段代码在接收方退出后不会结束，修复办法是让发送本身也能被取消，把 channel 改大解决不了问题：
+最常见的泄漏是“发送方不知道没人再接了”。示例中的 `produceBad` 在接收方退出后不会结束，修复办法是让发送本身也能被取消，把 channel 改大解决不了问题：
 
 ```go
 // 有泄漏风险：调用方不再读取 ch 后，goroutine 永久卡在发送上

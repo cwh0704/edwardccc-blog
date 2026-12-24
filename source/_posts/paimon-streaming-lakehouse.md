@@ -18,7 +18,7 @@ cover: /img/covers/paimon-streaming-lakehouse.svg
 
 传统数据湖文件一旦写出就不可变，更新只能追加新文件或合并重写；Paimon 把每个桶（bucket）当成一棵 LSM 树来管理。写入时数据先进入内存缓冲区，缓冲区满或触发检查点时刷成有序的数据文件落到文件系统上，形成 Level 0 的多个有序文件；后台的 compaction 再把它们合并成更大、更有序的文件。主键表在合并时按主键去重，只保留最新版本的记录。因为文件不可变，Paimon 用快照（snapshot）记录某一时刻由哪些 manifest 和文件组成，读请求先取快照再读文件，天然得到快照隔离和时间旅行能力。
 
-表按桶划分，主键经过哈希决定落在哪个桶，因此同一个主键永远落在同一个桶里，去重只需要在桶内局部完成，不需要跨节点比对。桶既是写入并行度的单位，也是读取和 compaction 的单位。建表时必须把桶数想清楚：不写 `bucket` 时默认只有 1 个桶，读写并行度会被卡在单并发；桶太少并行度上不去，桶太多每个桶都产生小文件，compaction 和元数据开销都会变大。经验上让单个桶承载 200MB 到 1GB 数据比较合适。桶数也不是建完就定死：可以用 `ALTER TABLE ... SET ('bucket' = 'N')` 改元数据，再用 `INSERT OVERWRITE` 离线重写数据完成 rescale，期间要停掉同一分区的写入。0.7 还提供 `'bucket' = '-1'` 的动态桶模式，按 `dynamic-bucket.target-row-num` 自动扩桶，但只允许单个写入作业，并要维护 key 到桶的索引，内存和本地磁盘都有成本，固定桶仍然要按数据量认真估算。
+表按桶划分，固定桶模式下主键经过哈希决定落在哪个桶，因此同一个主键永远落在同一个桶里，去重只需要在桶内局部完成，不需要跨节点比对。桶既是写入并行度的单位，也是读取和 compaction 的单位。Paimon 从 0.6 起把 `bucket` 默认值改成了 `-1`（动态桶模式），按 `dynamic-bucket.target-row-num` 自动扩桶，省去了提前估桶数的麻烦，但它默认只允许单个写入作业，还要维护 key 到桶的索引，内存和本地磁盘都有额外成本。多作业并发写或数据规模可预估时，通常仍显式指定固定桶数：桶太少并行度上不去，桶太多每个桶都产生小文件，compaction 和元数据开销都会变大，经验上让单个桶承载 200MB 到 1GB 数据比较合适。固定桶数也不是建完就定死：可以用 `ALTER TABLE ... SET ('bucket' = 'N')` 改元数据，再用 `INSERT OVERWRITE` 离线重写数据完成 rescale，期间要停掉同一分区的写入。
 
 这也决定了 Paimon 的适用边界：按主键点查或短范围查询很合适，但按非主键列做复杂过滤时，文件只能靠 min/max 等统计信息裁剪，仍要扫描大量数据。它不是替代 OLAP 引擎的即席查询数据库，通常的用法是 Paimon 做 ODS 和部分 DWD，查询再交给 Flink、Spark、Trino 或 Hive 一类引擎。
 
@@ -64,13 +64,13 @@ CREATE TABLE paimon_catalog.ods.orders (
     'snapshot.num-retained.max' = '50'
 );
 
+-- 'connector' = 'kafka' 搭配 canal-json 自动产出 changelog 流，不支持在源表声明 PRIMARY KEY（仅 upsert-kafka 支持）
 CREATE TABLE src_orders (
     order_id    BIGINT,
     user_id     BIGINT,
     amount      DECIMAL(10, 2),
     status      STRING,
-    updated_at  TIMESTAMP(3),
-    PRIMARY KEY (order_id) NOT ENFORCED
+    updated_at  TIMESTAMP(3)
 ) WITH (
     'connector' = 'kafka',
     'topic' = 'orders_cdc',
@@ -85,7 +85,7 @@ SELECT order_id, user_id, amount, status, updated_at
 FROM default_catalog.default_database.src_orders;
 ```
 
-warehouse 放在 S3 时还需要在 catalog 或 flink-conf 里配 `s3.endpoint`、`s3.access-key`、`s3.secret-key`（或使用实例角色），并确认对应版本的 S3 FileIO 依赖在 classpath 里。写入作业的提交时机由 Flink 检查点决定：每次 checkpoint 成功时 Paimon 才提交新的快照，下游看到数据的时间粒度大致等于 checkpoint 间隔；checkpoint 失败或作业挂掉时未提交的数据会回滚，配合 Flink 的两阶段提交保证一致。间隙设成 1 分钟，数据可见延迟就是分钟级；间隙太长排查问题会很难受，太短又会产生大量小文件。写入并行度和桶数也要匹配：桶数小于写入并行度时多出来的 subtask 空转，桶数多又增加小文件和元数据压力。
+注意 `src_orders` 使用 `'connector' = 'kafka'` 搭配 `canal-json` 时会自动产出 changelog 流，普通 Kafka 源表不支持声明 `PRIMARY KEY`，只有 `upsert-kafka` 连接器才支持主键声明。warehouse 放在 S3 时还需要在 catalog 或 flink-conf 里配 `s3.endpoint`、`s3.access-key`、`s3.secret-key`（或使用实例角色），并确认对应版本的 S3 FileIO 依赖在 classpath 里。写入作业的提交时机由 Flink 检查点决定：每次 checkpoint 成功时 Paimon 才提交新的快照，下游看到数据的时间粒度大致等于 checkpoint 间隔；checkpoint 失败或作业挂掉时未提交的数据会回滚，配合 Flink 的两阶段提交保证一致。间隙设成 1 分钟，数据可见延迟就是分钟级；间隙太长排查问题会很难受，太短又会产生大量小文件。写入并行度和桶数也要匹配：桶数小于写入并行度时多出来的 subtask 空转，桶数多又增加小文件和元数据压力。
 
 批模式读取可以直接查最新快照，也可以指定历史快照做时间旅行，动态表选项的 hint 需要对应版本支持：
 

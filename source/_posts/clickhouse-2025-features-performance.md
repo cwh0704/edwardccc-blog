@@ -1,7 +1,7 @@
 ---
 title: "ClickHouse 2025 新特性与性能实践"
 date: 2025-07-07 20:23:00
-description: "梳理 ClickHouse 24.x 到 25.x 的 JSON 类型、并行副本、投影与轻量更新等特性，结合一个慢查询调优案例，总结升级和运维中需要留意的边界问题。"
+description: "梳理 ClickHouse 24.x 到 25.x 的 JSON 类型、并行副本、投影与轻量删除等特性，结合一个慢查询调优案例，总结升级和运维中需要留意的边界问题。"
 categories:
   - 大数据
 tags:
@@ -44,7 +44,7 @@ WHERE page = 'home'
 
 使用时要警惕动态路径失控：默认 `max_dynamic_paths` 是 1024，超过上限的路径会进入共享结构；如果业务把用户 ID、时间戳拼进 key，JSON 会膨胀出成千上万个子列，元数据和 merge 开销反而超过原来的 String 方案。写入前最好约束 key 的集合，或对高基数部分单独拆列。另外 JSON 列的写入比纯 String 慢，因为要拆分子列并做类型推断，写多读少的场景仍要权衡。
 
-## 并行副本、投影与轻量更新
+## 并行副本、投影与删除更新
 
 **并行副本（parallel replicas）** 解决的是“单条查询扫描能力受限于单个节点”的问题。ReplicatedMergeTree 的每个分片有多副本时，可以让多个副本共同承担同一条查询的扫描，最后汇总部分聚合结果。它适合扫描量大、过滤后结果小的分析查询；如果 join 或聚合状态很大，节点间传输会吃掉收益。这个能力默认关闭，开启需要同时满足几个条件：查询侧设置 `max_parallel_replicas` 和 `allow_experimental_parallel_reading_from_replicas = 1`（新版本也接受别名 `enable_parallel_replicas`），并指定 `cluster_for_parallel_replicas` 集群名；还需要开启新 analyzer。它不支持带 `FINAL` 的查询，和 projection 也不能同时使用，小查询或复杂 join 反而可能更慢，可以用 `parallel_replicas_min_number_of_rows_per_replica` 限制参与副本数。上线前要用真实查询对比：
 
@@ -71,7 +71,7 @@ ALTER TABLE events MATERIALIZE PROJECTION p_page_hour;
 
 投影会带来成倍的存储和写入开销，`MATERIALIZE` 在大表上也是一次很重的后台任务（本质是 mutation），适合维度固定、查询模式集中的表，不建议当作万能索引给每张表都加。过滤条件或聚合表达式和投影定义对不上时，优化器也不会选它。
 
-**轻量更新与删除** 是另一处变化。`DELETE FROM ... WHERE ...` 走的是轻量删除，相比早期 `ALTER TABLE ... DELETE` 重写整列便宜得多。25.x 系列开始引入基于 patch part 的轻量 `UPDATE ... SET ... WHERE ...`，只写变更行和变更列，查询时把 patch 应用到结果上，合并时再物理落盘。不过截至 25.x 它仍是实验特性，需要显式开启 `allow_experimental_lightweight_update`，并让表启用 block number 和 block offset 辅助列；而且 patch part 会让带更新的列无法使用跳过索引、带 patch 的表也无法使用投影，频繁的小更新还可能触发 too many parts。设计上它面向少量行修正（大约表数据量的百分之十以内），更新很频繁或范围很大时，还是应该用 `ALTER TABLE ... UPDATE`、重建分区或调整数据模型。点查和逐行更新依然不要交给 ClickHouse。
+**轻量删除与更新权衡** 是另一处需要厘清的部分。`DELETE FROM ... WHERE ...` 走的是轻量删除，只给命中行写入隐藏的 `_row_exists` 掩码列，等后续后台 merge 时再物理清理，相比早期 `ALTER TABLE ... DELETE` 直接触发 mutation 重写整批 part 便宜得多；但高频小批量删除仍会增加读取过滤和合并成本。至于数据更新，在 25.1 到 25.6 阶段面向少量列修正仍主要使用 `ALTER TABLE ... UPDATE` 这类异步 mutation，它会重写涉及的整列数据，更适合低频批量订正；若业务需要按主键持续更新状态，常见做法是改用 `ReplacingMergeTree`（配合版本列与 `FINAL` 或查询侧去重），或者直接按分区重导。点查和频繁逐行更新依然不要交给 ClickHouse。
 
 ## 慢查询：先看索引，再谈参数
 
@@ -100,7 +100,7 @@ WHERE ts >= '2025-07-01 00:00:00'
 
 ## 升级前核对默认值
 
-新特性好用，但升级时最容易忽略的是默认行为和设置项变化。较稳妥的做法是先在测试集群用真实查询回放，对比 `system.query_log` 里的扫描行数和耗时，再灰度切流量；升级期间关注 merge 队列、patch part 和 mutation 堆积，滚动升级时可以用 `compatibility` 设置临时贴近旧版本默认值，但不要长期依赖它。新类型和新语法也要看生态工具版本，客户端驱动、ORM 和备份工具未必第一时间适配 JSON 子列或新设置项。
+新特性好用，但升级时最容易忽略的是默认行为和设置项变化。较稳妥的做法是先在测试集群用真实查询回放，对比 `system.query_log` 里的扫描行数和耗时，再灰度切流量；升级期间关注 merge 队列和 mutation 堆积，滚动升级时可以用 `compatibility` 设置临时贴近旧版本默认值，但不要长期依赖它。新类型和新语法也要看生态工具版本，客户端驱动、ORM 和备份工具未必第一时间适配 JSON 子列或新设置项。
 
 分区设计还是原来那套原则，不要因为支持了新类型就去打破：按高基数字段（比如 uid）做分区会让分区数量暴涨，元数据加载变慢，按天或按月分区配合合理的 ORDER BY 才是基本盘。评估一个特性是否值得开启时，先问它优化的是扫描、合并还是写入路径，再看自己的瓶颈在哪一侧；不加区分地打开所有新开关，往往只是把问题从查询延迟转移到后台合并和存储空间上。
 
@@ -108,7 +108,7 @@ WHERE ts >= '2025-07-01 00:00:00'
 
 - [JSON Data Type — ClickHouse Documentation](https://clickhouse.com/docs/reference/data-types/newjson)
 - [Projections — ClickHouse Documentation](https://clickhouse.com/docs/concepts/features/projections/projections)
-- [UPDATE (Lightweight Updates) — ClickHouse Documentation](https://clickhouse.com/docs/reference/statements/update)
+- [DELETE (Lightweight Deletes) — ClickHouse Documentation](https://clickhouse.com/docs/reference/statements/delete)
 - [Parallel replicas — ClickHouse Documentation](https://clickhouse.com/docs/products/cloud/features/infrastructure/parallel-replicas)
 - [How we built a new powerful JSON data type for ClickHouse — ClickHouse Blog](https://clickhouse.com/blog/a-new-powerful-json-data-type-for-clickhouse)
 - [Altinity Stable Build for ClickHouse 25.3 — Altinity Documentation](https://docs.altinity.com/releasenotes/altinity-stable-release-notes/25.3/)

@@ -60,10 +60,14 @@ exporters:
     endpoint: http://mimir:9009/api/v1/push
 service:
   pipelines:
-    traces:
+    traces/metrics:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [span_metrics]
+    traces/sampled:
       receivers: [otlp]
       processors: [memory_limiter, tail_sampling]
-      exporters: [otlp/tempo, span_metrics]
+      exporters: [otlp/tempo]
     metrics:
       receivers: [span_metrics]
       exporters: [prometheusremotewrite]
@@ -80,15 +84,16 @@ from statistics import median
 
 def robust_candidates(points, season=168, min_requests=50,
                       z_limit=4.0, min_streak=3):
-    """points: [(hour_ts, error_rate, request_count)]，按小时升序。
-    用同一星期几、同一小时的过去样本做基线，减少昼夜规律误报。"""
+    """points: [(unix_ts, error_rate, request_count)]，按小时采样升序。
+    先将秒级时间戳换算成小时序号，再按同一星期几同一小时取过去样本作基线。"""
     hits, streak = [], 0
-    for i, (ts, rate, reqs) in enumerate(points):
+    for i, (unix_ts, rate, reqs) in enumerate(points):
         if reqs < min_requests:
             streak = 0
             continue
+        hour_idx = unix_ts // 3600
         past = [r for t, r, q in points[:i]
-                if q >= min_requests and t % season == ts % season]
+                if q >= min_requests and (t // 3600) % season == hour_idx % season]
         if len(past) < 2:
             continue
         med = median(past)
@@ -100,7 +105,7 @@ def robust_candidates(points, season=168, min_requests=50,
         if score > z_limit:
             streak += 1
             if streak >= min_streak:
-                hits.append((ts, round(rate, 4), round(med, 4), round(score, 2)))
+                hits.append((unix_ts, round(rate, 4), round(med, 4), round(score, 2)))
         else:
             streak = 0
     return hits

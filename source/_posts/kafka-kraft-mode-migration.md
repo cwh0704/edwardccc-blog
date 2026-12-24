@@ -24,7 +24,7 @@ Leader controller 负责处理元数据变更，Follower 同步日志，只有�
 
 理解阶段比记命令重要。迁移大致经过：初始阶段所有 broker 都在 ZooKeeper 模式；KRaft Controller 仲裁组启动并从 ZooKeeper 加载元数据，写入自己的元数据日志；随后进入混合阶段，部分 broker 还是 ZK 模式、Controller 已经是 KRaft；把 broker 逐个切到 KRaft 后进入双写阶段，所有 broker 都是 KRaft，但 Controller 仍在向 ZK 同步写入元数据；收尾之后 Controller 不再写 ZK，迁移不可逆。
 
-开始前，broker 要先升级到目标版本并保持 `inter.broker.protocol.version` 与当前版本一致，例如 3.8 文档以 3.8.1 为基线、IBP 设为 3.8。迁移期间不要同时调整元数据版本（ZK 模式下对应 IBP），文档把这一点列为限制，混着做可能把集群搞坏。还要确认集群没有使用 KRaft 尚未支持的功能；使用多个日志目录（JBOD）的 broker 也要先检查，3.7 起 KRaft 的 JBOD 仍处于 Early Access、不推荐生产使用，3.8 的迁移限制里也提到多日志目录场景下目录故障会直接让 broker 退出。迁移期间可以在 Controller 的 log4j 配置里临时打开 `log4j.logger.org.apache.kafka.metadata.migration=TRACE`，方便观察进度和卡点，迁移结束后记得关掉，否则日志量很大。
+开始前，broker 要先升级到目标版本并保持 `inter.broker.protocol.version` 与当前版本一致，例如 3.8 文档以 3.8.0 为基线、IBP 设为 3.8。迁移期间不要同时调整元数据版本（ZK 模式下对应 IBP），文档把这一点列为限制，混着做可能把集群搞坏。还要确认集群没有使用 KRaft 尚未支持的功能；使用多个日志目录（JBOD）的 broker 也要先检查，3.7 起 KRaft 的 JBOD 仍处于 Early Access、不推荐生产使用，3.8 的迁移限制里也提到多日志目录场景下目录故障会直接让 broker 退出。迁移期间可以在 Controller 的 log4j 配置里临时打开 `log4j.logger.org.apache.kafka.metadata.migration=TRACE`，方便观察进度和卡点，迁移结束后记得关掉，否则日志量很大。
 
 ## 配置与两次滚动重启
 

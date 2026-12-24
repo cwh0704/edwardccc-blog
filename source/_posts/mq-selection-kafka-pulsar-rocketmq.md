@@ -28,20 +28,20 @@ cover: /img/covers/mq-selection-kafka-pulsar-rocketmq.svg
 
 | 能力 | Kafka 3.x | Pulsar 3.x | RocketMQ 5.x |
 | --- | --- | --- | --- |
-| 延迟消息 | 无原生支持，靠多级延迟 topic 或外部调度 | 原生 `deliverAfter`/`deliverAt`，仅持久化 topic 且 Shared/Key_Shared 订阅生效 | 5.x 支持任意秒级定时消息，默认上限 24 小时；4.x 为 18 档固定延迟 |
+| 延迟消息 | 无原生支持，靠多级延迟 topic 或外部调度 | 原生 `deliverAfter`/`deliverAt`，仅持久化 topic 且 Shared/Key_Shared 订阅生效 | 5.x 支持任意秒级定时消息，开源 Broker 默认上限 3 天；4.x 为 18 档固定延迟 |
 | 事务消息 | 事务 API 面向 Kafka 内部分区原子写 | 事务 API 支持发送与消费确认原子化 | 半消息加 Broker 回查，面向本地事务与发消息一致 |
 | 多租户隔离 | ACL、配额，通常按集群隔离 | tenant/namespace 级隔离与配额 | namespace 隔离与配额 |
 | 消费模型 | 拉取为主，分区内有序 | 拉取与订阅型并存，队列/共享订阅 | 推拉结合，支持顺序消息、重试队列与死信 |
 | 运维复杂度 | 中等，KRaft 模式不再依赖 ZooKeeper | 较高，Broker、Bookie、元数据组件都要管 | 中等偏低，NameServer 轻量，Java 技术栈友好 |
 
-延迟消息是差异最大的能力。Kafka 没有内置的任意延迟投递，常见做法是建 1 分钟、5 分钟、30 分钟等多级延迟 topic，消费到期后再转发到下一级，实现复杂且精度取决于轮询和转发链路。Pulsar 和 RocketMQ 5.x 都由 Broker 端调度，业务只需指定投递时间。有两个容易踩的限制：Pulsar 的延迟投递只在 Shared 或 Key_Shared 订阅下生效，Exclusive/Failover 订阅会忽略延迟立即投递；RocketMQ 5.x 的定时消息默认最长 24 小时、精度默认 1 秒，而且目标 topic 要显式声明为 `DELAY` 消息类型，超出时长会被立即投递。
+延迟消息是差异最大的能力。Kafka 没有内置的任意延迟投递，常见做法是建 1 分钟、5 分钟、30 分钟等多级延迟 topic，消费到期后再转发到下一级，实现复杂且精度取决于轮询和转发链路。Pulsar 和 RocketMQ 5.x 都由 Broker 端调度，业务只需指定投递时间。有两个容易踩的限制：Pulsar 的延迟投递只在 Shared 或 Key_Shared 订阅下生效，Exclusive/Failover 订阅会忽略延迟立即投递；RocketMQ 5.x 开源 Broker 的默认 `timerMaxDelaySec` 为 3 天（259200 秒）、精度默认 1 秒，而且目标 topic 要显式声明为 `DELAY` 消息类型，超过上限会被 Broker 校验拒绝，只有定时时间早于当前时间才会立即投递。
 
 ```java
 // RocketMQ 5.x 经典 remoting 客户端：指定相对延迟，Broker 端定时调度
 Message msg = new Message("order-delay-topic", "order-timeout",
         orderId.getBytes(StandardCharsets.UTF_8));
 msg.setKeys(orderId);
-msg.setDelayTimeSec(30 * 60); // 30 分钟后投递，默认上限 24 小时
+msg.setDelayTimeSec(30 * 60); // 30 分钟后投递，开源 Broker 默认上限 3 天（259200 秒）
 SendResult result = producer.send(msg);
 ```
 
@@ -73,10 +73,15 @@ producer.setTransactionListener(new TransactionListener() {
 
     @Override
     public LocalTransactionState checkLocalTransaction(MessageExt msg) {
-        // 回查要按业务主键幂等查询，返回 UNKNOW 会触发稍后再次回查
-        return orderService.exists(msg.getKeys())
-                ? LocalTransactionState.COMMIT_MESSAGE
-                : LocalTransactionState.ROLLBACK_MESSAGE;
+        // 回查要按业务主键幂等查询；未查到记录时先返回 UNKNOW，
+        // 避免本地事务尚未提交完成就被误回滚，超过时间窗口仍无记录再回滚
+        if (orderService.exists(msg.getKeys())) {
+            return LocalTransactionState.COMMIT_MESSAGE;
+        }
+        long elapsedMs = System.currentTimeMillis() - msg.getBornTimestamp();
+        return elapsedMs > 60_000L
+                ? LocalTransactionState.ROLLBACK_MESSAGE
+                : LocalTransactionState.UNKNOW;
     }
 });
 producer.start();

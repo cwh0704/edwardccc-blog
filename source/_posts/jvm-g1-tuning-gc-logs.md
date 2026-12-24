@@ -19,7 +19,7 @@ cover: /img/covers/jvm-g1-tuning-gc-logs.svg
 JDK 9 起 HotSpot 改用统一日志框架，旧的 `-XX:+PrintGCDetails` 等参数被废弃并在后续版本移除，JDK 11/17 上排查统一写 `-Xlog`。日志信息要够，但别把每次分配的明细都打进生产日志：
 
 ```bash
-java -Xms2g -Xmx2g \
+java -Xms1g -Xmx1g \
   -Xlog:gc*,gc+heap=debug,gc+age=trace:file=logs/gc.log:time,uptime,level,tags:filecount=10,filesize=50m \
   -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=logs/heap.hprof \
   -jar order-service.jar
@@ -33,13 +33,13 @@ java -Xms2g -Xmx2g \
 [2023-02-15T10:12:03.412+0800][12345.678s][info][gc] GC(128) Pause Young (Normal) (G1 Evacuation Pause) 512M->186M(1024M) 18.442ms
 [2023-02-15T10:12:41.007+0800][12383.273s][info][gc] GC(129) Pause Young (Concurrent Start) (G1 Humongous Allocation) 520M->210M(1024M) 42.117ms
 [2023-02-15T10:13:08.900+0800][12410.166s][info][gc] GC(130) Pause Remark 640M->640M(1024M) 6.021ms
-[2023-02-15T10:13:08.955+0800][12410.221s][info][gc] GC(131) Pause Cleanup 640M->640M(1024M) 0.412ms
-[2023-02-15T10:13:09.120+0800][12410.386s][info][gc] GC(132) Pause Young (Mixed) (G1 Evacuation Pause) 1008M->1004M(1024M) 95.310ms
-[2023-02-15T10:13:09.121+0800][12410.387s][info][gc] GC(132) To-space exhausted
-[2023-02-15T10:13:09.300+0800][12410.566s][info][gc] GC(133) Pause Full (G1 Compaction Pause) 1004M->680M(1024M) 812.334ms
+[2023-02-15T10:13:08.955+0800][12410.221s][info][gc] GC(130) Pause Cleanup 640M->640M(1024M) 0.412ms
+[2023-02-15T10:13:09.115+0800][12410.381s][info][gc] GC(131) To-space exhausted
+[2023-02-15T10:13:09.120+0800][12410.386s][info][gc] GC(131) Pause Young (Mixed) (G1 Evacuation Pause) 1008M->1004M(1024M) 95.310ms
+[2023-02-15T10:13:09.300+0800][12410.566s][info][gc] GC(132) Pause Full (G1 Compaction Pause) 1004M->680M(1024M) 812.334ms
 ```
 
-`GC(129)` 括号里的 `Concurrent Start` 说明这次 Young GC 顺带触发了并发标记周期，`G1 Humongous Allocation` 直接指出诱因是大对象分配；后面 `GC(132)` 的 `To-space exhausted` 和紧接着的 `Pause Full (G1 Compaction Pause)` 说明疏散失败后退化成了整堆压缩。JDK 17 上疏散失败通常是先打 `To-space exhausted`，再打 Full GC 停顿；不同版本文案略有差异，判断时看停顿类型和前后堆占用，不要只搜 `Full GC`。
+`GC(129)` 括号里的 `Concurrent Start` 说明这次 Young GC 顺带触发了并发标记周期，`G1 Humongous Allocation` 直接指出诱因是大对象分配；后面 `GC(131)` 的 `To-space exhausted` 和紧接着的 `Pause Full (G1 Compaction Pause)` 说明疏散失败后退化成了整堆压缩。JDK 17 上疏散失败通常是先打 `To-space exhausted`，再打 Full GC 停顿；不同版本文案略有差异，判断时看停顿类型和前后堆占用，不要只搜 `Full GC`。
 
 ## MaxGCPauseMillis、RegionSize 与 IHOP
 
@@ -66,9 +66,9 @@ G1 把堆切成大小相等的 Region，每轮优先回收垃圾最多的 Region
 告警和复盘不需要人工翻大日志，用几行 awk 就能把关键指标拉出来：
 
 ```bash
-# 统计 Full GC 次数与耗时（示例日志文件）
-awk '/Pause Full/ {
-  n++; v = $NF; sub(/ms$/, "", v);
+# 统计 Full GC 次数与耗时（过滤 gc,start 行，只统计带 ms 耗时的汇总行）
+awk '/Pause Full/ && !/gc,start/ && $NF ~ /ms$/ {
+  n++; v = $NF; sub(/ms$/, "", v); v += 0;
   total += v; if (v > max) max = v;
 } END {
   if (n > 0) printf "full_gc=%d avg=%.1fms max=%.1fms\n", n, total/n, max;

@@ -120,7 +120,7 @@ spec:
       name: orders-v1
 ```
 
-这份授权只针对 `app-a` 的 HTTPRoute 访问指定 Service，粒度可控；省略 `to.name` 会放行该命名空间下同类型的所有 Service，生产里最好写到具体名称。同样，Gateway 的 TLS 证书 Secret 必须和 Gateway 在同一个命名空间，不能跨命名空间引用，所以证书一般统一放在 `infra-gateway` 里维护。
+这份授权只针对 `app-a` 的 HTTPRoute 访问指定 Service，粒度可控；省略 `to.name` 会放行该命名空间下同类型的所有 Service，生产里最好写到具体名称。Gateway 引用 TLS 证书 Secret 遵循同样的边界：默认要求与 Gateway 处于同一命名空间，如果证书集中在独立命名空间管理，可以在 Secret 所在命名空间创建 `ReferenceGrant`（`from` 指定 `Gateway`，`to` 指定 `Secret`）显式授权跨命名空间引用。
 
 ## 实现差异与迁移取舍
 

@@ -49,9 +49,9 @@ GPU 账单的优化不能只盯着利用率。常见的情况是平均利用率�
 因此至少要看三组指标：GPU 利用率与显存使用、推理服务的吞吐与排队时间、单位 token 成本。GPU 侧常用 DCGM exporter 的 `DCGM_FI_DEV_GPU_UTIL`、`DCGM_FI_DEV_FB_USED`；推理引擎侧以 vLLM 为例，`vllm:num_requests_running`、`vllm:num_requests_waiting` 反映排队，`vllm:kv_cache_usage_perc`（0 到 1 的比例）反映 KV cache 压力，`vllm:time_to_first_token_seconds` 和 `vllm:request_time_per_output_token_seconds` 描述延迟，`vllm:generation_tokens_total` 和 prefix cache 命中计数用来算吞吐与缓存收益。核算单位成本时，用“每小时 GPU 成本除以每小时实际输出 token 数”比看利用率更接近业务语言；成本要能从账单或内部计价表关联进来，别手填一个常数。
 
 ```promql
-# 示意图：窗口内 GPU 成本 / 窗口内生成 token 数
-# 假设 kube-state-metrics 和 node_hourly_cost 已按 node 标签对齐
-sum(kube_node_status_capacity{resource="nvidia_com_gpu"} * on(node) node_hourly_cost)
+# 示意图：窗口内 GPU 节点小时成本 / 窗口内生成 token 数
+# 按 node 标签筛选带 GPU 的节点，避免按卡数重复乘整机费用
+sum(node_hourly_cost and on(node) (kube_node_status_capacity{resource="nvidia_com_gpu"} > 0))
 /
 sum(increase(vllm:generation_tokens_total[1h]))
 ```

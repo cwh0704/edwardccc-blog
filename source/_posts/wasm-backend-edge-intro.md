@@ -26,7 +26,7 @@ Wasm 是栈式虚拟机，指令从操作数栈上取值再压回结果；模块
 
 ## WASI：把系统能力收窄成接口
 
-纯 Wasm 只能计算，读写文件、看时间、访问网络都得宿主给。WASI（WebAssembly System Interface）就是一套标准化的系统调用接口，用能力模型（capability-based）替代传统的全局权限：guest 只能访问宿主显式传入的文件描述符、预打开目录、命令行参数和环境变量。`preview1` 是当时稳定可用的版本，覆盖文件、时钟、随机数、参数、环境变量和部分轮询，socket 相关调用很有限，完整的网络接口和组件模型（component model）都还在推进中。这个现状决定了 2023 年 Wasm 的真实定位：适合无状态、短时、计算型的任务，还不适合把普通 HTTP 服务原样编译过去。
+纯 Wasm 只能计算，读写文件、看时间、访问网络都得宿主给。WASI（WebAssembly System Interface）就是一套标准化的系统调用接口，用能力模型（capability-based）替代传统的全局权限：guest 只能访问宿主显式传入的文件描述符、预打开目录、命令行参数和环境变量。`preview1` 是目前稳定可用的版本，覆盖文件、时钟、随机数、参数、环境变量和部分轮询，socket 相关调用很有限，完整的网络接口和组件模型（component model）都还在推进中。这个现状决定了 2023 年 Wasm 的真实定位：适合无状态、短时、计算型的任务，还不适合把普通 HTTP 服务原样编译过去。
 
 要在边缘平台跑，平台通常会提供自己的宿主接口，例如 KV 存储、对象存储、DNS 解析、队列发布，guest 代码通过这些 import 使用平台能力。好处是启动快、隔离强、不用管容器镜像；代价是接口被平台定义，换平台要改代码。用一个最朴素的 WASI 程序走通“Rust 编译、wasmtime 运行”：
 
@@ -47,7 +47,7 @@ fn main() {
 }
 ```
 
-编译与运行只需要几条命令（2023 年 Rust 的 WASI target 叫 `wasm32-wasi`）：
+编译与运行只需要几条命令（Rust 对应的 WASI target 为 `wasm32-wasi`）：
 
 ```bash
 rustup target add wasm32-wasi
@@ -110,7 +110,7 @@ func runPlugin(ctx context.Context, wasmPath string) error {
 
 内存不能释放回宿主。长生命周期实例如果反复处理大对象，线性内存会只涨不缩，通常要靠实例回收或定期重建解决，前面用 `WithMemoryLimitPages` 设上限也是在兜这个底。
 
-线程模型不完整。Wasm threads 需要 shared memory 和原子指令，工具链和运行时支持参差不齐，WASI 侧的标准线程支持当时并不成熟，Rust async 运行时能做并发，但网络 I/O 仍受宿主接口限制。
+线程模型不完整。Wasm threads 需要 shared memory 和原子指令，工具链和运行时支持参差不齐，WASI 侧的标准线程支持目前并不成熟，Rust async 运行时能做并发，但网络 I/O 仍受宿主接口限制。
 
 可观测性弱。异常栈要看带 DWARF 调试信息的模块，profiling 工具也远不如 JVM 成熟，线上排障往往要额外保留符号表并准备好不带优化的调试构建。
 

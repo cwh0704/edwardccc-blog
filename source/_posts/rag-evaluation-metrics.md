@@ -71,7 +71,7 @@ JUDGE_PROMPT = """你是严格的评测员。只根据给定上下文判断回�
 问题：{question}
 回答：{answer}
 把回答拆成不超过 8 个原子论断，逐个标注 supported、unsupported 或 contradicted。
-只输出 JSON：{"supported": 数字, "total": 数字, "unsupported_claims": []}"""
+只输出 JSON：{{"supported": 数字, "total": 数字, "unsupported_claims": []}}"""
 
 def faithfulness(answer, contexts, question, call_llm):
     prompt = JUDGE_PROMPT.format(contexts=contexts, question=question, answer=answer)

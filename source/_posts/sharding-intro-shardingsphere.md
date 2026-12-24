@@ -137,8 +137,9 @@ public final class SnowflakeIdGenerator {
 
 ## 参考文档
 
-- [ShardingSphere 4.0.0 文档 — Distributed Primary Key](https://shardingsphere.apache.org/document/4.0.0/en/features/sharding/concept/key-generator/)
-- [ShardingSphere 4.0.0 文档 — Sharding](https://shardingsphere.apache.org/document/4.0.0/en/features/sharding/concept/sharding/)
-- [ShardingSphere 4.0.0 文档 — Pagination](https://shardingsphere.apache.org/document/4.0.0/en/features/sharding/use-norms/pagination/)
-- [ShardingSphere 4.0.0 文档 — Scaling Core Concept](https://shardingsphere.apache.org/document/4.0.0/en/features/scaling/concept/)
+- [ShardingSphere 4.0.0-RC1 文档 — Sharding](https://shardingsphere.apache.org/document/4.0.0-RC1/en/features/sharding/concept/sharding/)
+- [ShardingSphere 4.0.0-RC1 文档 — Distributed Primary Key](https://shardingsphere.apache.org/document/4.0.0-RC1/en/features/sharding/concept/key-generator/)
+- [ShardingSphere 4.0.0-RC1 文档 — Pagination](https://shardingsphere.apache.org/document/4.0.0-RC1/en/features/sharding/use-norms/pagination/)
+- [MySQL 8.0 Reference Manual — Clustered and Secondary Indexes](https://dev.mysql.com/doc/refman/8.0/en/innodb-index-types.html)
+- [Twitter Snowflake — Architecture & Design (snowflake-2010)](https://github.com/twitter-archive/snowflake/blob/snowflake-2010/README.mkd)
 - [Vitess Blog — Choosing a Primary Vindex](https://vitess.io/blog/2019-02-07-choosing-a-vindex/)

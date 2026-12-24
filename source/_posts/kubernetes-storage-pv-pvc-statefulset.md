@@ -16,9 +16,9 @@ cover: /img/covers/kubernetes-storage-pv-pvc-statefulset.svg
 
 ## PV、PVC 与 StorageClass 的分工
 
-PV 是集群级资源，描述一块真实可用的存储；PVC 是命名空间级资源，描述"需要多大、什么访问方式"的申请。绑定是一对一的：PVC 匹配到 PV 后，两者的引用关系固定下来，其他 PVC 不能再抢。StorageClass 把"怎么创建存储"抽象出来，PVC 里写上 `storageClassName`，provisioner 就会按模板动态创建 PV，不必先手工维护一堆 PV；也可以通过 `volumeName` 把 PVC 绑定到指定的已有 PV，或者给 StorageClass 打默认注解让没写类的 PVC 自动使用它。
+PV 是集群级资源，描述一块真实可用的底层存储；PVC 是命名空间级资源，表达业务容器需要多大容量与何种访问模式。两者的绑定严格一对一：PVC 匹配到某块 PV 后，引用关系随即锁定，其他 PVC 无法抢占同一块 PV。
 
-几个字段需要单独看。`volumeBindingMode: WaitForFirstConsumer` 让 PVC 等到有 Pod 使用它时再绑定，调度器可以结合 Pod 的节点亲和性、可用区来选择卷，避免卷先绑到 A 区、Pod 却只能去 B 区。`reclaimPolicy: Retain` 表示 PVC 删除后保留 PV 和数据，`Delete` 则连同底层卷一起删掉；生产库显然应该选前者，PV 状态会变成 Released，需要人工清理后才能重新绑定。`allowVolumeExpansion` 控制能否在线扩容，真正生效还取决于 CSI 驱动和文件系统是否支持，扩容时 PVC 先进入 Resizing，文件系统部分由 `FileSystemResizePending` 等待下次挂载或在线 resize 完成。
+StorageClass 负责把“如何创建存储”模板化。PVC 指定 `storageClassName` 后，对应的 CSI provisioner 会动态创建底层卷和 PV 对象，免去手工预建 PV 的负担。集群里也可以通过 `volumeName` 静态绑定已有 PV，或者为某个 StorageClass 加上默认注解，让未声明存储类的 PVC 自动继承它。
 
 ```yaml
 apiVersion: storage.k8s.io/v1
@@ -44,19 +44,78 @@ spec:
       storage: 50Gi
 ```
 
-## 访问模式描述的是挂载语义
+### 三个容易配置反的关键字段
 
-RWO 常被误解成"只能一个 Pod 用"，它实际约束的是节点级挂载：一次只能被一个节点挂载，同一节点上的多个 Pod 可以共用同一块 RWO 卷。RWX 则要求底层存储本身支持多节点共享读写，常见于 NFS、CephFS 等共享文件系统。ROX 是多节点只读挂载，很多块存储并不支持；单 Pod 独享的 RWOP（`ReadWriteOncePod`）是 Kubernetes 1.22 引入的 alpha 特性，只支持 CSI 卷，还要开启 feature gate 并升级相关 sidecar，2022 年生产的集群一般还没法直接依赖它。
+`volumeBindingMode: WaitForFirstConsumer` 让 PVC 暂缓绑定，直到真正引用它的 Pod 进入调度阶段。调度器会综合 Pod 的节点亲和性、拓扑约束和可用区，再通知 provisioner 在目标可用区创建卷，避免卷建在 A 区、Pod 却只能调度到 B 区的死锁。
 
-把 RWO 卷同时交给两个跨节点调度的副本，会看到其中一个 Pod 卡在 ContainerCreating，事件里报 Multi-Attach 或卷已被挂载。文件权限是另一回事，它由卷内文件系统、目录属主和容器安全上下文决定，和访问模式无关；常见做法是在 Pod 安全上下文里配置 `fsGroup`，让卷挂载后目录组可写，或者由 CSI 驱动支持权限初始化。共享写入冲突也不会因为选了 RWX 就自动消失，还需要应用层使用文件锁或各自写独立目录。
+`reclaimPolicy: Retain` 确保删除 PVC 后依然保留 PV 与底层磁盘，防止误删命名空间或重建工作负载时把生产库清空。设为 `Retain` 的 PV 在 PVC 删除后会进入 `Released` 状态，必须人工清理 `claimRef` 并核对数据后才能再次绑定。
 
-## StatefulSet 提供稳定标识与有序生命周期
+`allowVolumeExpansion: true` 控制能否触发在线扩容，但最终是否免重启生效还要看 CSI 驱动和卷内文件系统能力。扩容流程分为控制面扩盘和节点面扩文件系统两步，PVC 状态会先停在 `FileSystemResizePending`，等 kubelet 在节点完成在线 resize 或 Pod 下次挂载时补齐。
 
-StatefulSet 相比 Deployment 多了一组明确的契约：稳定的网络标识、每个副本独立的存储、按序的创建、删除与滚动更新。配合 Headless Service，每个 Pod 会得到 `mysql-0.mysql-headless` 这样的稳定 DNS 名，客户端和集群成员可以据此找到具体实例，不必依赖一组随机变化的 Endpoints。
+## CSI 卷生命周期与挂载排查
 
-`podManagementPolicy` 默认是 `OrderedReady`，前一个副本 Ready 后才创建下一个，适合有启动顺序的集群；代价是故障重建时会排队，副本之间无依赖时可以改成 `Parallel`。更新策略里的 `partition` 可以做分批升级：先只更新序号大于等于 partition 的副本，观察没问题再调小。StatefulSet 不负责选主，也不做数据复制和备份，MySQL 主从切换、etcd 选主仍要靠应用自身或 Operator。`volumeClaimTemplates` 创建后不可修改，PVC 按 `<模板名>-<StatefulSet名>-<序号>` 命名；缩容时默认也不会删除对应的 PVC，重新扩容回来可以复用旧数据。
+排障之前先把卷从申请到进容器的完整控制链路理清。在 Kubernetes 1.24 环境下，一块遵循 CSI 规范的云盘挂载要跨越控制面与节点面四个组件：
 
-先定义 Headless Service，再让 StatefulSet 通过 `volumeClaimTemplates` 为每个副本申请独立 PVC：
+```text
+PVC Created (WaitForFirstConsumer)
+  │
+  ├─1. 调度器选定目标 Node (例如 node-az1-02) 并为 PVC 写入 selected-node 注解
+  │
+  ├─2. external-provisioner 监听 PVC -> 调用 CSI CreateVolume -> 创建 PV 并置为 Bound
+  │
+  ├─3. kube-controller-manager (attachdetach-controller) 创建 VolumeAttachment 对象
+  │      └─ external-attacher 监听 VolumeAttachment -> 调用 CSI ControllerPublishVolume
+  │         把云盘挂载为宿主机块设备 (例如 /dev/nvme1n1)
+  │
+  └─4. 目标节点 kubelet 接管挂载:
+         ├─ CSI NodeStageVolume  : 格式化并挂载到节点全局目录 (/var/lib/kubelet/plugins/...)
+         └─ CSI NodePublishVolume: 通过 bind mount 映射到 Pod 容器路径 (/var/lib/mysql)
+```
+
+### 访问模式与挂载冲突复现
+
+`ReadWriteOnce`（RWO）常被误解成“只能被一个 Pod 使用”，它实际约束的是节点级挂载：同一时刻只能附着到单个节点，落在同一节点上的多个 Pod 依然可以共用同一块 RWO 卷。`ReadWriteMany`（RWX）要求底层本身是共享文件系统（如 NFS、CephFS），但共享挂载并不自动解决并发写覆盖，应用仍需文件锁或按副本分目录。
+
+单 Pod 独享语义 `ReadWriteOncePod`（RWOP）在 Kubernetes 1.22 作为 alpha 引入，依赖 CSI 驱动与特性开关，在 1.24 集群中仍未达到稳定阶段，生产环境通常还是依靠 RWO 搭配 StatefulSet 约束。文件读写权限则与访问模式无关，由卷内目录属主与 Pod 安全上下文里的 `fsGroup` 共同决定。
+
+在本地测试集群中，把同一块 RWO PVC 同时挂给调度在两个节点上的 Pod，用 `kubectl describe` 与 `get volumeattachment` 就能看到典型的卡死现场：
+
+```bash
+$ kubectl get volumeattachment
+NAME               ATTACHER              PV                                       NODE          ATTACHED   AGE
+csi-8a91c4e0f2b1   ebs.csi.example.com   pvc-4b19f20a-7c31-41e0-9f81-1182c4e91a   node-az1-02   true       18m
+
+$ kubectl describe pvc mysql-data | tail -n 8
+Events:
+  Type    Reason                 Age    From                         Message
+  ----    ------                 ----   ----                         -------
+  Normal  WaitForFirstConsumer   19m    persistentvolume-controller  waiting for first consumer to be created before binding
+  Normal  ProvisioningSucceeded  18m    ebs.csi.example.com          Successfully provisioned volume pvc-4b19f20a-...
+
+$ kubectl describe pod mysql-standby | tail -n 6
+Events:
+  Type     Reason              Age   From                     Message
+  ----     ------              ----  ----                     -------
+  Warning  FailedAttachVolume  42s   attachdetach-controller  Multi-Attach error for volume "pvc-4b19f20a-..." Volume is already used by pod(s) mysql-0
+```
+
+只要 `VolumeAttachment` 的 `ATTACHED` 仍指向旧节点，新节点上的 Pod 就会持续卡在 `ContainerCreating`。
+
+遇到 PVC 卡在 `Pending`，优先看事件里的 StorageClass 名称、provisioner 权限以及是否存在可用区配额不足；遇到 PVC 卡在 `Terminating`，多半是有未退出 Pod 仍引用该卷，`kubernetes.io/pvc-protection` finalizer 正在拦截删除。
+
+### 在线扩容流程与 StatefulSet 扩容卡点
+
+当卷空间吃紧且 StorageClass 已开启 `allowVolumeExpansion: true` 时，直接调大 PVC 的 `spec.resources.requests.storage` 会触发两阶段 CSI 扩容。控制面的 `external-resizer` 先调用 `ControllerExpandVolume` 扩大云盘底层块设备容量，随后把 PVC 标记为 `FileSystemResizePending`。
+
+当目标 Pod 处于运行挂载状态时，所在节点的 kubelet 会自动调用 `NodeExpandVolume`，在线执行 `resize2fs`（ext4）或 `xfs_growfs`（xfs）撑大文件系统，整个过程对业务基本无感；如果 PVC 当时没有挂载到任何 Pod，文件系统扩容就会一直等待到下次 Pod 挂载才完成。
+
+StatefulSet 扩容卷时还有一个常见障碍：直接修改 StatefulSet 里的 `volumeClaimTemplates` 容量会被 apiserver 拒绝。在 Kubernetes 1.24 环境下，常规做法是逐个 `kubectl patch pvc` 调大现有每个副本对应的 PVC 容量，使存量副本先完成在线扩容。
+
+如果希望后续新扩容出的副本也使用新容量，需要在确认存量副本运行稳定的前提下，执行 `kubectl delete sts mysql --cascade=orphan` 仅删控制器而保留运行中的 Pod，再以更新后的 `volumeClaimTemplates` 重新 `apply` StatefulSet。
+
+## StatefulSet 的稳定标识与 NotReady 故障保护
+
+StatefulSet 相比 Deployment 提供了三项确定性契约：稳定的网络标识、每个序号独占的持久卷，以及有序的启停与滚动更新。配合 Headless Service，每个副本都会拥有 `mysql-0.mysql-headless` 这样固定的 DNS 记录，集群成员发现与主从指向不必依赖漂移的 Pod IP。
 
 ```yaml
 apiVersion: v1
@@ -69,9 +128,7 @@ spec:
     app: mysql
   ports:
     - port: 3306
-```
-
-```yaml
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -79,7 +136,9 @@ metadata:
 spec:
   serviceName: mysql-headless
   replicas: 2
-  selector: { matchLabels: { app: mysql } }
+  selector:
+    matchLabels:
+      app: mysql
   template:
     metadata:
       labels:
@@ -88,7 +147,9 @@ spec:
       containers:
         - name: mysql
           image: registry.example.com/mysql:8.0.30
-          envFrom: [{ secretRef: { name: mysql-secret } }]
+          envFrom:
+            - secretRef:
+                name: mysql-secret
           volumeMounts:
             - name: data
               mountPath: /var/lib/mysql
@@ -103,17 +164,42 @@ spec:
             storage: 50Gi
 ```
 
-## 数据库容器化之前要想清楚的事
+`podManagementPolicy` 默认为 `OrderedReady`，前一个序号就绪后才启动下一个；副本间无严格启动先后依赖时可改成 `Parallel` 缩短扩缩容耗时。滚动更新中的 `partition` 字段允许先灰度升级序号大于等于指定值的副本，观察稳定后再逐步把 `partition` 降为 0。
 
-本地盘或 local PV 配合 WaitForFirstConsumer，能把数据留在节点上，但卷也被钉死在这个节点：节点宕机后，新 Pod 在别的节点起不来，得先处理旧卷或走人工迁移。这是本地盘便宜、低延迟换来的代价，所以本地 PV 通常要配合节点亲和性、反亲和性以及副本冗余方案一起设计。
+`volumeClaimTemplates` 创建后不可直接修改字段，生成的 PVC 统一按 `<模板名>-<StatefulSet名>-<序号>` 命名。缩容或删除 StatefulSet 时默认保留原有 PVC（1.23 引入了 alpha 阶段的 `persistentVolumeClaimRetentionPolicy`，默认策略仍保持 `Retain`），重新扩容时同序号 Pod 会自动重新挂载原卷继续使用旧数据。
 
-性能上，数据库对 IOPS 和 fsync 延迟敏感，问题通常不在"容器"本身，而在存储路径：overlayfs 写放大、网络盘抖动、挂载参数不匹配都可能让写入变慢。另一个经常被低估的是备份边界：PV 的删除保护和 VolumeSnapshot（1.20 起 GA，但只支持 CSI 驱动）不能替代逻辑备份加异地备份，误删命名空间时 PVC 可能一起消失，而且快照的一致性依赖 CSI 驱动实现，跨区恢复也要提前演练。
+### 节点 NotReady 时为何不自动重建 Pod
 
-更现实的问题是运维能力。单个数据库实例放进 Kubernetes 很容易，主从切换、备份恢复、扩缩容、参数模板则需要成熟的 Operator，或者干脆用托管数据库、云主机自建。只是把二进制装进镜像，出故障时还是要人工登录节点处理；多云或混合部署还要考虑存储类、网络延迟和 CSI 驱动的差异。
+使用 StatefulSet 运行数据库或协调服务时，最容易令人意外的现象是：某台工作节点断电变成 `NotReady`，超过默认的 5 分钟驱逐宽限期后，Deployment 管理的无状态 Pod 很快就在健康节点拉起了新实例，而 StatefulSet 的 `mysql-0` 却永远停在 `Terminating` 状态，不会自动迁移重建。
 
-## PVC Pending 与挂载冲突排查
+这是 StatefulSet 刻意遵守的“至多单实例（at-most-one）”安全约束。控制面发现节点失联时，根本无法区分这台节点究竟是彻底断电，还是仅仅与 apiserver 之间发生了网络分区。如果节点只是断网，宿主机上的 `mysql-0` 进程可能仍在运行并继续向存储写入，或仍持有分布式锁；此时若控制面贸然在另一台健康节点启动第二个 `mysql-0`，就会立刻触发双写覆盖与脑裂，直接毁坏数据一致性。
 
-PVC 一直 Pending，先看 Events：StorageClass 不存在、provisioner 没有权限、容量或可用区不满足、WaitForFirstConsumer 下还没有 Pod 引用，都是常见原因。Pod 挂着卷却起不来，优先查 Multi-Attach 与节点亲和性。扩容失败时检查 StorageClass 是否允许扩容、文件系统是否需要在线 resize。还有几个高频问题：删除 StatefulSet 默认不会级联删除 PVC（1.23 引入了 alpha 的 `persistentVolumeClaimRetentionPolicy`，默认策略仍是 Retain），清理环境时要单独删，否则留下孤儿卷；PVC 卡在 Terminating，多半是仍有 Pod 在使用，或 `kubernetes.io/pvc-protection` finalizer 在等待 Pod 先删除。把这些检查项写进上线清单，比出事后再翻文档靠谱。
+因为失联节点上的 kubelet 无法向 apiserver 上报容器已停止，StatefulSet 控制器会一直阻塞，直到旧节点恢复心跳完成优雅退出，或者由运维人员介入打破僵局。
+
+### 确认节点离线后的安全强制恢复步骤
+
+人工恢复前绝不能上来就敲强制删除命令，必须先走完带外隔离确认：
+
+- 通过云厂商控制台、带外管理卡（IPMI）或物理机房确认失联节点已经彻底关机、重启或被网络隔离，确保旧进程不可能再向存储写入。
+- 检查对应云盘的挂载状态与集群里的 `VolumeAttachment`，确认底层存储已从故障节点解挂，避免新 Pod 起来后立刻报 `Multi-Attach` 阻塞。
+- 确认无双写风险后，在集群中执行强制删除命令释放序号：`kubectl delete pod mysql-0 --grace-period=0 --force`。
+- 观察新 `mysql-0` 调度到健康节点并完成卷挂载，最后核对数据库主从复制位点或应用层选主状态是否正常。
+
+## 存储拓扑选型与数据库容器化边界
+
+把有状态服务尤其是数据库放进 Kubernetes，架构选型重点落在底层存储方案的取舍。三种主流拓扑在性能、迁移能力与运维门槛上各有侧重：
+
+| 存储方案 | 读写延迟与 IOPS | 跨节点迁移能力 | 在线扩容 | 容灾与运维门槛 |
+| :--- | :--- | :--- | :--- | :--- |
+| 云盘 CSI（如 gp3/云硬盘） | 延迟中等，受网络与磁盘规格上限约束 | 同可用区内可自动解挂迁移到其他节点 | 支持控制面加容量 + 文件系统在线扩容 | 依赖云厂商多副本持久化，集群侧运维最省心 |
+| Local PV + 本地 NVMe RAID | 延迟最低，IOPS 接近裸金属极限 | 卷钉死在单机，节点损毁无法自动漂移 | 难以在线扩容，通常依赖扩节点重平衡 | 单盘无跨机冗余，必须靠应用层多副本与反亲和保障 |
+| 分布式存储（如 Rook-Ceph） | 多一跳网络复制，fsync 延迟偏高且易受集群抖动影响 | 跨节点自由漂移，块存储（RBD）与文件（CephFS）通吃 | 存储池加 OSD 即可弹性扩展 | 自建存储集群排障复杂，对网络带宽和值班能力要求高 |
+
+性能瓶颈往往不在容器隔离本身，而在存储链路：切忌把数据库数据目录写在容器可写层（overlayfs 写放大极重），挂载参数、块设备队列和网络盘突发积分耗尽都会直接拉高 `fsync` 尾延迟。
+
+备份边界同样要提前划清。`reclaimPolicy: Retain` 和 CSI `VolumeSnapshot`（1.20 起 GA，仅适用于 CSI 驱动）只能防住一部分误操作，快照一致性高度依赖驱动与应用配合（是否做表锁或文件系统冻结），不能替代定期的逻辑备份、WAL 归档以及跨区恢复演练。
+
+StatefulSet 本身不管选主、不管主从复制也不管故障切换。没有成熟的 Operator 或专门的 DBA 团队兜底时，核心业务库采用托管数据库或独立主机部署往往比强行容器化更稳妥。
 
 ## 参考文档
 

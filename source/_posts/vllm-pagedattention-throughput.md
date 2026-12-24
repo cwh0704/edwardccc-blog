@@ -64,7 +64,7 @@ python benchmarks/benchmark_serving.py \
   --backend openai \
   --base-url http://127.0.0.1:8000 \
   --model qwen-chat \
-  --dataset sharegpt \
+  --dataset ./ShareGPT_V3_unfiltered_cleaned_split.json \
   --num-prompts 200 \
   --request-rate 8
 ```

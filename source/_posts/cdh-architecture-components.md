@@ -38,9 +38,9 @@ yarn node -list -all
 
 ## 核心组件分工
 
-以 CDH 6.3 这一代为例，组件大致是 Hadoop 3.0、Hive 2.1、Spark 2.4、HBase 2.1、Kafka 2.2、Impala 3.2、Kudu 1.10、ZooKeeper 3.4 这样的组合。HDFS 负责存储，数据按块切分复制多份，NameNode 只保存元数据并常驻内存，DataNode 存实际数据块；YARN 负责资源调度，ResourceManager 管全局资源，每个作业的 ApplicationMaster 向它申请 Container，NodeManager 在节点上启动和隔离容器。CDH 默认使用 Capacity Scheduler。
+以 CDH 6.3 这一代为例，组件大致是 Hadoop 3.0、Hive 2.1、Spark 2.4、HBase 2.1、Kafka 2.2、Impala 3.2、Kudu 1.10、ZooKeeper 3.4 这样的组合。HDFS 负责存储，数据按块切分复制多份，NameNode 只保存元数据并常驻内存，DataNode 存实际数据块；YARN 负责资源调度，ResourceManager 管全局资源，每个作业的 ApplicationMaster 向它申请 Container，NodeManager 在节点上启动和隔离容器。CDH 5 和 CDH 6（含 6.3）默认使用 Fair Scheduler（`FairScheduler`），Capacity Scheduler 则是 HDP 与 CDP 路线的默认调度器。
 
-计算引擎的定位要分清：Hive 基于 Metastore 和 Tez 执行批处理 SQL，稳定适合离线 ETL；Spark 适合迭代计算和复杂的批处理逻辑，数据交换尽量走内存；Impala 是常驻的 MPP 查询服务，交互式分析延迟低，但查询占用内存大，复杂 Join 或内存不足时容易失败，而且不像 MapReduce/Spark 那样天然容错，不适合长跑的批处理。几者共用同一套 Hive Metastore 时要统一管理表结构和权限，避免各引擎元数据定义不一致。
+计算引擎的定位要分清：Hive 基于 Metastore，在 CDH 中常用 Spark（Hive on Spark）或 MapReduce 执行批处理 SQL，稳定适合离线 ETL；Spark 适合迭代计算和复杂的批处理逻辑，数据交换尽量走内存；Impala 是常驻的 MPP 查询服务，交互式分析延迟低，但查询占用内存大，复杂 Join 或内存不足时容易失败，而且不像 MapReduce/Spark 那样天然容错，不适合长跑的批处理。几者共用同一套 Hive Metastore 时要统一管理表结构和权限，避免各引擎元数据定义不一致。
 
 HBase 适合按 RowKey 做随机读写，底层依赖 HDFS 和 ZooKeeper，写入超过内存刷写到 HFile，定期合并与分裂 Region；RowKey 设计决定数据分布，单调递增的时间戳前缀会把写入集中到最后一个 Region 形成热点，通常要加盐、哈希前缀或反转。Kafka、Flume、Sqoop、Oozie、Hue、Solr 分别承担消息、日志采集、关系库导入导出、工作流编排、可视化访问和检索，这些组件补齐了采集、调度和检索环节，但每个都需要独立的容量和监控规划。
 
@@ -48,38 +48,38 @@ HBase 适合按 RowKey 做随机读写，底层依赖 HDFS 和 ZooKeeper，写�
 
 HDFS 的典型问题是小文件。NameNode 的内存和文件、块的数量正相关，每个文件、目录和块大约占一百多字节（随版本和实现略有差异），流式采集、频繁产生临时文件、Spark 输出分区过多都会制造大量小文件，表现为 NameNode 堆使用率只涨不降，GC 变长。解决不能只靠加大 NameNode 堆，更根本的是在写入端合并输出、按分区合理重排、对历史小文件定期做压缩合并任务。另一个高频问题是安全模式：NameNode 重启后要等 DataNode 汇报块信息，默认要等 99.9% 的块达到最小副本数、再经过 30 秒才自动退出，磁盘打满或节点不可达时可能一直卡在 safe mode。手动执行 `hdfs dfsadmin -safemode leave` 之前先确认缺失块数量和 DataNode 状态，否则带病离开安全模式可能让上层以为数据可用。
 
-YARN 队列配置不当会让作业长时间停在 ACCEPTED。Capacity Scheduler 里每个队列有容量和最大容量，同一层级的容量比例之和要凑成 100，还要关注单个用户资源上限和 ApplicationMaster 资源占比，`maximum-am-resource-percent` 默认只有 10%，并发作业多时 AM 占满配额而 Executor 申请不到资源，就会出现“作业已接受但没有 Executor”的窘境。看一份简化的队列划分。实际在 CM 中要写进 YARN 配置项或 Safety Valve，直接改被管理的 XML 会在部署时被覆盖：
+YARN 队列配置不当会让作业长时间停在 ACCEPTED。在 CDH 默认的 Fair Scheduler 里，队列通过 `minResources`、`maxResources`、`weight`、`maxRunningApps` 和 `maxAMShare` 控制资源分配；如果队列配额给得过紧、单用户最大并发作业数 `userMaxAppsDefault` 偏小，或者 `maxAMShare` 被大量并发作业的 ApplicationMaster 占满导致 Executor 申请不到资源，就会出现“作业已接受但没有 Executor”的窘境。看一份简化的 `fair-scheduler.xml` 队列划分（实际在 Cloudera Manager 中通过动态资源池配置下发，直接改被管理的 XML 会在部署时被覆盖）：
 
 ```xml
-<configuration>
-  <property>
-    <name>yarn.scheduler.capacity.root.queues</name>
-    <value>etl,adhoc,default</value>
-  </property>
-  <property>
-    <name>yarn.scheduler.capacity.root.etl.capacity</name>
-    <value>60</value>
-  </property>
-  <property>
-    <name>yarn.scheduler.capacity.root.etl.maximum-capacity</name>
-    <value>80</value>
-  </property>
-  <property>
-    <name>yarn.scheduler.capacity.root.adhoc.capacity</name>
-    <value>30</value>
-  </property>
-  <property>
-    <name>yarn.scheduler.capacity.root.adhoc.maximum-capacity</name>
-    <value>100</value>
-  </property>
-  <property>
-    <name>yarn.scheduler.capacity.root.default.capacity</name>
-    <value>10</value>
-  </property>
-</configuration>
+<allocations>
+  <queue name="root">
+    <queue name="etl">
+      <minResources>61440 mb, 24 vcores</minResources>
+      <maxResources>81920 mb, 32 vcores</maxResources>
+      <maxRunningApps>40</maxRunningApps>
+      <maxAMShare>0.3</maxAMShare>
+      <weight>6.0</weight>
+      <schedulingPolicy>drf</schedulingPolicy>
+    </queue>
+    <queue name="adhoc">
+      <minResources>30720 mb, 12 vcores</minResources>
+      <maxResources>102400 mb, 40 vcores</maxResources>
+      <maxRunningApps>30</maxRunningApps>
+      <maxAMShare>0.5</maxAMShare>
+      <weight>3.0</weight>
+      <schedulingPolicy>fair</schedulingPolicy>
+    </queue>
+    <queue name="default">
+      <minResources>10240 mb, 4 vcores</minResources>
+      <weight>1.0</weight>
+    </queue>
+  </queue>
+  <queueMaxAMShareDefault>0.5</queueMaxAMShareDefault>
+  <userMaxAppsDefault>20</userMaxAppsDefault>
+</allocations>
 ```
 
-这样白天临时查询可以借用空闲的 ETL 额度，但 etl 队列本身仍保留 60% 的保底份额。磁盘不均衡则通常来自新节点加入后的数据写入策略和大量历史目录，需要定期在低峰运行 `hdfs balancer -threshold 5`，并通过 `dfs.datanode.balance.bandwidthPerSec` 限制带宽，避免占用业务网络；如果总在个别节点写满，要检查 DataNode 的卷选择策略和是否配置了合理的保留空间。
+按权重 6:3:1 划分后，白天临时查询可以借用空闲的 ETL 额度，但 `etl` 队列在集群繁忙时仍能按 `minResources` 和高权重拿到保底份额。磁盘不均衡则通常来自新节点加入后的数据写入策略和大量历史目录，需要定期在低峰运行 `hdfs balancer -threshold 5`，并通过 `dfs.datanode.balance.bandwidthPerSec` 限制带宽，避免占用业务网络；如果总在个别节点写满，要检查 DataNode 的卷选择策略和是否配置了合理的保留空间。
 
 ## 节点调优与版本生命周期
 

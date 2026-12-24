@@ -102,13 +102,14 @@ ANALYZE TABLE t_order DROP HISTOGRAM ON amount;
 拿到实际执行数据后，优化方向通常比较明确：如果某个全表扫描节点的实际行数很大而过滤后很少，考虑建覆盖索引或把过滤条件下推；如果嵌套循环内层 loops 很高，优先让过滤后行数更少的表做驱动表，或者把子查询改成 JOIN 让优化器有更多重排空间；如果出现 `Sort` 节点且耗时很高，检查排序字段能否被索引顺序覆盖。
 
 ```sql
--- 示例：把范围条件和高区分度的 created_at 放在联合索引前导列
-ALTER TABLE t_order ADD INDEX idx_created_status (created_at, status), ALGORITHM=INPLACE, LOCK=NONE;
+-- 示例：按用户和状态查最近订单时，现有 idx_user 仍需回表过滤 status 并排序
+-- 按等值列在前、排序列在后的原则建联合索引，利用索引反向扫描消除 Sort
+ALTER TABLE t_order ADD INDEX idx_user_status_created (user_id, status, created_at), ALGORITHM=INPLACE, LOCK=NONE;
 
--- 再次对比真实执行情况
+-- 再次对比真实执行情况，确认访问路径切换且 Sort 节点消失
 EXPLAIN ANALYZE
 SELECT id, user_id, amount FROM t_order
-WHERE created_at >= '2023-01-01' AND status = 1
+WHERE user_id = 10086 AND status = 1
 ORDER BY created_at DESC
 LIMIT 50;
 ```

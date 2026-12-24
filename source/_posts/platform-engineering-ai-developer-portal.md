@@ -22,7 +22,6 @@ cover: /img/covers/platform-engineering-ai-developer-portal.svg
 
 在 Agent 场景下，更适合把门户当成一个内部 API 网关，同时提供 Web UI 和 MCP 工具。同一套能力、同一套鉴权、同一份审计，只是消费者不同。更麻烦的是接口粒度：搜索目录、按模板创建服务、申请预览环境、执行合规检查这些动作，各自有明确参数、结构化返回，并且遵循调用者的权限，只把内部接口简单暴露出去并不够。
 
-<!-- 能力声明为示意配置，字段按团队实际情况定义 -->
 ```yaml
 capabilities:
   - name: search_catalog

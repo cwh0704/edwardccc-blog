@@ -89,15 +89,16 @@ Kylin 3.x 把数据模型和 Cube 分成两份元数据。模型定义事实表�
 
 真实的 Cube 描述还包含 `hbase_mapping`、自动合并区间、`isShardBy` 等字段。RowKey 由维度编码拼接而成，每个 cuboid 在 HBase 里的行键大致是“cuboid 标识 + 各维度编码值”，维度列的编码方式（`date`、`integer`、`dict` 等）直接影响扫描范围和存储大小；标记为 `isShardBy` 的维度会参与行键打散，避免构建写入和热点查询集中在少数 HBase Region。RowKey 中靠前的维度应放必选维度和过滤最频繁的维度，这样查询时能用前缀缩小 HBase 扫描范围。
 
-查询时 SQL 针对模型中的事实表编写，例如：
+查询时 SQL 针对模型中的事实表与维表关联关系编写，例如：
 
 ```sql
-SELECT order_date, city_id,
-       SUM(amount) AS gmv,
-       COUNT(DISTINCT user_id) AS buyers
-FROM dwd_order
-WHERE order_date BETWEEN '2021-05-01' AND '2021-05-06'
-GROUP BY order_date, city_id;
+SELECT o.order_date, s.city_id,
+       SUM(o.amount) AS gmv,
+       COUNT(DISTINCT o.user_id) AS buyers
+FROM dwd_order o
+JOIN dim_shop s ON o.shop_id = s.shop_id
+WHERE o.order_date BETWEEN '2021-05-01' AND '2021-05-06'
+GROUP BY o.order_date, s.city_id;
 ```
 
 ## 构建过程与查询路由
@@ -134,8 +135,8 @@ ClickHouse、Presto 这类引擎近年来发展很快，按需计算、灵活支
 
 ## 参考文档
 
-- [Apache Kylin Documentation — Model](https://kylin.apache.org/docs/model/intro/)
-- [Apache Kylin Documentation — Aggregate Index](https://kylin.apache.org/docs/model/manual/aggregation_group/)
-- [Apache Kylin Documentation — Manual Modeling](https://kylin.apache.org/docs/model/manual/modeling/)
-- [Architecture of Kylin 4.X (Apache Kylin Wiki)](https://cwiki.apache.org/confluence/spaces/KYLIN/pages/158868256/Architecture+of+Kylin+4.X)
-- [Apache Kylin: Architecture, Challenges & Optimization (Tiger Analytics)](https://www.tigeranalytics.com/perspectives/blog/unlocking-data-insights-what-you-must-know-about-apache-kylin/)
+- [Apache Kylin Wiki — Apache Kylin Technical Architecture](https://cwiki.apache.org/confluence/spaces/KYLIN/pages/65864301/Apache+Kylin+Technical+Architecture)
+- [Apache Calcite Documentation — Lattices](https://calcite.apache.org/docs/lattice.html)
+- [Apache Calcite Documentation — Materialized Views](https://calcite.apache.org/docs/materialized_views.html)
+- [Apache HBase Reference Guide — Rowkey Design](https://hbase.apache.org/book.html#rowkey.design)
+- [Apache HBase Reference Guide — Bulk Loading](https://hbase.apache.org/book.html#arch.bulk.load)

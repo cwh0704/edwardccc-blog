@@ -46,11 +46,18 @@ public class ProductLocalCache {
             .build(this::loadThrough);
 
     private Product loadThrough(Long id) {
-        Product value = redisCache.get(id); // Redis 未命中时查询数据库并回填
-        if (value != null) {
-            return value;
+        CacheEntry<Product> entry = redisCache.get(id); // 未命中返回 null；命中空值占位时 isEmpty() 为 true
+        if (entry != null) {
+            return entry.isEmpty() ? null : entry.value();
         }
-        return db.queryProduct(id);
+        Product value = db.queryProduct(id);
+        if (value != null) {
+            redisCache.set(id, value, Duration.ofMinutes(15));
+        } else {
+            // 查无结果时写短 TTL 空值占位，防止缓存穿透
+            redisCache.setEmpty(id, Duration.ofSeconds(30));
+        }
+        return value;
     }
 
     public Product get(Long id) {
