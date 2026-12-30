@@ -11,6 +11,8 @@
   --ec-muted: #7f82ad;
   --ec-line: rgba(2, 215, 242, 0.18);
   --ec-panel: rgba(13, 12, 29, 0.72);
+  /* Single-row fallback until the navbar script measures the actual height. */
+  --navbar-height: 4.25rem;
 }
 
 ::selection {
@@ -41,6 +43,53 @@ html {
 }
 
 /* ---------- 导航 ---------- */
+
+/* Keep the logo and controls in one row at every width, not just desktop. */
+.navbar-main .navbar-container {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.navbar-main .navbar-brand {
+  flex: 0 0 auto;
+  min-width: 0;
+  justify-content: flex-start !important;
+}
+
+.navbar-main .navbar-menu {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-start;
+}
+
+.navbar-main .navbar-start {
+  margin-right: auto;
+}
+
+.navbar-main .navbar-end {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.navbar-main .navbar-item {
+  white-space: nowrap;
+}
+
+/* The theme can still fold links below the row when the menu is opened. */
+.navbar-main.is-collapsed .navbar-brand {
+  align-self: flex-start;
+}
+
+.navbar-main.is-collapsed .navbar-toggle {
+  margin-left: auto;
+}
+
+.navbar-main.is-collapsed .navbar-end {
+  margin-left: 0;
+}
 
 .navbar-main .navbar-item img,
 .footer-logo img {
@@ -195,13 +244,54 @@ html {
   border-top: 1px solid rgba(2, 215, 242, 0.12);
 }
 
+.footer > .container > .level {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.footer .level-start {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.875rem;
+  min-width: 0;
+  text-align: left;
+}
+
+.footer .footer-logo {
+  display: flex !important;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-bottom: 0 !important;
+}
+
+.footer-logo img {
+  display: block;
+}
+
+.footer .level-end {
+  flex: 0 0 auto;
+}
+
+.footer .level-end:empty {
+  display: none;
+}
+
+.footer .level-end .field {
+  flex-wrap: nowrap;
+  margin-top: 0;
+}
+
 .footer .level-start > p.is-size-7:last-of-type {
-  margin-top: 0.55rem;
+  margin: 0;
   font-family: "JetBrains Mono", Consolas, monospace;
   font-size: 0.72rem;
   letter-spacing: 0.14em;
   color: var(--ec-muted);
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 /* ---------- 本地搜索 ---------- */
