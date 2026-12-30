@@ -40,8 +40,8 @@ jobs:
       - name: Install diagram test browser
         run: npx playwright install --with-deps --only-shell chromium
 
-      - name: Verify responsive layout, diagram interactions, complete exports and PJAX
-        run: npm run test:layout && npm run test:diagrams && npm run test:diagram-viewer
+      - name: Verify navbar keyboard behavior, layout, complete diagrams and PJAX
+        run: npm run test:navbar && npm run test:layout && npm run test:diagrams && npm run test:diagram-viewer
 
       - name: Check Cloudflare credentials
         id: cloudflare

@@ -120,7 +120,15 @@ npm run test:diagram-viewer
 npm run test:layout
 ```
 
-继续验证 23 项页头页脚响应式布局，包括 1024×768、1600×900、手机与无 JavaScript 场景。发布工作流在部署前执行这些检查；浏览器结果默认写入已忽略的本地核验目录（全站图表工具可用 `BLOG_VERIFY_EVIDENCE_DIR` 指定目录）。
+继续验证 23 项页头页脚响应式布局，包括 1024×768、1600×900、手机与无 JavaScript 场景。
+
+```bash
+npm run test:navbar
+```
+
+验证导航栏 Esc 兼容性、折叠菜单、下拉菜单、悬停关闭与重新进入、焦点恢复、重复 PJAX，以及大图 Esc 只关闭弹窗。`scripts/navbar.js` 通过构建期覆盖修复 jQuery 不支持的 `filter(':hover')`，仅把悬停判断改为原生 `matches(':hover')`，不修改主题包、CSS 或文章。
+
+发布工作流在部署前执行这些检查；浏览器结果默认写入已忽略的本地核验目录（全站图表工具可用 `BLOG_VERIFY_EVIDENCE_DIR` 指定目录，导航工具可用 `NAVBAR_EVIDENCE_DIR` 指定目录）。
 
 部署后可对比线上全部 204 篇文章的标准化正文、标题、链接、图片与图表数量。核验不执行文章里的代码，只进行受限并发的只读请求：
 
