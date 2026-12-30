@@ -2,8 +2,8 @@
 
 个人技术博客：Hexo + Icarus Cyberpunk，纯静态、零服务器、可视化写作。
 
-- 生产地址：<https://edwardccc.pages.dev>（Icarus Cyberpunk 版已上线）
-- 自定义域名：`https://edwardccc.is-a.dev`（is-a.dev PR [#65868](https://github.com/is-a-dev/register/pull/65868) 审核中）
+- 生产地址：<https://edwardccc.is-a.dev>（自定义域名，HTTPS 可访问）
+- 备用地址：<https://edwardccc.pages.dev>（同一 Cloudflare Pages 项目）
 - 源码：<https://github.com/cwh0704/edwardccc-blog>
 - 可视化后台：<https://app.pagescms.org/>（Pages CMS，GitHub App）
 
@@ -68,6 +68,36 @@ git add . && git commit -m "post: ..." && git push
 
 推送后等待 GitHub Actions 完成即可。发布节奏、选题排期与定时发布机制见 [WRITING-PLAN.md](WRITING-PLAN.md)。
 
+### 正文图表与图片
+
+正文可直接写 `mermaid` 围栏代码，构建会保留源码并在浏览器中生成完整 SVG；渲染库从本站本地加载，首次打开与 PJAX 切换均支持，不会发送图表源码给在线服务。宽图可横向滚动，源码可展开查看。
+
+````markdown
+```mermaid
+flowchart LR
+accTitle: 请求经过缓存与数据库
+  Request["请求"] --> Cache{"缓存命中？"}
+  Cache -->|命中| Response["返回结果"]
+  Cache -->|未命中| Database["数据库"] --> Response
+```
+````
+
+PlantUML 暂不直接渲染围栏代码，先在本地导出完整 SVG 再嵌入。也允许使用官方、开源项目或工程博客的完整原图：核对许可与年代，保留全部画布、图例及署名，添加描述性 alt，在 `source/img/article-sources.json` 记录来源页面、许可和 `complete: true`，来源页面列入文末参考文档。不使用 ASCII 架构图；真实终端表格、目录树和诊断输出保留。
+
+质量工具：`npm run lint:quality` 检查全站红线及厚度，`npm run test:quality-tools` 测试图表、段落工具、线上正文提取和代码示例语法。先执行 `npm run build`，安装测试浏览器 `npx playwright install --only-shell chromium`，再运行 `npm run test:diagrams`，会逐篇验证 Mermaid 渲染、完整标签、桌面与窄屏 SVG 以及 PJAX 切换。发布工作流在部署前执行这些检查。
+
+部署后可对比线上全部 204 篇文章的标准化正文、标题、链接、图片与图表数量。核验不执行文章里的代码，只进行受限并发的只读请求：
+
+```bash
+python3 -I tools/check-online-content.py --base-url https://edwardccc.pages.dev --output tools/online-verification/content.json
+```
+
+图表工具默认只访问本地构建；指定线上地址后，浏览器仍只允许该站点来源，不向第三方图表服务发送源码。线上结果与截图写入已忽略的目录：
+
+```bash
+BLOG_VERIFY_BASE_URL=https://edwardccc.pages.dev BLOG_VERIFY_EVIDENCE_DIR=tools/online-verification/diagrams npm run test:diagrams
+```
+
 ## 部署
 
 架构：
@@ -103,7 +133,7 @@ cp .env.example .env      # 填入 Cloudflare 凭据
 
 ## 自定义域名
 
-`edwardccc.is-a.dev` 已向 is-a.dev 提交注册 PR。PR 合并后，DNS 的 CNAME 指向 `edwardccc.pages.dev`，Cloudflare 会自动签发 HTTPS。
+`edwardccc.is-a.dev` 已可通过 HTTPS 访问，`edwardccc.pages.dev` 保留为备用地址。域名注册记录见 [is-a-dev/register#65868](https://github.com/is-a-dev/register/pull/65868)，由账号本人维护；本仓库的自动化发布不修改注册 PR。
 
 > is-a.dev 的服务条款明确禁止使用 AI 创建或修改注册 PR。该 PR 必须由账号本人提交和维护。
 

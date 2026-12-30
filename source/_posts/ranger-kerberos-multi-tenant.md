@@ -11,13 +11,15 @@ tags:
 cover: /img/covers/ranger-kerberos-multi-tenant.svg
 ---
 
-多业务团队共用一套 Hadoop 集群时，权限和资源问题会一起冒出来：有的 Spark 作业绕过 Hive 直接读另一个团队的 HDFS 目录，有的 Hive 查询能看到不该看的明细列，还有任务把 YARN 队列占满，让其他人的调度一直排队。只靠目录权限和口头约定撑不住，通常要把多层控制叠起来：Kerberos 负责认证，Ranger 负责细粒度授权，YARN 队列和 HDFS 配额负责资源隔离。
+多业务团队共享 Hadoop 集群时，需要分别限制数据访问与资源占用。Spark 绕过 Hive 读取其他团队的 HDFS 目录、Hive 暴露敏感明细列，以及任务耗尽 YARN 队列，都对应不同控制层。Kerberos 负责认证，Ranger 负责细粒度授权，YARN 队列和 HDFS 配额负责资源隔离，目录权限与约定不能代替这些校验。
 
 <!-- more -->
 
 ## Kerberos 只负责“你是谁”
 
-Kerberos 是认证协议，不负责授权。用户执行 `kinit` 拿到 TGT，访问 HDFS、Hive、YARN 时再换取对应服务的 service ticket；服务端通过自己的 keytab 证明身份。集群启用 Kerberos 后，所有守护进程、客户端、调度任务都要带 principal 和 keytab。定时任务常见做法是在提交脚本里先 `kinit`，或者对 Spark on YARN 使用 `--principal` 和 `--keytab`，由 YARN 管理票据续期。
+Kerberos 是认证协议，不负责授权。用户执行 `kinit` 拿到 TGT，访问 HDFS、Hive、YARN 时再换取对应服务的 service ticket；服务端通过自己的 keytab 证明身份。集群启用 Kerberos 后，所有守护进程、客户端、调度任务都要带 principal 和 keytab。
+
+定时任务常见做法是在提交脚本里先 `kinit`，或者对 Spark on YARN 使用 `--principal` 和 `--keytab`，由 YARN 管理票据续期。
 
 实施时最容易出错的地方：节点或客户端时钟偏差超过默认的 5 分钟（`krb5.conf` 里的 `clockskew` 默认 300 秒），认证直接失败，所以 NTP 必须先保证；主机名反向解析要和 principal 里的主机名一致；keytab 文件权限要收紧到对应服务账号；长任务里 TGT 会过期，短任务可以每次 `kinit`，长任务要靠可续期票据或 delegation token，keytab 也要规划轮换。
 
@@ -40,9 +42,11 @@ spark-submit \
 
 ## Ranger 的授权模型与插件
 
-Ranger 是集中式授权管理：Admin 把策略存在数据库里，HDFS、Hive、Spark、HBase 等组件的插件定期调用 Admin REST 接口拉取策略，默认大约 30 秒一次，在本进程缓存并把策略落到本地文件，处理请求时本地判定。Ranger 不可用时插件会继续使用缓存策略工作，通常不在数据访问的关键路径上，但策略修改有传播延迟，排障时要留出窗口。策略由资源（库、表、列、路径、URL）、用户或组、权限、条件（IP 段、时间）以及行过滤和列脱敏组成，支持 allow 和 deny，deny 优先；用户和组一般从 LDAP 或 AD 同步，策略尽量授给组而不是个人。
+Ranger 是集中式授权管理：Admin 把策略存在数据库里，HDFS、Hive、Spark、HBase 等组件的插件定期调用 Admin REST 接口拉取策略，默认大约 30 秒一次，在本进程缓存并把策略落到本地文件，处理请求时本地判定。Ranger 不可用时插件会继续使用缓存策略工作，通常不在数据访问的关键路径上，但策略修改有传播延迟，排障时要留出窗口。
 
-HDFS 插件是联邦授权模式：NameNode 上的插件命中适用的 Ranger 策略时按策略判定；某个路径没有任何适用的策略时，才回退到 HDFS 原生的 POSIX 权限或 ACL。所以开启 Ranger 后不要以为目录权限不再重要，也别指望没配策略的路径天然拒绝；审计日志里的 enforcer 字段能看出访问是 Ranger 放行还是 Hadoop 原生权限放行。
+策略由资源（库、表、列、路径、URL）、用户或组、权限、条件（IP 段、时间）以及行过滤和列脱敏组成，支持 allow 和 deny，deny 优先；用户和组一般从 LDAP 或 AD 同步，策略尽量授给组而不是个人。
+
+HDFS 插件是联邦授权模式：NameNode 上的插件命中适用的 Ranger 策略时按策略判定；某个路径没有任何适用的策略时，才回退到 HDFS 原生的 POSIX 权限或 ACL。启用 Ranger 后，未匹配策略的路径仍受目录权限约束；审计日志中的 enforcer 字段用于区分 Ranger 放行与 Hadoop 原生权限放行。
 
 一组简化的 Hive 策略可以展示访问、行过滤和列脱敏三类策略怎么配合，字段细节以实际版本的 Admin 导出为准：
 
@@ -111,11 +115,15 @@ hdfs dfsadmin -setSpaceQuota 2t /warehouse/tenant_a
 
 配额超限后写入会失败，日常用 `hdfs dfs -count -q` 查看配额和已用量，配额最好在租户目录创建时就设好。
 
-Hive 侧有一个关键配置：`hive.server2.enable.doAs` 默认就是 `true`，必须确认没有被人为关掉。如果关了，Hue 或 Beeline 以用户身份连上 HiveServer2 后，查询都会以 hive 服务账号执行，Ranger 只能看到 hive 用户，行过滤和权限判断全部失真。使用 Hue 这类代理用户时，还要配置 `hadoop.proxyuser.<user>.hosts` 和 `users`，否则 doAs 会直接失败；HiveServer2 也要启用 Ranger 的 Hive 授权器。另外，一旦表上对某个用户生效了行过滤或列脱敏，该用户对这张表的 insert、update、delete、export 等操作会被拒绝，业务上要提前确认导出需求。
+Hive 侧有一个关键配置：`hive.server2.enable.doAs` 默认就是 `true`，必须确认没有被人为关掉。如果关了，Hue 或 Beeline 以用户身份连上 HiveServer2 后，查询都会以 hive 服务账号执行，Ranger 只能看到 hive 用户，行过滤和权限判断全部失真。
 
-Spark 要分清几条访问路径，这是多租户隔离里最容易漏的地方。通过 HiveServer2 提交的查询由 Hive 插件判定；直接提交到 YARN 的 Spark SQL 作业不经过 HiveServer2，需要在 Spark 侧部署 Ranger Spark 插件（复用 Hive 服务的策略），否则 Spark 读 Hive 表时只受 HDFS 文件权限约束，行过滤和列脱敏会被绕过。直接访问 `hdfs://...` 路径则只走 HDFS 插件。很多团队给 Spark 提交账号开了很宽的 HDFS 权限，作业就能直接读原始文件绕开 Hive 层。解决思路要么禁止业务账号直接读原始目录、统一经带鉴权的 SQL 层访问并在 Spark 侧启用 Ranger 插件，要么在 HDFS 层也收紧敏感目录，只把必要的表位置授权给对应计算身份并配合 doAs。
+使用 Hue 这类代理用户时，还要配置 `hadoop.proxyuser.<user>.hosts` 和 `users`，否则 doAs 会直接失败；HiveServer2 也要启用 Ranger 的 Hive 授权器。另外，一旦表上对某个用户生效了行过滤或列脱敏，该用户对这张表的 insert、update、delete、export 等操作会被拒绝，业务上要提前确认导出需求。
 
-认证和授权解决“能不能看”，资源隔离解决“会不会挤爆别人”。YARN 用 Capacity 或 Fair 调度器按租户分队列，配置容量、最大容量和提交 ACL，提交任务时用 `--queue` 指定队列；Capacity 调度器里还要关注单用户资源限制，例如 `minimum-user-limit-percent` 和 `user-limit-factor`，避免队列里一个账号把资源吃光。
+Spark 要分清几条访问路径，这是多租户隔离里最容易漏的地方。通过 HiveServer2 提交的查询由 Hive 插件判定；直接提交到 YARN 的 Spark SQL 作业不经过 HiveServer2，需要在 Spark 侧部署 Ranger Spark 插件（复用 Hive 服务的策略），否则 Spark 读 Hive 表时只受 HDFS 文件权限约束，行过滤和列脱敏会被绕过。直接访问 `hdfs://...` 路径则只走 HDFS 插件。
+
+很多团队给 Spark 提交账号开了很宽的 HDFS 权限，作业就能直接读原始文件绕开 Hive 层。解决思路要么禁止业务账号直接读原始目录、统一经带鉴权的 SQL 层访问并在 Spark 侧启用 Ranger 插件，要么在 HDFS 层也收紧敏感目录，只把必要的表位置授权给对应计算身份并配合 doAs。
+
+认证和授权约束数据访问，资源隔离约束任务占用。YARN 使用 Capacity 或 Fair 调度器按租户分队列，配置容量、最大容量与提交 ACL，提交时用 `--queue` 指定队列；Capacity 调度器还需检查 `minimum-user-limit-percent` 和 `user-limit-factor` 等单用户限制，防止一个账号耗尽队列资源。
 
 在基于 Hadoop + Ranger（如 HDP 或 CDP 7.x）的集群里，Ranger 的审计一般写入 Solr（CDH 6.x 时代默认配套的授权组件是 Sentry，升级到 CDP 7.x 后才统一到 Ranger）；审计量大时要配置保留期和清理任务，否则审计存储会先成为瓶颈。
 
@@ -128,7 +136,7 @@ Spark 要分清几条访问路径，这是多租户隔离里最容易漏的地�
 - 排障先看三处：Ranger Admin 策略是否下发到了插件（插件日志、本地 policy cache 文件、审计记录）、组件自身的授权日志、Ranger 审计记录。Kerberos 问题先查 `klist`、时间同步、主机名解析和 keytab 权限。
 - Spark 直接读 HDFS 路径是常见绕过点，检查业务账号对原始目录的 HDFS 权限，并确认没有把 HDFS 权限当成 Hive 权限的替代品。
 
-Kerberos 管身份，Ranger 管权限，YARN 与 HDFS quota 管资源，三者叠加才算多租户隔离。只做其中任意一层，都存在绕过路径或互相挤占的口子。先确认每类访问实际走了哪一层鉴权，再谈策略细化，比堆规则更有效。
+Kerberos 校验身份，Ranger 判断权限，YARN 与 HDFS quota 限制资源占用。验收需按 Hive 查询、Spark SQL 和直接 HDFS 访问分别检查实际授权路径，再核对策略下发、原生权限与队列配额，避免某一入口绕过已经配置的控制层。
 
 ## 参考文档
 

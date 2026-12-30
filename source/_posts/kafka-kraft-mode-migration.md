@@ -10,21 +10,35 @@ tags:
 cover: /img/covers/kafka-kraft-mode-migration.svg
 ---
 
-带 ZooKeeper 的 Kafka 集群通常有几类麻烦：ZooKeeper 是单独一套要巡检、要扩容的组件；修改 topic 配置卡住时，得先分辨是 broker 慢还是 ZK 会话有问题；集群规模上来后，Controller 切换要经过 ZK 选举，故障恢复时间不好估。KRaft 把元数据管理收回到 Kafka 自己手里，Kafka 3.5 起 ZooKeeper 已被标记为弃用，下一个大版本 4.0 计划彻底移除它。3.8 文档里的在线迁移流程已经比较完整，但迁移要经历两次 broker 滚动重启，中间有不可逆的收尾点，也有不少容易配错的细节。这里按 3.8 的流程走一遍。
+ZooKeeper 模式需要单独维护 ZK 集群。topic 配置变更阻塞时，需区分 broker 处理延迟与 ZK 会话异常；Controller 切换还依赖 ZK 选举。KRaft 将元数据管理纳入 Kafka 自身，Kafka 3.5 起 ZooKeeper 被标记为弃用，4.0 计划移除它。
+
+3.8 的在线迁移包含两轮 broker 滚动重启和不可逆的收尾步骤。按 3.8 流程核对前置条件、混合模式、双写窗口与回滚路径。
 
 <!-- more -->
 
 ## KRaft 的元数据机制
 
-KRaft 集群里有两类进程角色：`broker` 和 `controller`，也可以在同一节点同时承担两者（`broker,controller`），但生产环境建议拆开部署。Controller 组成奇数个节点的仲裁组，通常 3 或 5 个：3 个节点能容忍 1 个控制器故障，5 个能容忍 2 个。它们通过 Raft 协议维护一个名为 `__cluster_metadata` 的元数据日志和定期快照，所有 topic、分区分配、ACL、broker 注册信息都以日志条目的形式存在这个日志里。Controller 把元数据放在内存中，并从本地日志和快照恢复；典型规模下这些元数据占用的内存和磁盘不大，但 Controller 对磁盘延迟非常敏感，元数据日志的刷盘直接影响整个集群的元数据操作响应。
+KRaft 集群里有两类进程角色：`broker` 和 `controller`，也可以在同一节点同时承担两者（`broker,controller`），但生产环境建议拆开部署。Controller 组成奇数个节点的仲裁组，通常 3 或 5 个：3 个节点能容忍 1 个控制器故障，5 个能容忍 2 个。
 
-Leader controller 负责处理元数据变更，Follower 同步日志，只有多数派确认后变更才提交。Broker 启动时不再向 ZooKeeper 写临时节点，而是通过 `controller.listener.names` 指定的监听器向 Controller 注册并定期发送心跳。Partition 的 leader 与 ISR 信息也由 Controller 维护，所以 Kafka 的数据面与控制面分离：元数据层短时间抖动时，已建立的写入和消费通常还能继续，但建 topic、分区重分配、扩缩容会失败。排查 KRaft 集群时，`kafka-metadata-quorum.sh --bootstrap-server ... describe --status` 可以看仲裁组 leader、voter 和复制进度，`kafka-dump-log.sh --cluster-metadata-decoder` 能直接解码元数据日志和快照，比只翻 Controller 日志直观。
+它们通过 Raft 协议维护一个名为 `__cluster_metadata` 的元数据日志和定期快照，所有 topic、分区分配、ACL、broker 注册信息都以日志条目的形式存在这个日志里。Controller 把元数据放在内存中，并从本地日志和快照恢复；典型规模下这些元数据占用的内存和磁盘不大，但 Controller 对磁盘延迟非常敏感，元数据日志的刷盘直接影响整个集群的元数据操作响应。
+
+Leader controller 负责处理元数据变更，Follower 同步日志，只有多数派确认后变更才提交。Broker 启动时不再向 ZooKeeper 写临时节点，而是通过 `controller.listener.names` 指定的监听器向 Controller 注册并定期发送心跳。
+
+Partition 的 leader 与 ISR 信息也由 Controller 维护，所以 Kafka 的数据面与控制面分离：元数据层短时间抖动时，已建立的写入和消费通常还能继续，但建 topic、分区重分配、扩缩容会失败。
+
+排查 KRaft 集群时，`kafka-metadata-quorum.sh --bootstrap-server ... describe --status` 可以看仲裁组 leader、voter 和复制进度，`kafka-dump-log.sh --cluster-metadata-decoder` 能直接解码元数据日志和快照，比只翻 Controller 日志直观。
 
 ## 迁移的五个阶段与前置条件
 
-理解阶段比记命令重要。迁移大致经过：初始阶段所有 broker 都在 ZooKeeper 模式；KRaft Controller 仲裁组启动并从 ZooKeeper 加载元数据，写入自己的元数据日志；随后进入混合阶段，部分 broker 还是 ZK 模式、Controller 已经是 KRaft；把 broker 逐个切到 KRaft 后进入双写阶段，所有 broker 都是 KRaft，但 Controller 仍在向 ZK 同步写入元数据；收尾之后 Controller 不再写 ZK，迁移不可逆。
+理解阶段比记命令重要。迁移大致经过：初始阶段所有 broker 都在 ZooKeeper 模式；KRaft Controller 仲裁组启动并从 ZooKeeper 加载元数据，写入自己的元数据日志；随后进入混合阶段，部分 broker 还是 ZK 模式、Controller 已经是 KRaft；把 broker 逐个切到 KRaft 后进入双写阶段，所有 broker 都是 KRaft，但 Controller 仍在向 ZK 同步写入元数据；
 
-开始前，broker 要先升级到目标版本并保持 `inter.broker.protocol.version` 与当前版本一致，例如 3.8 文档以 3.8.0 为基线、IBP 设为 3.8。迁移期间不要同时调整元数据版本（ZK 模式下对应 IBP），文档把这一点列为限制，混着做可能把集群搞坏。还要确认集群没有使用 KRaft 尚未支持的功能；使用多个日志目录（JBOD）的 broker 也要先检查，3.7 起 KRaft 的 JBOD 仍处于 Early Access、不推荐生产使用，3.8 的迁移限制里也提到多日志目录场景下目录故障会直接让 broker 退出。迁移期间可以在 Controller 的 log4j 配置里临时打开 `log4j.logger.org.apache.kafka.metadata.migration=TRACE`，方便观察进度和卡点，迁移结束后记得关掉，否则日志量很大。
+收尾之后 Controller 不再写 ZK，迁移不可逆。
+
+开始前，broker 需先升级到目标版本，并保持 `inter.broker.protocol.version` 与当前版本一致。3.8 迁移以 3.8.0 为基线，IBP 设为 3.8；迁移期间禁止同时调整元数据版本（ZK 模式下对应 IBP），避免混合变更使集群进入不兼容状态。
+
+还要确认集群没有使用 KRaft 尚未支持的功能；使用多个日志目录（JBOD）的 broker 也要先检查，3.7 起 KRaft 的 JBOD 仍处于 Early Access、不推荐生产使用，3.8 的迁移限制里也提到多日志目录场景下目录故障会直接让 broker 退出。
+
+迁移期间可以在 Controller 的 log4j 配置里临时打开 `log4j.logger.org.apache.kafka.metadata.migration=TRACE`，方便观察进度和卡点，迁移结束后记得关掉，否则日志量很大。
 
 ## 配置与两次滚动重启
 
@@ -71,7 +85,10 @@ zookeeper.metadata.migration.enable=true
 
 注意这一轮 broker 配置里不能提前写 `process.roles=broker` 和 `node.id`，否则 broker 会按 KRaft 模式启动，找不到元数据目录或注册失败。最后一台 broker 用迁移配置重启完成后，迁移会自动开始，Controller 日志里会出现 `Completed migration of metadata from Zookeeper to KRaft`。
 
-元数据加载完成后，broker 仍在 ZK 模式运行，Controller 继续通过 RPC 管理它们。接下来做第二轮滚动重启，把每个 broker 切成 KRaft 模式：把 `broker.id` 换成 `node.id`（数值保持不变），增加 `process.roles=broker`，删掉 `zookeeper.connect`、`zookeeper.metadata.migration.enable`、`inter.broker.protocol.version`，保持 `controller.quorum.voters`、`controller.listener.names` 和 listener 安全映射不变。之前若配置了 `control.plane.listener.name` 要移除；ACL 若使用 `kafka.security.authorizer.AclAuthorizer`，要换成 `org.apache.kafka.metadata.authorizer.StandardAuthorizer`，并核对 `super.users` 等授权配置。
+元数据加载完成后，broker 仍在 ZK 模式运行，Controller 继续通过 RPC 管理它们。接下来做第二轮滚动重启，把每个 broker 切成 KRaft 模式：把 `broker.id` 换成 `node.id`（数值保持不变），增加 `process.roles=broker`，
+删掉 `zookeeper.connect`、`zookeeper.metadata.migration.enable`、`inter.broker.protocol.version`，保持 `controller.quorum.voters`、`controller.listener.names` 和 listener 安全映射不变。
+
+之前若配置了 `control.plane.listener.name` 要移除；ACL 若使用 `kafka.security.authorizer.AclAuthorizer`，要换成 `org.apache.kafka.metadata.authorizer.StandardAuthorizer`，并核对 `super.users` 等授权配置。
 
 ```properties
 # 第二轮滚动：切换为 KRaft broker
@@ -104,9 +121,15 @@ kafka-topics.sh --bootstrap-server broker-1:9092 --describe --under-replicated-p
 kafka-topics.sh --bootstrap-server broker-1:9092 --describe --unavailable-partitions
 ```
 
-`kafka-metadata-quorum.sh describe --replication` 还能看到哪些 broker 作为 observer 在同步元数据日志。确认监控里请求延迟、元数据操作耗时和 Controller 日志正常，并观察一两个业务周期后，才进入收尾。收尾不是改一个开关那么简单，要把 Controller 配置里的 `zookeeper.metadata.migration.enable` 去掉，同时移除 `zookeeper.connect`，然后逐台重启 Controller。活跃 Controller 会等仲裁组所有成员都进入收尾状态后才写一条状态记录并停止写 ZooKeeper。这个动作不可逆，之后再想回 ZooKeeper 只能从备份恢复或重建集群。
+`kafka-metadata-quorum.sh describe --replication` 还能看到哪些 broker 作为 observer 在同步元数据日志。确认监控里请求延迟、元数据操作耗时和 Controller 日志正常，并观察一两个业务周期后，才进入收尾。
 
-在收尾之前仍然可以回滚，步骤取决于迁移进行到哪一步。如果 broker 还没切到 KRaft，下线 Controller 仲裁组、清理 broker 上的迁移相关配置，再用 `zookeeper-shell.sh` 删除 ZooKeeper 里的 `/controller` 节点，让某个 ZK broker 重新成为控制器，滚动重启 broker 即可。如果 broker 已经切到 KRaft，回滚更繁琐：先把每个 broker 的 `node.id` 换回 `broker.id`、加回 `zookeeper.connect` 并去掉 `process.roles`，做一轮滚动重启（这一轮要保持 `zookeeper.metadata.migration.enable=true`）；然后下线 Controller，删除 `/controller` 节点让 ZK 重新选主；最后再清理 broker 上的迁移配置做第二轮滚动重启。删除 `/controller` 节点要尽快做，减少集群没有控制者的时间。正因为回滚代价高，预发演练和配置备份一定要在开始前做好。
+收尾不是改一个开关那么简单，要把 Controller 配置里的 `zookeeper.metadata.migration.enable` 去掉，同时移除 `zookeeper.connect`，然后逐台重启 Controller。活跃 Controller 会等仲裁组所有成员都进入收尾状态后才写一条状态记录并停止写 ZooKeeper。这个动作不可逆，之后再想回 ZooKeeper 只能从备份恢复或重建集群。
+
+在收尾之前仍然可以回滚，步骤取决于迁移进行到哪一步。如果 broker 还没切到 KRaft，下线 Controller 仲裁组、清理 broker 上的迁移相关配置，再用 `zookeeper-shell.sh` 删除 ZooKeeper 里的 `/controller` 节点，让某个 ZK broker 重新成为控制器，滚动重启 broker 即可。
+
+如果 broker 已经切到 KRaft，回滚更繁琐：先把每个 broker 的 `node.id` 换回 `broker.id`、加回 `zookeeper.connect` 并去掉 `process.roles`，做一轮滚动重启（这一轮要保持 `zookeeper.metadata.migration.enable=true`）；然后下线 Controller，删除 `/controller` 节点让 ZK 重新选主；
+
+清理 broker 上的迁移配置后，执行第二轮滚动重启。删除 `/controller` 节点要尽快做，减少集群没有控制者的时间。正因为回滚代价高，预发演练和配置备份一定要在开始前做好。
 
 ## 几处容易配错的细节
 
@@ -117,7 +140,7 @@ kafka-topics.sh --bootstrap-server broker-1:9092 --describe --unavailable-partit
 - 监控要关注 `ActiveControllerCount` 是否始终为 1、仲裁组是否出现多数派丢失、元数据日志增长和快照耗时。快照配置不合理会让 Controller 重启回放变慢；元数据日志积压时可以用 `kafka-dump-log.sh` 检查。
 - 收尾后不要急着删 ZooKeeper 目录，先确认业务长期稳定、监控没有异常，再下线 ZooKeeper；在收尾之前更不要把 ZK 停掉，那是回滚的唯一退路。
 
-如果版本较老或功能依赖多，先升级到 3.8.x 并补齐兼容性检查，再规划迁移，比在旧版本上硬切省事得多。
+版本较老或功能依赖较多时，先升级到 3.8.x 并验证兼容性，再规划迁移，分别核对版本升级和控制面切换的失败路径。
 
 ## 参考文档
 

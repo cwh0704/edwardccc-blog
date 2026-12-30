@@ -10,66 +10,134 @@ tags:
 cover: /img/covers/java-collections-arraylist-linkedlist.svg
 ---
 
-ArrayList 和 LinkedList 都实现了 `List`，一个基于连续数组，一个基于双向链表。只背复杂度表很容易得出“频繁在中间插入删除就用 LinkedList”的结论，实际跑起来往往相反：几万个元素的列表中间反复插入，LinkedList 经常比 ArrayList 还慢。差距来自缓存局部性、节点对象开销和遍历方式，O(1) 和 O(n) 只是其中一部分。选型之前先把两者的底层结构看清楚。
+ArrayList 和 LinkedList 都实现了 `List`，一个保存连续的引用数组，一个使用双向链表。“中间插入删除多就选链表”漏掉了定位成本：拿到的是下标时，仍需从端点走到目标节点。集合选择应当把访问方式、元素生命周期和修改边界一起看，复杂度表只能解释其中一部分。
 
 <!-- more -->
 
-## 底层结构决定了大部分行为
+## 数组与链表保存的到底是什么
 
-ArrayList 内部维护一个 `Object[] elementData`，元素在内存中连续存放，按下标读取只需做一次偏移计算，所以 `get(i)` 是 O(1)。在中间插入或删除时，需要调用 `System.arraycopy` 把后半段引用整体后移或前移，复杂度 O(n)，但搬移的是引用而不是对象本身，实际速度并不慢。容量和元素个数是两回事：Java 8 中无参构造创建的列表共享一个空数组，第一次 `add` 时才分配默认容量 10；容量不够时按 `oldCapacity + (oldCapacity >> 1)`，也就是大约 1.5 倍增长。已知数据量时传入初始容量，可以省掉多次扩容复制，也避免新旧两个数组短暂同时存在。
+ArrayList 内部维护 `Object[] elementData`。连续存放的是对象引用，元素对象本身仍可分散在堆中。`get(i)` 校验下标后读取引用槽，时间复杂度为常数；中间增删需要通过 `System.arraycopy` 搬移后半段引用，成本随位置变化，末尾追加通常不搬移已有元素。
 
-LinkedList 底层是双向链表，每个元素包装成 `Node`，包含 `item`、`next`、`prev` 三个引用。按位置 `add`/`get`/`remove` 时，它会比较下标和 `size / 2`，从近的一端开始走，但平均仍是 O(n)。能稳定做到 O(1) 的只有已经持有节点位置的场景，例如迭代器的 `remove`/`add`，以及在头尾操作。开启压缩指针的 64 位 JVM 上，一个 Node 通常需要 24 字节（对象头 12 字节加三个引用各 4 字节），同样一万个元素，LinkedList 的额外对象和引用开销远高于 ArrayList 里每元素 4 字节的引用槽；节点在堆上分散分配，遍历时缓存命中率也差。
+容量与元素个数互相独立。Java 8 的无参构造共享空数组，第一次添加才分配默认容量十；指定初始容量零的构造路径与无参构造不同。容量不够时按原容量加其一半增长，再保证新容量能容纳本次请求。一次批量加入很多元素时，实际容量不必刚好是原来的一点五倍。
 
-```java
-List<Integer> linked = new LinkedList<>();
-for (int i = 0; i < 20000; i++) {
-    linked.add(i);
-}
+扩容会短暂同时持有新旧数组。预估结果条数后指定初始容量，可以减少复制和分配峰值；过度预分配又会留下长期不用的引用槽。删除元素会清空腾出的引用，但不会自动缩容，空列表也可能继续占着一个很大的数组。
 
-long sum = 0;
-long start = System.nanoTime();
-for (int i = 0; i < linked.size(); i++) {
-    sum += linked.get(i);      // 每次 get 都从链表头或尾重新走 i 步，整体 O(n²)
-}
-long indexed = System.nanoTime() - start;
+LinkedList 为每个元素创建一个包含 `item`、`next`、`prev` 的节点。按位置操作会比较下标与列表长度的一半，从较近的一端出发，平均定位成本仍是线性的。头尾操作和已定位的迭代器修改才不需要重新遍历。
 
-start = System.nanoTime();
-for (Integer value : linked) { // 增强 for 底层用迭代器，顺着 next 走一遍 O(n)
-    sum += value;
-}
-long iterative = System.nanoTime() - start;
-System.out.println("indexed=" + indexed + "ns, iterator=" + iterative + "ns, sum=" + sum);
-```
+节点带来对象头、引用和对齐开销，也增加垃圾收集器扫描对象的数量。压缩指针下的节点常见为二十四字节，但对象布局受虚拟机参数影响，不宜当成跨环境常量。链表逐个追指针，引用数组则更容易利用缓存局部性；两者的空间差距不能只按元素数估算。
 
-## 复杂度表之外的细节
+## 下标遍历为什么会重复定位
 
-`LinkedList` 用 `for (int i = 0; i < list.size(); i++) list.get(i)` 遍历是最常见的性能陷阱，数据量一大差别非常明显。`Collections.binarySearch` 也会看 `RandomAccess` 标记：列表实现了该接口，或者元素数量少于 5000 时，用下标二分；否则改用 `ListIterator` 逐个移动，LinkedList 没有实现 `RandomAccess`，数据量大时二分查找并不划算。
+### 访问次数与实际工作量
 
-`subList(from, to)` 返回的是原列表的视图，不是副本，修改视图会同步反映到原列表，反之亦然。原列表发生结构修改后，视图再访问会抛 `ConcurrentModificationException`。另外 `ArrayList.SubList` 持有原列表的引用，如果只保留子列表而丢掉原列表，背后的大数组也不会被回收；需要独立数据时用 `new ArrayList<>(subList)` 立即拷贝。`Arrays.asList(...)` 返回的是底层数组支撑的固定长度列表，`set` 可以，`add`/`remove` 会抛 `UnsupportedOperationException`；传入基本类型数组时还会得到只有单个元素的 `List<int[]>`，因为不会自动装箱成 `List<Integer>`。
+对链表执行下标循环时，每次 `get` 都从头或尾重新定位，循环整体呈平方增长。增强循环使用迭代器沿 `next` 前进，遍历成本为线性。数组列表的两种遍历都为线性，选增强循环主要是为了表达顺序访问和避免绑定具体实现。
+
+两万个元素的链表，按其双端定位算法计算，下标遍历需要九千九百九十九万次节点跳转，迭代器只沿链走一遍。这个数量来自算法推导，不是运行时间测量。短程序的单次耗时还受预热、装箱、垃圾收集和系统调度影响，不能据此给出通用的性能倍数。
+
+`Collections.binarySearch` 也会区分是否实现 `RandomAccess`。链表不适合反复随机读取；把二分查找写成多次下标访问，并不能让定位过程变成对数成本。输入已排序且需要大量查询时，可先复制到数组列表，再摊销一次复制成本。
+
+### 可复现的遍历与视图实验
+
+把完整程序保存为 `ListProbe.java`，使用 JDK 8 编译运行。实验只检查结果与异常语义，没有计时，也没有模拟对象布局。
 
 ```java
-List<Integer> all = new ArrayList<>(Arrays.asList(1, 2, 3, 4, 5));
-List<Integer> view = all.subList(1, 4);    // 视图，与原列表共享底层数组
-view.set(0, 20);                           // all 变成 [1, 20, 3, 4, 5]
-List<Integer> copy = new ArrayList<>(view); // 要脱离原列表时先拷贝
-all.add(6);                                 // 原列表结构修改后，view 再访问会抛异常
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.ConcurrentModificationException;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.ListIterator;
+
+public class ListProbe {
+    public static void main(String[] args) {
+        List<Integer> linked = new LinkedList<>();
+        for (int i = 0; i < 20000; i++) linked.add(i);
+        long indexed = 0;
+        long iterative = 0;
+        for (int i = 0; i < linked.size(); i++) indexed += linked.get(i);
+        for (Integer value : linked) iterative += value;
+        System.out.println("indexed=" + indexed + " iterator=" + iterative);
+
+        List<Integer> all = new ArrayList<>(Arrays.asList(1, 2, 3, 4, 5));
+        List<Integer> view = all.subList(1, 4);
+        view.set(0, 20);
+        List<Integer> copy = new ArrayList<>(view);
+        all.add(6);
+        System.out.println("all=" + all + " copy=" + copy);
+        try {
+            view.size();
+            throw new AssertionError("view should be invalid");
+        } catch (ConcurrentModificationException expected) {
+            System.out.println("view=ConcurrentModificationException");
+        }
+
+        ListIterator<Integer> cursor = linked.listIterator();
+        cursor.next();
+        cursor.remove();
+        cursor.add(-1);
+        System.out.println("first=" + linked.get(0) + " size=" + linked.size());
+        try {
+            Arrays.asList(1, 2).add(3);
+            throw new AssertionError("fixed-size list should reject add");
+        } catch (UnsupportedOperationException expected) {
+            System.out.println("fixed=UnsupportedOperationException");
+        }
+    }
+}
 ```
 
-两个类都维护 `modCount` 做 fail-fast 检查：迭代过程中直接调用列表的 `add`/`remove`，下一次 `next()` 会检测到不一致并抛 `ConcurrentModificationException`，应改用迭代器的 `remove()`、`list.removeIf(...)` 或者先收集再批量删除。多线程同时修改非线程安全列表同样会出现问题；只读共享可以包一层 `Collections.unmodifiableList`，读多写少可考虑 `CopyOnWriteArrayList`。
+```bash
+javac -encoding UTF-8 ListProbe.java
+java ListProbe
+```
 
-`LinkedList` 实现了 `Deque`，头尾进出都是 O(1)，但每次入队都要创建 Node。JDK 的 `ArrayDeque` 用循环数组实现，不支持 null 元素，内存占用和访问速度通常更优，适合做栈或队列；老代码里的 `Stack` 继承 `Vector`，所有方法都带同步，新代码一般不再选用。
+本地 JDK 8 容器实际输出为：
 
-## 选型与几个容易写错的用法
+```text
+indexed=199990000 iterator=199990000
+all=[1, 20, 3, 4, 5, 6] copy=[20, 3, 4]
+view=ConcurrentModificationException
+first=-1 size=20000
+fixed=UnsupportedOperationException
+```
 
-| 场景 | 推荐 | 说明 |
+## 视图、迭代器与共享边界
+
+`subList` 返回视图，`set` 会修改原列表。独立复制后再对原列表执行结构修改，副本不受影响，视图却失去有效的结构关系。不要把“原列表修改会同步到视图”理解成任意增删都安全；父列表绕过视图修改结构后，继续使用视图的行为没有可靠保证。
+
+视图还持有原列表。只保留很小的子区间，并不能释放背后的大数组。缓存或异步任务需要保留切片时，应当在明确的边界复制，而非让视图跨越原列表的生命周期。复制仍是浅拷贝，副本中的可变元素与原列表共享，修改元素字段不会被隔离。
+
+两个实现通过修改计数进行快速失败检查。迭代器之外直接增删列表，常会在后续访问抛异常；快速失败只是尽力发现错误，既不提供同步，也不保证每次并发修改都被检测。捕获异常并重试可能重复执行已经处理过的元素，不能充当并发协议。
+
+迭代中删除应使用迭代器的 `remove`，需要就地插入时使用 `ListIterator`。每次删除前必须有一次成功的 `next` 或 `previous`，连续删除会违反迭代器状态约束。多线程共享可变列表，应统一加锁并覆盖完整遍历，或在锁内制作快照后释放锁再处理。
+
+## 按操作路径选择集合
+
+| 操作路径 | 常用选择 | 需要确认的边界 |
 | --- | --- | --- |
-| 下标访问、查询结果、读多写少 | ArrayList | 连续内存、随机访问快、缓存友好 |
-| 数据量已知或可预估 | 指定初始容量的 ArrayList | 避免多次扩容复制和旧数组垃圾 |
-| 头尾频繁进出、栈或队列 | ArrayDeque | 循环数组无节点对象开销，双向操作 O(1) |
-| 迭代中就地插入删除 | 迭代器或 ListIterator | 只改局部指针或做局部搬移，避免从头定位 |
-| 并发读多写少 | CopyOnWriteArrayList | 写时复制，读操作不加锁，写开销大 |
+| 查询结果、顺序遍历、下标访问 | ArrayList | 批量大小及扩容峰值 |
+| 已定位的迭代器反复局部修改 | LinkedList 或重新设计数据结构 | 定位成本是否已经支付 |
+| 栈与双端队列 | ArrayDeque | 不支持 null，扩容仍会复制 |
+| 多线程读多写少 | CopyOnWriteArrayList | 每次写入复制，迭代看到快照 |
+| 只读共享结果 | 独立副本再包装只读视图 | 元素是否仍可变 |
 
-绝大多数业务场景里，列表的用途就是装一批查询结果再遍历或按下标取，ArrayList 是默认选择。如果代码里真的需要频繁在中间插入删除，往往说明数据结构选得不对：按 key 查找可以用 `HashMap`，既保持插入顺序又要快速查找可以用 `LinkedHashMap`，需要排序或范围查询看 `TreeSet`。还有几个容易写错的用法：`List<Integer>` 上 `remove(1)` 按索引删除，想删除值为 1 的元素要写 `remove(Integer.valueOf(1))`；`clone()` 是浅拷贝，元素对象不会复制；`trimToSize()` 可以释放多余容量，但频繁调用反而会带来复制开销。
+只读包装不会冻结原列表。`Collections.unmodifiableList` 只限制经由包装对象的修改；原引用仍能写入时，读取方看到的数据仍会变化。需要稳定快照时先复制，再包装，并控制可变元素的所有权。
+
+链表可以作为双端队列，但每次入队都创建节点。一般的栈和队列优先考虑循环数组。频繁中间修改若伴随按业务键查找，可以用映射结构保存定位信息；排序和范围查询需要有序结构，不必强行在两种列表之间选择。
+
+## 容量管理与错误处理
+
+`Arrays.asList` 是数组支撑的固定长度列表，可以替换元素，不能改变长度。基本类型数组不会自动拆成装箱元素，传入整型数组得到的是只包含该数组的列表。需要可变结果时显式构造 ArrayList，避免把固定长度视图传给会执行增删的方法。
+
+`List<Integer>` 的 `remove(1)` 删除下标一，删除值一应传 `Integer.valueOf(1)`。这类重载错误不会抛异常，却会改错元素，测试要检查完整结果。下标访问前的边界检查也不能防住另一个线程同时删除，检查与访问必须属于同一个同步边界。
+
+`trimToSize` 能减少闲置容量，却会再次复制，随后的追加又可能扩容。把它放在每次删除之后会制造分配抖动。面对大批量任务，优先限制单批规模、及时释放整个列表；遇到内存不足时，继续重试同样的分配通常只会扩大故障，恢复应从输入上限和持有关系入手。
+
+同样是数组列表，末尾追加的摊销成本与一次触发扩容的成本不同。接口延迟很敏感时，不能只用摊销常数判断请求上限；可以按明确的最大批量分配，超过上限时分页或拒绝。链表避免整段扩容，却把每次添加变成节点分配，内存压力只是换了一种形态。
+
+按值删除还需要先查找目标。数组列表随机读取快，不代表 `remove(Object)` 能跳过搜索；按索引删除则省去查找，却仍可能搬移后缀。循环从头删除大量元素会重复搬移，选择结构前应先确认操作究竟按键、按值还是按下标发生。
+
+列表允许空元素时，遍历中的自动拆箱还可能抛空指针异常。实验使用非空整数并用长整型累加，只验证这组确定输入。实际批处理应规定空值策略和数值范围，避免数据校验失败被误诊成集合结构问题。
 
 ## 参考文档
 

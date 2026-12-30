@@ -1,0 +1,1035 @@
+{
+  "stage": "after",
+  "checked_posts": 204,
+  "changed_posts": 178,
+  "protected_failures": [],
+  "approved_inline_removals": {
+    "flink-cdc-mysql-warehouse": [
+      "`SchemaChangeEvent`"
+    ]
+  },
+  "min_hanzi": 1602,
+  "max_para": 298,
+  "posts": [
+    {
+      "slug": "a2a-multi-agent-protocol",
+      "hanzi": 1915,
+      "max_para": 122
+    },
+    {
+      "slug": "agent-architecture-react-plan-multi",
+      "hanzi": 1687,
+      "max_para": 215
+    },
+    {
+      "slug": "agent-memory-short-long-vector",
+      "hanzi": 2070,
+      "max_para": 223
+    },
+    {
+      "slug": "agent-observability-trajectory-tool-calls",
+      "hanzi": 1734,
+      "max_para": 227
+    },
+    {
+      "slug": "agentic-engineering-demo-to-production",
+      "hanzi": 1661,
+      "max_para": 173
+    },
+    {
+      "slug": "ai-backend-stability-timeout-retry-fallback",
+      "hanzi": 1792,
+      "max_para": 218
+    },
+    {
+      "slug": "ai-coding-assistant-workflow",
+      "hanzi": 1834,
+      "max_para": 218
+    },
+    {
+      "slug": "ai-coding-assistants-boundaries",
+      "hanzi": 1845,
+      "max_para": 197
+    },
+    {
+      "slug": "ai-gateway-multi-llm-api",
+      "hanzi": 1887,
+      "max_para": 212
+    },
+    {
+      "slug": "ai-platform-kserve-ray",
+      "hanzi": 1838,
+      "max_para": 219
+    },
+    {
+      "slug": "api-gateway-auth-rate-limit",
+      "hanzi": 1876,
+      "max_para": 217
+    },
+    {
+      "slug": "api-idempotency-design",
+      "hanzi": 1958,
+      "max_para": 187
+    },
+    {
+      "slug": "cache-consistency-patterns",
+      "hanzi": 1893,
+      "max_para": 190
+    },
+    {
+      "slug": "canal-mysql-binlog",
+      "hanzi": 1853,
+      "max_para": 210
+    },
+    {
+      "slug": "cdh-architecture-components",
+      "hanzi": 1801,
+      "max_para": 210
+    },
+    {
+      "slug": "chaos-engineering-fault-drills",
+      "hanzi": 1653,
+      "max_para": 218
+    },
+    {
+      "slug": "cilium-service-mesh",
+      "hanzi": 1944,
+      "max_para": 148
+    },
+    {
+      "slug": "clickhouse-2025-features-performance",
+      "hanzi": 1602,
+      "max_para": 215
+    },
+    {
+      "slug": "clickhouse-cluster-shard-replica",
+      "hanzi": 1735,
+      "max_para": 211
+    },
+    {
+      "slug": "clickhouse-materialized-view-realtime-agg",
+      "hanzi": 1835,
+      "max_para": 211
+    },
+    {
+      "slug": "clickhouse-mergetree-basics",
+      "hanzi": 1689,
+      "max_para": 216
+    },
+    {
+      "slug": "clickhouse-query-optimization",
+      "hanzi": 1967,
+      "max_para": 129
+    },
+    {
+      "slug": "clickhouse-storage-compute-separation",
+      "hanzi": 1935,
+      "max_para": 243
+    },
+    {
+      "slug": "cloud-native-data-stack-clickhouse-operator",
+      "hanzi": 1946,
+      "max_para": 167
+    },
+    {
+      "slug": "code-review-engineering-standards",
+      "hanzi": 1936,
+      "max_para": 197
+    },
+    {
+      "slug": "context-engineering-memory-compression",
+      "hanzi": 2276,
+      "max_para": 182
+    },
+    {
+      "slug": "data-architecture-2026-lakehouse-mesh",
+      "hanzi": 1649,
+      "max_para": 207
+    },
+    {
+      "slug": "data-governance-metadata-lineage",
+      "hanzi": 1731,
+      "max_para": 213
+    },
+    {
+      "slug": "data-lake-iceberg-hudi-delta",
+      "hanzi": 2003,
+      "max_para": 219
+    },
+    {
+      "slug": "data-quality-airflow-dolphinscheduler",
+      "hanzi": 1625,
+      "max_para": 219
+    },
+    {
+      "slug": "data-warehouse-layering-ods-dwd",
+      "hanzi": 1726,
+      "max_para": 198
+    },
+    {
+      "slug": "ddd-bounded-context-aggregate",
+      "hanzi": 1921,
+      "max_para": 212
+    },
+    {
+      "slug": "delta-hudi-iceberg-selection",
+      "hanzi": 1785,
+      "max_para": 202
+    },
+    {
+      "slug": "distributed-lock-implementations",
+      "hanzi": 1871,
+      "max_para": 118
+    },
+    {
+      "slug": "distributed-transactions-2pc-tcc",
+      "hanzi": 2007,
+      "max_para": 212
+    },
+    {
+      "slug": "docker-images-containers-dockerfile",
+      "hanzi": 2012,
+      "max_para": 145
+    },
+    {
+      "slug": "duckdb-embedded-olap",
+      "hanzi": 1854,
+      "max_para": 126
+    },
+    {
+      "slug": "ebpf-bpftrace-network-troubleshooting",
+      "hanzi": 1759,
+      "max_para": 219
+    },
+    {
+      "slug": "ebpf-cilium-cloud-native-network-security",
+      "hanzi": 1730,
+      "max_para": 216
+    },
+    {
+      "slug": "ebpf-intro-kernel-observability",
+      "hanzi": 1681,
+      "max_para": 205
+    },
+    {
+      "slug": "ebpf-observability-pixie",
+      "hanzi": 2190,
+      "max_para": 211
+    },
+    {
+      "slug": "elasticsearch-inverted-index-dsl",
+      "hanzi": 1932,
+      "max_para": 115
+    },
+    {
+      "slug": "elasticsearch-vector-search-intro",
+      "hanzi": 2025,
+      "max_para": 214
+    },
+    {
+      "slug": "embedding-model-selection",
+      "hanzi": 1836,
+      "max_para": 209
+    },
+    {
+      "slug": "feature-store-realtime-features",
+      "hanzi": 1946,
+      "max_para": 202
+    },
+    {
+      "slug": "finops-ai-era-cost-optimization",
+      "hanzi": 1786,
+      "max_para": 260
+    },
+    {
+      "slug": "flink-cdc-mysql-warehouse",
+      "hanzi": 1775,
+      "max_para": 217
+    },
+    {
+      "slug": "flink-state-checkpoint-exactly-once",
+      "hanzi": 1946,
+      "max_para": 157
+    },
+    {
+      "slug": "flink-vs-spark-streaming",
+      "hanzi": 1969,
+      "max_para": 135
+    },
+    {
+      "slug": "full-link-gray-release",
+      "hanzi": 1998,
+      "max_para": 217
+    },
+    {
+      "slug": "function-calling-agent-basics",
+      "hanzi": 1670,
+      "max_para": 249
+    },
+    {
+      "slug": "git-branch-merge-notes",
+      "hanzi": 2527,
+      "max_para": 204
+    },
+    {
+      "slug": "go-1-22-1-23-features",
+      "hanzi": 2114,
+      "max_para": 206
+    },
+    {
+      "slug": "go-concurrency-channel-select-context",
+      "hanzi": 1740,
+      "max_para": 214
+    },
+    {
+      "slug": "go-goroutine-from-java",
+      "hanzi": 2110,
+      "max_para": 191
+    },
+    {
+      "slug": "gpu-scheduling-kubernetes-operator",
+      "hanzi": 2001,
+      "max_para": 173
+    },
+    {
+      "slug": "gpu-utilization-mig-sharing-batching",
+      "hanzi": 1881,
+      "max_para": 157
+    },
+    {
+      "slug": "graalvm-native-image-intro",
+      "hanzi": 1818,
+      "max_para": 297
+    },
+    {
+      "slug": "graphrag-knowledge-graph",
+      "hanzi": 2602,
+      "max_para": 209
+    },
+    {
+      "slug": "hadoop-hdfs-mapreduce-basics",
+      "hanzi": 1812,
+      "max_para": 216
+    },
+    {
+      "slug": "hbase-rowkey-region-split",
+      "hanzi": 1659,
+      "max_para": 177
+    },
+    {
+      "slug": "high-concurrency-rate-limit-async",
+      "hanzi": 2255,
+      "max_para": 218
+    },
+    {
+      "slug": "hikaricp-vs-druid",
+      "hanzi": 1615,
+      "max_para": 219
+    },
+    {
+      "slug": "hive-partition-bucket-orc",
+      "hanzi": 1945,
+      "max_para": 234
+    },
+    {
+      "slug": "http-restful-api-design",
+      "hanzi": 1647,
+      "max_para": 217
+    },
+    {
+      "slug": "iceberg-production-lakehouse",
+      "hanzi": 1838,
+      "max_para": 206
+    },
+    {
+      "slug": "inference-cost-governance",
+      "hanzi": 2064,
+      "max_para": 208
+    },
+    {
+      "slug": "istio-sidecar-traffic-management",
+      "hanzi": 1733,
+      "max_para": 208
+    },
+    {
+      "slug": "istio-traffic-split-circuit-breaker",
+      "hanzi": 1817,
+      "max_para": 219
+    },
+    {
+      "slug": "java-17-21-record-sealed-virtual-threads",
+      "hanzi": 1727,
+      "max_para": 205
+    },
+    {
+      "slug": "java-collections-arraylist-linkedlist",
+      "hanzi": 1946,
+      "max_para": 144
+    },
+    {
+      "slug": "java-threadpool-parameters",
+      "hanzi": 1951,
+      "max_para": 146
+    },
+    {
+      "slug": "java-virtual-threads-spring-boot",
+      "hanzi": 1629,
+      "max_para": 219
+    },
+    {
+      "slug": "jvm-bytecode-classloading",
+      "hanzi": 2061,
+      "max_para": 211
+    },
+    {
+      "slug": "jvm-full-gc-troubleshooting",
+      "hanzi": 2104,
+      "max_para": 210
+    },
+    {
+      "slug": "jvm-g1-tuning-gc-logs",
+      "hanzi": 1922,
+      "max_para": 132
+    },
+    {
+      "slug": "jvm-gc-g1-vs-zgc",
+      "hanzi": 1699,
+      "max_para": 216
+    },
+    {
+      "slug": "jvm-memory-gc-basics",
+      "hanzi": 1818,
+      "max_para": 206
+    },
+    {
+      "slug": "kafka-cluster-partition-reassignment",
+      "hanzi": 1921,
+      "max_para": 121
+    },
+    {
+      "slug": "kafka-kraft-mode-migration",
+      "hanzi": 1781,
+      "max_para": 298
+    },
+    {
+      "slug": "kafka-partition-replica-consumer-group",
+      "hanzi": 1675,
+      "max_para": 226
+    },
+    {
+      "slug": "kafka-reliability-delivery-semantics",
+      "hanzi": 2058,
+      "max_para": 217
+    },
+    {
+      "slug": "kafka-vs-pulsar-architecture",
+      "hanzi": 1959,
+      "max_para": 132
+    },
+    {
+      "slug": "kuberay-distributed-inference-autoscaling",
+      "hanzi": 2097,
+      "max_para": 219
+    },
+    {
+      "slug": "kubernetes-cost-optimization-finops",
+      "hanzi": 1627,
+      "max_para": 216
+    },
+    {
+      "slug": "kubernetes-gateway-api-intro",
+      "hanzi": 1923,
+      "max_para": 167
+    },
+    {
+      "slug": "kubernetes-inplace-pod-resize",
+      "hanzi": 2006,
+      "max_para": 255
+    },
+    {
+      "slug": "kubernetes-network-cni-service-ingress",
+      "hanzi": 1952,
+      "max_para": 150
+    },
+    {
+      "slug": "kubernetes-operator-go-controller",
+      "hanzi": 2003,
+      "max_para": 169
+    },
+    {
+      "slug": "kubernetes-pod-deployment-service",
+      "hanzi": 1954,
+      "max_para": 133
+    },
+    {
+      "slug": "kubernetes-probes-limits-hpa",
+      "hanzi": 2193,
+      "max_para": 230
+    },
+    {
+      "slug": "kubernetes-storage-pv-pvc-statefulset",
+      "hanzi": 1958,
+      "max_para": 200
+    },
+    {
+      "slug": "kudu-impala-realtime-analytics",
+      "hanzi": 1643,
+      "max_para": 215
+    },
+    {
+      "slug": "kylin-precomputation-olap",
+      "hanzi": 2217,
+      "max_para": 218
+    },
+    {
+      "slug": "langchain-chain-tool-memory",
+      "hanzi": 1654,
+      "max_para": 220
+    },
+    {
+      "slug": "linux-java-troubleshooting",
+      "hanzi": 1872,
+      "max_para": 127
+    },
+    {
+      "slug": "llm-app-architecture-gateway-orchestration",
+      "hanzi": 2054,
+      "max_para": 218
+    },
+    {
+      "slug": "llm-app-prompt-api-basics",
+      "hanzi": 1742,
+      "max_para": 217
+    },
+    {
+      "slug": "llm-evaluation-golden-set-judge",
+      "hanzi": 1961,
+      "max_para": 117
+    },
+    {
+      "slug": "llm-observability-token-latency-cost",
+      "hanzi": 1757,
+      "max_para": 217
+    },
+    {
+      "slug": "local-inference-quantization-vram",
+      "hanzi": 1849,
+      "max_para": 121
+    },
+    {
+      "slug": "local-llm-ollama-llamacpp",
+      "hanzi": 1899,
+      "max_para": 220
+    },
+    {
+      "slug": "mcp-protocol-intro",
+      "hanzi": 1691,
+      "max_para": 211
+    },
+    {
+      "slug": "mcp-security-permissions-sandbox",
+      "hanzi": 1971,
+      "max_para": 207
+    },
+    {
+      "slug": "mcp-server-spring-ai-go",
+      "hanzi": 1973,
+      "max_para": 172
+    },
+    {
+      "slug": "minio-object-storage",
+      "hanzi": 1665,
+      "max_para": 216
+    },
+    {
+      "slug": "mq-selection-kafka-pulsar-rocketmq",
+      "hanzi": 1695,
+      "max_para": 199
+    },
+    {
+      "slug": "multi-active-data-conflict-crdt",
+      "hanzi": 2346,
+      "max_para": 216
+    },
+    {
+      "slug": "multi-level-cache-architecture",
+      "hanzi": 2221,
+      "max_para": 215
+    },
+    {
+      "slug": "multi-model-routing-fallback-llm-gateway",
+      "hanzi": 1779,
+      "max_para": 207
+    },
+    {
+      "slug": "multi-tenant-ai-platform-quota-isolation",
+      "hanzi": 1687,
+      "max_para": 203
+    },
+    {
+      "slug": "mysql-explain-analyze",
+      "hanzi": 2057,
+      "max_para": 117
+    },
+    {
+      "slug": "mysql-explain-slow-query",
+      "hanzi": 1658,
+      "max_para": 209
+    },
+    {
+      "slug": "mysql-high-availability-mha-mgr",
+      "hanzi": 1715,
+      "max_para": 215
+    },
+    {
+      "slug": "mysql-index-basics",
+      "hanzi": 1945,
+      "max_para": 119
+    },
+    {
+      "slug": "mysql-locks-gap-lock-deadlock",
+      "hanzi": 1644,
+      "max_para": 203
+    },
+    {
+      "slug": "mysql-replication-principles",
+      "hanzi": 2091,
+      "max_para": 229
+    },
+    {
+      "slug": "mysql-sharding-global-id-scale",
+      "hanzi": 2407,
+      "max_para": 219
+    },
+    {
+      "slug": "mysql-transaction-isolation",
+      "hanzi": 1649,
+      "max_para": 235
+    },
+    {
+      "slug": "mysql8-cte-window-function",
+      "hanzi": 1900,
+      "max_para": 118
+    },
+    {
+      "slug": "netty-bio-reactor-thread-model",
+      "hanzi": 1863,
+      "max_para": 256
+    },
+    {
+      "slug": "observability-2026-otel-ai-anomaly",
+      "hanzi": 2009,
+      "max_para": 131
+    },
+    {
+      "slug": "observability-logs-metrics-traces",
+      "hanzi": 1936,
+      "max_para": 130
+    },
+    {
+      "slug": "oceanbase-distributed-database-intro",
+      "hanzi": 1746,
+      "max_para": 203
+    },
+    {
+      "slug": "oceanbase-migration-compatibility",
+      "hanzi": 1895,
+      "max_para": 184
+    },
+    {
+      "slug": "openai-api-retry-rate-limit-cost",
+      "hanzi": 1718,
+      "max_para": 188
+    },
+    {
+      "slug": "openresty-etcd-blue-green-gray",
+      "hanzi": 2093,
+      "max_para": 127
+    },
+    {
+      "slug": "openresty-lua-gray-release",
+      "hanzi": 2025,
+      "max_para": 134
+    },
+    {
+      "slug": "opentelemetry-unified-telemetry",
+      "hanzi": 1915,
+      "max_para": 123
+    },
+    {
+      "slug": "paimon-streaming-lakehouse",
+      "hanzi": 2176,
+      "max_para": 214
+    },
+    {
+      "slug": "platform-engineering-ai-developer-portal",
+      "hanzi": 1637,
+      "max_para": 193
+    },
+    {
+      "slug": "platform-engineering-backstage-golden-path",
+      "hanzi": 2012,
+      "max_para": 150
+    },
+    {
+      "slug": "platform-engineering-idp",
+      "hanzi": 1890,
+      "max_para": 129
+    },
+    {
+      "slug": "postgresql-mvcc-vs-mysql",
+      "hanzi": 1974,
+      "max_para": 223
+    },
+    {
+      "slug": "postgresql-pgvector-production",
+      "hanzi": 1826,
+      "max_para": 122
+    },
+    {
+      "slug": "prometheus-grafana-monitoring",
+      "hanzi": 1674,
+      "max_para": 193
+    },
+    {
+      "slug": "prompt-caching-engineering-practice",
+      "hanzi": 2030,
+      "max_para": 124
+    },
+    {
+      "slug": "prompt-engineering-few-shot-structured-output",
+      "hanzi": 1960,
+      "max_para": 210
+    },
+    {
+      "slug": "pulsar-compute-storage-separation",
+      "hanzi": 1725,
+      "max_para": 191
+    },
+    {
+      "slug": "pulsar-multi-active-replication",
+      "hanzi": 1812,
+      "max_para": 212
+    },
+    {
+      "slug": "rabbitmq-exchange-reliability",
+      "hanzi": 1961,
+      "max_para": 122
+    },
+    {
+      "slug": "rag-basics-retrieval-augmented-generation",
+      "hanzi": 2062,
+      "max_para": 214
+    },
+    {
+      "slug": "rag-chunking-hybrid-retrieval-rerank",
+      "hanzi": 1707,
+      "max_para": 218
+    },
+    {
+      "slug": "rag-evaluation-metrics",
+      "hanzi": 1832,
+      "max_para": 197
+    },
+    {
+      "slug": "rancher-multi-cluster-management",
+      "hanzi": 2016,
+      "max_para": 147
+    },
+    {
+      "slug": "ranger-kerberos-multi-tenant",
+      "hanzi": 1780,
+      "max_para": 200
+    },
+    {
+      "slug": "realtime-warehouse-2025-flink-paimon-starrocks",
+      "hanzi": 2010,
+      "max_para": 218
+    },
+    {
+      "slug": "realtime-warehouse-flink-paimon",
+      "hanzi": 1938,
+      "max_para": 217
+    },
+    {
+      "slug": "realtime-warehouse-kafka-flink-clickhouse",
+      "hanzi": 1636,
+      "max_para": 236
+    },
+    {
+      "slug": "reasoning-model-calling-cost",
+      "hanzi": 1643,
+      "max_para": 210
+    },
+    {
+      "slug": "redis-big-key-hot-key",
+      "hanzi": 1943,
+      "max_para": 130
+    },
+    {
+      "slug": "redis-cluster-slots-migration",
+      "hanzi": 1637,
+      "max_para": 220
+    },
+    {
+      "slug": "redis-data-structures-cache",
+      "hanzi": 1859,
+      "max_para": 117
+    },
+    {
+      "slug": "redis-persistence-rdb-aof",
+      "hanzi": 1903,
+      "max_para": 124
+    },
+    {
+      "slug": "redis7-functions-multi-part-aof",
+      "hanzi": 1772,
+      "max_para": 210
+    },
+    {
+      "slug": "redis7-multi-level-cache",
+      "hanzi": 1851,
+      "max_para": 216
+    },
+    {
+      "slug": "resilience-circuit-breaker-bulkhead",
+      "hanzi": 2020,
+      "max_para": 219
+    },
+    {
+      "slug": "rust-backend-axum-tokio",
+      "hanzi": 2190,
+      "max_para": 211
+    },
+    {
+      "slug": "rust-backend-high-concurrency-gateway",
+      "hanzi": 2037,
+      "max_para": 215
+    },
+    {
+      "slug": "rust-for-backend-engineers",
+      "hanzi": 2110,
+      "max_para": 141
+    },
+    {
+      "slug": "rust-infrastructure-cli-proxy",
+      "hanzi": 1951,
+      "max_para": 146
+    },
+    {
+      "slug": "rust-tokio-task-cancellation",
+      "hanzi": 1938,
+      "max_para": 201
+    },
+    {
+      "slug": "saga-outbox-distributed-transaction",
+      "hanzi": 1920,
+      "max_para": 199
+    },
+    {
+      "slug": "sentinel-rate-limiting-degrade",
+      "hanzi": 1704,
+      "max_para": 282
+    },
+    {
+      "slug": "sglang-prefix-cache-structured-output",
+      "hanzi": 1649,
+      "max_para": 219
+    },
+    {
+      "slug": "sharding-intro-shardingsphere",
+      "hanzi": 1705,
+      "max_para": 210
+    },
+    {
+      "slug": "skywalking-opentracing-distributed-tracing",
+      "hanzi": 2015,
+      "max_para": 220
+    },
+    {
+      "slug": "small-language-model-edge-inference",
+      "hanzi": 1849,
+      "max_para": 195
+    },
+    {
+      "slug": "snowflake-distributed-id-clock-drift",
+      "hanzi": 1954,
+      "max_para": 219
+    },
+    {
+      "slug": "software-supply-chain-sbom-signing",
+      "hanzi": 1901,
+      "max_para": 162
+    },
+    {
+      "slug": "spark-4-ansi-variant",
+      "hanzi": 2624,
+      "max_para": 220
+    },
+    {
+      "slug": "spark-aqe-adaptive-query-execution",
+      "hanzi": 1966,
+      "max_para": 162
+    },
+    {
+      "slug": "spark-catalyst-columnar-storage",
+      "hanzi": 1885,
+      "max_para": 220
+    },
+    {
+      "slug": "spark-gpu-vectorized-execution",
+      "hanzi": 1693,
+      "max_para": 251
+    },
+    {
+      "slug": "spark-on-kubernetes-submit",
+      "hanzi": 1857,
+      "max_para": 149
+    },
+    {
+      "slug": "spark-on-yarn-resource-scheduling",
+      "hanzi": 1674,
+      "max_para": 217
+    },
+    {
+      "slug": "spark-performance-skew-shuffle-memory",
+      "hanzi": 1830,
+      "max_para": 233
+    },
+    {
+      "slug": "spark-rdd-dag-stage",
+      "hanzi": 1680,
+      "max_para": 215
+    },
+    {
+      "slug": "spark-sql-dataframe-plan",
+      "hanzi": 1966,
+      "max_para": 145
+    },
+    {
+      "slug": "spring-ai-java-llm",
+      "hanzi": 2235,
+      "max_para": 217
+    },
+    {
+      "slug": "spring-aop-transaction-pitfalls",
+      "hanzi": 2102,
+      "max_para": 141
+    },
+    {
+      "slug": "spring-boot-3-jakarta-migration",
+      "hanzi": 1991,
+      "max_para": 230
+    },
+    {
+      "slug": "spring-boot-autoconfiguration",
+      "hanzi": 2010,
+      "max_para": 160
+    },
+    {
+      "slug": "spring-boot-external-config-profiles",
+      "hanzi": 1841,
+      "max_para": 149
+    },
+    {
+      "slug": "spring-circular-dependency-three-level-cache",
+      "hanzi": 1603,
+      "max_para": 216
+    },
+    {
+      "slug": "spring-cloud-alibaba-nacos",
+      "hanzi": 1688,
+      "max_para": 209
+    },
+    {
+      "slug": "spring-cloud-eureka-ribbon-feign",
+      "hanzi": 1857,
+      "max_para": 144
+    },
+    {
+      "slug": "spring-mybatis-first-crud",
+      "hanzi": 2086,
+      "max_para": 202
+    },
+    {
+      "slug": "spring-transaction-propagation-rollback",
+      "hanzi": 1663,
+      "max_para": 259
+    },
+    {
+      "slug": "starrocks-mpp-materialized-view",
+      "hanzi": 1806,
+      "max_para": 212
+    },
+    {
+      "slug": "stream-batch-unified-flink-paimon-starrocks",
+      "hanzi": 1969,
+      "max_para": 152
+    },
+    {
+      "slug": "technology-selection-framework",
+      "hanzi": 2401,
+      "max_para": 198
+    },
+    {
+      "slug": "text-to-sql-engineering",
+      "hanzi": 1636,
+      "max_para": 219
+    },
+    {
+      "slug": "token-embedding-text-vector",
+      "hanzi": 1626,
+      "max_para": 203
+    },
+    {
+      "slug": "trace-metric-correlation",
+      "hanzi": 1899,
+      "max_para": 211
+    },
+    {
+      "slug": "vector-database-milvus-pgvector",
+      "hanzi": 1739,
+      "max_para": 219
+    },
+    {
+      "slug": "vector-db-milvus-qdrant-pgvector",
+      "hanzi": 2176,
+      "max_para": 205
+    },
+    {
+      "slug": "vector-index-incremental-updates",
+      "hanzi": 1630,
+      "max_para": 216
+    },
+    {
+      "slug": "vllm-pagedattention-throughput",
+      "hanzi": 2605,
+      "max_para": 225
+    },
+    {
+      "slug": "vllm-production-kv-cache-routing",
+      "hanzi": 1621,
+      "max_para": 206
+    },
+    {
+      "slug": "wasm-backend-edge-intro",
+      "hanzi": 1608,
+      "max_para": 207
+    },
+    {
+      "slug": "wasm-component-model-intro",
+      "hanzi": 2109,
+      "max_para": 158
+    },
+    {
+      "slug": "xxl-job-distributed-scheduling",
+      "hanzi": 1989,
+      "max_para": 211
+    },
+    {
+      "slug": "zookeeper-coordination-leader-election",
+      "hanzi": 1926,
+      "max_para": 144
+    }
+  ]
+}

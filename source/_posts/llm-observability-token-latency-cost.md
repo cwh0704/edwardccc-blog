@@ -10,13 +10,13 @@ tags:
 cover: /img/covers/llm-observability-token-latency-cost.svg
 ---
 
-一个 RAG 接口的平均耗时看着正常，监控大盘一片绿，但业务方总说“有时候特别慢”，月底账单也比预估高出一截。把请求日志按 trace 拆开才发现，一部分请求在检索失败后重试了两次，还有不少回答因为达到最大输出长度被截断，用户重问了一遍；传统 APM 里只看得到一个 `POST /v1/chat/completions` 的耗时，完全看不出 token 用量、提示词版本和首 token 延迟。LLM 链路需要一套自己的埋点口径。
+RAG 接口的平均耗时正常时，部分慢请求与额外费用仍可能被聚合指标掩盖。按 trace 检查可发现检索失败后重试了两次、输出达到上限被截断后再次提问等路径；传统 APM 的 `POST /v1/chat/completions` 耗时无法区分 token 用量、提示词版本和首 token 延迟，需要补充请求级埋点。
 
 <!-- more -->
 
 ## 一次 LLM 请求应该留下什么
 
-普通 HTTP 指标只回答“接口快不快、成功率多少”，LLM 调用还要回答“贵不贵、为什么慢、输出有没有被截断、是不是提示词改坏了”。我一般至少记录这些字段：
+HTTP 指标覆盖延迟和成功率，LLM 调用还需记录 token 费用、各阶段等待、截断与提示词版本，便于将请求结果关联到具体调用。记录字段包括：
 
 | 字段 | 用途 |
 | --- | --- |
@@ -28,11 +28,17 @@ cover: /img/covers/llm-observability-token-latency-cost.svg
 | retry_count、error_type | 暴露隐藏的重试成本与流中断 |
 | tool_call_count、price_version | Agent 场景统计与价格表版本 |
 
-OpenTelemetry 在 GenAI 方向有一套语义约定，2024 年上半年仍处在实验草案阶段，字段名还在演进中。当前草案里输入、输出 token 的属性写作 `gen_ai.usage.prompt_tokens` 和 `gen_ai.usage.completion_tokens`，span 名称和 `gen_ai.system` 等属性后续仍可能调整。接入时要么锁定语义约定版本，要么先统一用一套自己的 `llm.*` 属性，再在采集侧做映射，别让业务代码直接依赖实验字段名。还要明确一条底线：默认不记录完整 prompt 和回答，里面可能有手机号、地址、合同内容；需要排查时走脱敏后的调试开关，并设置保留期限和访问权限。失败、限流和流式中断的请求同样要带这些维度，不能只在成功路径埋点。
+OpenTelemetry 在 GenAI 方向有一套语义约定，2024 年上半年仍处在实验草案阶段，字段名还在演进中。当前草案里输入、输出 token 的属性写作 `gen_ai.usage.prompt_tokens` 和 `gen_ai.usage.completion_tokens`，span 名称和 `gen_ai.system` 等属性后续仍可能调整。
+
+接入时要么锁定语义约定版本，要么先统一用一套自己的 `llm.*` 属性，再在采集侧做映射，别让业务代码直接依赖实验字段名。还要明确一条底线：默认不记录完整 prompt 和回答，里面可能有手机号、地址、合同内容；需要排查时走脱敏后的调试开关，并设置保留期限和访问权限。失败、限流和流式中断的请求同样要带这些维度，不能只在成功路径埋点。
 
 ## 用 OpenTelemetry 包住流式调用
 
-非流式调用很好埋点，拿到响应里的 `usage` 就行；流式调用麻烦在 token 是逐块返回的，首 token 延迟必须在上游拿到第一个内容块时计算，而 usage 往往要到流结束才给。以兼容 OpenAI 的 Chat Completions 接口为例，需要在请求里显式带上 `stream_options={"include_usage": True}`，供应商才会在 `data: [DONE]` 之前多发一个 `choices` 为空、带 `usage` 的 chunk，而且流被客户端提前中断时，这个 chunk 可能永远收不到。没有 usage 时只能用模型对应的 tokenizer 在客户端估算，并在字段上标明这是估算值，避免和供应商账单对不上。包装函数里把 span 属性和直方图指标放在一起，最小实现是这样：
+非流式调用很好埋点，拿到响应里的 `usage` 就行；流式调用麻烦在 token 是逐块返回的，首 token 延迟必须在上游拿到第一个内容块时计算，而 usage 往往要到流结束才给。
+
+以兼容 OpenAI 的 Chat Completions 接口为例，需要在请求里显式带上 `stream_options={"include_usage": True}`，供应商才会在 `data: [DONE]` 之前多发一个 `choices` 为空、带 `usage` 的 chunk，而且流被客户端提前中断时，这个 chunk 可能永远收不到。没有 usage 时只能用模型对应的 tokenizer 在客户端估算，并在字段上标明这是估算值，避免和供应商账单对不上。
+
+包装函数里把 span 属性和直方图指标放在一起，最小实现是这样：
 
 ```python
 import time
@@ -104,7 +110,11 @@ def chat_stream(client, model, messages, prompt_version, feature, count_tokens):
         return text
 ```
 
-这里有几个容易写错的细节。usage chunk 的 `choices` 是空数组，如果循环开头先判断 `if not chunk.choices: continue` 再读 usage，会永远拿不到供应商返回的 token 数。TTFT 从发请求的单调时钟开始算，到第一个非空 `content` 块为止，有些接口第一个 chunk 只带 role、内容为空，不能把它当成首 token。如果模型只返回工具调用而没有文本内容，要单独定义首个 `tool_calls` 到达时间，否则 TTFT 会一直为空；TPOT 用 `output_tokens - 1` 做分母，是因为首 token 已经计入 TTFT 区间。指标标签只用 `model`、`feature`、`direction` 这类基数可控的字段，`user_id`、`session_id`、完整问题文本绝不能进标签，否则 Prometheus 时间线会爆炸；需要按用户或租户看成本时，把 trace 或结构化日志落到数仓里聚合。另外，`gen_ai.*` 和自定义 `llm.*` 属性最好只选一套作为主口径，后续接自动埋点时才不会重复统计。
+这里有几个容易写错的细节。usage chunk 的 `choices` 是空数组，如果循环开头先判断 `if not chunk.choices: continue` 再读 usage，会永远拿不到供应商返回的 token 数。TTFT 从发请求的单调时钟开始算，到第一个非空 `content` 块为止，有些接口第一个 chunk 只带 role、内容为空，不能把它当成首 token。
+
+如果模型只返回工具调用而没有文本内容，要单独定义首个 `tool_calls` 到达时间，否则 TTFT 会一直为空；TPOT 用 `output_tokens - 1` 做分母，是因为首 token 已经计入 TTFT 区间。
+
+指标标签只使用 `model`、`feature`、`direction` 等低基数字段，`user_id`、`session_id` 和完整问题文本绝不能进入标签，否则会增加 Prometheus 时序基数并暴露内容。按用户或租户核算成本时，用 trace 或结构化日志在数仓聚合。`gen_ai.*` 与自定义 `llm.*` 属性选定一套主口径，接入自动埋点时检查重复统计。
 
 ## 首 Token 延迟对不上，先查代理
 
@@ -122,13 +132,19 @@ location /v1/ {
 }
 ```
 
-除了代理，服务端的流式中断也要单独统计。客户端提前断开、上游返回 HTTP 200 后在 SSE 流里发送 error 事件、模型侧限流，这些情况请求日志里往往是“成功返回”，但用户并没有拿到完整答案。流结束时检查是否收到 `finish_reason`，没有就归类为 `stream_interrupted`，并记录是客户端取消还是上游错误；客户端断开可以通过框架的 disconnect 事件或写响应时的 broken pipe 识别，不要只在 `except` 里记日志。
+除了代理，服务端的流式中断也要单独统计。客户端提前断开、上游返回 HTTP 200 后在 SSE 流里发送 error 事件、模型侧限流，这些情况请求日志里往往是“成功返回”，但用户并没有拿到完整答案。
+
+流结束时检查是否收到 `finish_reason`，没有就归类为 `stream_interrupted`，并记录是客户端取消还是上游错误；客户端断开可以通过框架的 disconnect 事件或写响应时的 broken pipe 识别，不要只在 `except` 里记日志。
 
 ## 成本归因与告警
 
-成本计算看起来简单：`输入 token × 输入单价 + 输出 token × 输出单价`。难的是输出单价通常比输入高不少、不同模型与上下文档位价格差异大、价格表会调整、汇率会变，而且重试和失败请求同样计费，价格表最好按模型版本、输入和输出分别维护。更稳妥的做法是把价格表做成带生效日期的配置，请求上记录 `price_version`，网关按 token 实时算一份估算成本写进结构化日志，离线数仓再按日聚合到 feature、租户和模型维度。这样某次 Prompt 改动让平均输入 token 翻倍，或者某个功能开始疯狂重试，都能在日成本上直接看出来。
+成本计算看起来简单：`输入 token × 输入单价 + 输出 token × 输出单价`。难的是输出单价通常比输入高不少、不同模型与上下文档位价格差异大、价格表会调整、汇率会变，而且重试和失败请求同样计费，价格表最好按模型版本、输入和输出分别维护。更稳妥的做法是把价格表做成带生效日期的配置，请求上记录 `price_version`，网关按 token 实时算一份估算成本写进结构化日志，离线数仓再按日聚合到 feature、租户和模型维度。
 
-看板分两层：延迟层看 TTFT、TPOT 和端到端耗时的 p50、p95、p99，按 feature 和模型拆分；质量与成本层看每请求平均 token、`finish_reason=length` 占比、重试率、错误率和每日成本。告警阈值不宜只设绝对延迟，还要看相对突增，比如某个 feature 的 P95 TTFT 一小时内翻倍、`length` 截断比例突然升高、日成本超出近七天均值的某个比例。链路追踪采用抽样：正常请求抽 5% 到 10%，错误请求、超时请求和慢请求全量保留，可以用尾部采样实现，同时把 trace 和指标的 exemplar 关联起来，点开异常指标能跳到具体 trace。
+这样某次 Prompt 改动让平均输入 token 翻倍，或者某个功能开始疯狂重试，都能在日成本上直接看出来。
+
+看板分两层：延迟层看 TTFT、TPOT 和端到端耗时的 p50、p95、p99，按 feature 和模型拆分；质量与成本层看每请求平均 token、`finish_reason=length` 占比、重试率、错误率和每日成本。告警阈值不宜只设绝对延迟，还要看相对突增，比如某个 feature 的 P95 TTFT 一小时内翻倍、`length` 截断比例突然升高、日成本超出近七天均值的某个比例。
+
+链路追踪采用抽样：正常请求抽 5% 到 10%，错误请求、超时请求和慢请求全量保留，可以用尾部采样实现，同时把 trace 和指标的 exemplar 关联起来，点开异常指标能跳到具体 trace。
 
 ## 几个容易漏掉的埋点细节
 
@@ -140,7 +156,7 @@ location /v1/ {
 - 供应商返回的 usage 和本地估算可能差几个百分点，报表时要统一口径，注明数据来源和是否估算。
 - 成本数据要能对账：按供应商账单周期抽样核对网关估算，偏差大时先查价格表版本、流中断估算偏差和失败重试是否漏记。
 
-埋点做完之后，整条链路至少应能回答四个问题：一次请求花了多少、慢在哪一段、为什么失败、输出是否完整。这几个问题答不上来，Prompt 调整、模型切换和成本控制都只能凭感觉。
+请求记录应能关联费用、阶段耗时、失败原因和输出完整性。调整 Prompt、切换模型或优化成本时，先对照这些字段定位变化来源，再按功能与模型比较结果，避免仅凭平均延迟或总账单判断。
 
 ## 参考文档
 

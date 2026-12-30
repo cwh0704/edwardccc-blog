@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/trace-metric-correlation.svg
 ---
 
-监控面板告警订单查询接口 P99 升高，下钻能看到是哪个实例、哪个路由，却回答不了“是偶发长尾还是某一类请求整体变慢”；打开 Jaeger 按时间翻出一条慢 trace，又得手工对照同一时刻的指标，效率很低。Metrics 经过聚合，天然丢掉了单次请求的身份；Trace 记录单次请求，却因为采样只保留了部分数据。两者割裂时，排障就退化成在两个系统之间来回猜。
+订单查询接口 P99 升高时，指标可以定位实例与路由，却难以区分偶发长尾和某类请求整体变慢。Jaeger 中的慢 trace 还需与同一时刻的指标关联。Metrics 聚合后缺少单次请求身份，Trace 又受采样范围限制，排查需要保留两者之间可追溯的连接。
 
 把 TraceID 作为连接键，可以让指标上的一个异常点直接跳到具体调用链，也能从一条慢链路反查它贡献了多少错误率。这件事有几种不同层次的实现，每种都有明确的成本边界。
 
@@ -18,7 +18,7 @@ cover: /img/covers/trace-metric-correlation.svg
 
 ## TraceID 作为标签的基数问题
 
-最直接的想法是给指标加一个 `trace_id` label。这是典型的基数爆炸：每个请求一个 TraceID，时间序列数量随 QPS 线性增长，Prometheus 的内存和索引很快会被拖垮，而且这类序列几乎不会再被查询第二次，存储完全是浪费。指标标签应该保持在低基数、可枚举的维度上，比如服务名、路由模板、状态码；TraceID 这种高基数标识只能作为**样例**短暂附带在聚合结果上，而不能成为聚合的维度。
+将 `trace_id` 作为指标 label，会使每个请求产生独立时间序列，数量随 QPS 增长，并增加 Prometheus 内存与索引负担。这类序列复用较少，难以支持有效聚合。指标标签应使用服务名、路由模板、状态码等低基数维度；TraceID 可作为聚合结果中的**样例**附带，不应参与聚合维度。
 
 关联有三个方向：从指标到链路，用 exemplar 在直方图桶上挂一条样例 TraceID；从链路到指标，用 span 数据聚合出调用量、错误率和延迟；从日志到链路，在结构化日志里写入 TraceID 和 SpanID。三者依赖同一套上下文传播标准，也就是 W3C Trace Context 的 `traceparent` 头：
 
@@ -26,11 +26,15 @@ cover: /img/covers/trace-metric-correlation.svg
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-其中依次是版本、32 位十六进制 TraceID、16 位十六进制 SpanID 和两位十六进制采样标志，`01` 表示已采样；配套的 `tracestate` 用来携带供应商扩展信息。OpenTelemetry 的数据模型在此之上增加了 Resource（描述服务名、主机等产生方信息）和 Span 的 attributes、events、status，TraceID 和 SpanID 在所有导出器和后端之间保持一致，这是跨系统关联的前提。如果各组件自己生成不同的 ID 或不透传上下文，后面的所有关联都无从谈起。
+其中依次是版本、32 位十六进制 TraceID、16 位十六进制 SpanID 和两位十六进制采样标志，`01` 表示已采样；配套的 `tracestate` 用来携带供应商扩展信息。OpenTelemetry 的数据模型在此之上增加了 Resource（描述服务名、主机等产生方信息）和 Span 的 attributes、events、status，TraceID 和 SpanID 在所有导出器和后端之间保持一致，这是跨系统关联的前提。
+
+如果各组件自己生成不同的 ID 或不透传上下文，后面的所有关联都无从谈起。
 
 ## Exemplar：在直方图桶上挂一条样例
 
-Exemplar 的思路是：直方图依然按桶聚合，但每个桶额外保存最近若干条观测的样例，包含取值、时间戳和一组标签。Prometheus 从 2.26 开始提供实验性的 exemplar 存储，需要在启动参数里加上 `--enable-feature=exemplar-storage` 打开；这些样例保存在内存的环形缓冲区里，容量有限、按序列保留最近样例，重启就丢，也做不了聚合查询，只能用来从异常点跳转到具体链路。开启后，Grafana 等面板可以把 exemplar 显示在直方图或查询结果上，点击跳到对应的 trace；后端通过 `query_exemplars` 接口取样例。
+Exemplar 的思路是：直方图依然按桶聚合，但每个桶额外保存最近若干条观测的样例，包含取值、时间戳和一组标签。Prometheus 从 2.26 开始提供实验性的 exemplar 存储，需要在启动参数里加上 `--enable-feature=exemplar-storage` 打开；这些样例保存在内存的环形缓冲区里，容量有限、按序列保留最近样例，重启就丢，也做不了聚合查询，只能用来从异常点跳转到具体链路。
+
+开启后，Grafana 等面板可以把 exemplar 显示在直方图或查询结果上，点击跳到对应的 trace；后端通过 `query_exemplars` 接口取样例。
 
 Go 客户端需要 `client_golang` v1.11.0 及以上版本才提供 exemplar API，接口是 `prometheus.ExemplarObserver`：
 
@@ -55,7 +59,9 @@ func observeRequest(route, method, status string, cost time.Duration, traceID st
 }
 ```
 
-这里特意判断了 `sampled`：如果这条 trace 在入口就被采样策略丢弃，后端的链路存储里根本没有它，exemplar 存了也只会给出一个点不开的死链。exemplar 标签的总长度不能超过 128 个 rune，标签名和普通指标标签一样需要符合规范，但 `trace_id` 只属于 exemplar，不会给指标增加基数。还有一个容易漏的配置：`promhttp.HandlerOpts{EnableOpenMetrics: true}` 要打开，否则 `/metrics` 默认只输出 Prometheus 文本格式，协商时不会附带 exemplar。
+这里特意判断了 `sampled`：如果这条 trace 在入口就被采样策略丢弃，后端的链路存储里根本没有它，exemplar 存了也只会给出一个点不开的死链。exemplar 标签的总长度不能超过 128 个 rune，标签名和普通指标标签一样需要符合规范，但 `trace_id` 只属于 exemplar，不会给指标增加基数。
+
+还有一个容易漏的配置：`promhttp.HandlerOpts{EnableOpenMetrics: true}` 要打开，否则 `/metrics` 默认只输出 Prometheus 文本格式，协商时不会附带 exemplar。
 
 OpenMetrics 文本格式里，桶的聚合计数后面跟着一条带 TraceID 的样例：
 
@@ -111,7 +117,11 @@ service:
       exporters: [prometheus]
 ```
 
-`spanmetrics` 通过 `metrics_exporter` 指定指标写出的 exporter 名称，这个 exporter 必须出现在某条 pipeline 里，所以上面单独配了一条 metrics pipeline。processor 的顺序直接影响结果：`spanmetrics` 放在 `tail_sampling` 前面，看到的是全部 span，算出来的指标反映真实流量；如果反过来，尾部采样只放行错误、慢请求和 5% 基线，`spanmetrics` 聚合出的“总调用量”只是采样后的数量，拿来算错误率会失真。全量 span 经过 Collector 的内存和 CPU 开销要靠充足的资源兜底，高流量下更常见的折中是：业务指标仍由应用侧的中间件独立打点，`spanmetrics` 只用于按 operation 维度补全。
+`spanmetrics` 通过 `metrics_exporter` 指定指标写出的 exporter 名称，这个 exporter 必须出现在某条 pipeline 里，所以上面单独配了一条 metrics pipeline。
+
+`spanmetrics` 放在 `tail_sampling` 前时，可聚合这条 pipeline 已接收的全部 span；只有上游未采样或丢弃数据时，才能用它解释完整请求流量。反过来，尾部采样仅放行错误、慢请求和 5% 基线，`spanmetrics` 的“总调用量”就只包含放行部分，不能直接作为整体错误率的分母。
+
+全量 span 经过 Collector 的内存和 CPU 开销要靠充足的资源兜底，高流量下更常见的折中是：业务指标仍由应用侧的中间件独立打点，`spanmetrics` 只用于按 operation 维度补全。
 
 还要控制 operation 的基数。`spanmetrics` 会为每个 operation 建一条时间序列，如果 span 名里带着原始 URL、SQL 语句的字面量或者用户 ID，指标序列数量会迅速失控。统一约定 span 名使用路由模板或固定的业务操作名，原始细节放在 attributes 里。
 
@@ -119,9 +129,15 @@ service:
 
 Head-based 采样在入口就决定了是否保留，成本低、实现简单，常见做法是按比例随机采样，或者用 `parent-based` 策略保证同一条链路的服务决策一致，OpenTelemetry 里就是 `ParentBased(TraceIdRatioBased(0.1))` 这类组合。但入口决策时还不知道请求最终是否报错，头部采样只能靠提高比例来覆盖错误和慢请求，流量一大会很浪费。
 
-更实用的做法有两层。一层是**确定性采样**：对 TraceID 做哈希或取固定位转成整数，再与阈值比较；各服务用同一套规则，不能各自随机。比如把 TraceID 哈希后做 `hash % 100 < 10` 决定 10% 采样，网关和服务用同一套规则就能得到相同结论，即使中间有服务没有透传采样标志，也不会出现半条链路被采、半条被丢的情况。OpenTelemetry 的 `TraceIdRatioBased` 采样器也是基于 TraceID 本身做比例判断，跨语言实现时要注意各 SDK 取 TraceID 的字节位置或哈希方式是否一致，有跨团队链路时最好把规则明确写下来。
+更实用的做法有两层。一层是**确定性采样**：对 TraceID 做哈希或取固定位转成整数，再与阈值比较；各服务用同一套规则，不能各自随机。比如把 TraceID 哈希后做 `hash % 100 < 10` 决定 10% 采样，网关和服务用同一套规则就能得到相同结论，即使中间有服务没有透传采样标志，也不会出现半条链路被采、半条被丢的情况。
 
-另一层是**尾部采样**：在 Collector 里按 TraceID 聚齐一条链路的所有 span，等待一个决策窗口后再判断：错误必留、超过延迟阈值的必留、其余按 5% 采样。代价是 Collector 要缓存窗口内的全部 span，`num_traces` 要和 `decision_wait`、流量匹配，超过容量会丢数据或严重影响采样质量；而且同一条 trace 的 span 必须落到同一个 Collector 实例上，扩展多个 Collector 时前面要加一层按 TraceID 路由的负载均衡（例如 loadbalancing exporter 的 traceID 路由），否则每个实例只看到半条链路，拼不出完整的 trace。另外，尾部采样要等 `decision_wait` 才做决定，排查时链路在界面上的可见性也会延迟几秒到十秒。
+OpenTelemetry 的 `TraceIdRatioBased` 采样器也是基于 TraceID 本身做比例判断，跨语言实现时要注意各 SDK 取 TraceID 的字节位置或哈希方式是否一致，有跨团队链路时最好把规则明确写下来。
+
+另一层是**尾部采样**：在 Collector 里按 TraceID 聚齐一条链路的所有 span，等待一个决策窗口后再判断：错误必留、超过延迟阈值的必留、其余按 5% 采样。
+
+代价是 Collector 要缓存窗口内的全部 span，`num_traces` 要和 `decision_wait`、流量匹配，超过容量会丢数据或严重影响采样质量；而且同一条 trace 的 span 必须落到同一个 Collector 实例上，扩展多个 Collector 时前面要加一层按 TraceID 路由的负载均衡（例如 loadbalancing exporter 的 traceID 路由），否则每个实例只看到半条链路，拼不出完整的 trace。
+
+另外，尾部采样要等 `decision_wait` 才做决定，排查时链路在界面上的可见性也会延迟几秒到十秒。
 
 ## 日志关联与 MDC 的清理
 
@@ -131,9 +147,11 @@ Head-based 采样在入口就决定了是否保留，成本低、实现简单，
 <pattern>%d{ISO8601} %-5level [%X{traceId:-},%X{spanId:-}] %logger{36} - %msg%n</pattern>
 ```
 
-这样日志系统按 `trace_id` 建立字段索引后，一条链路对应的日志就能被检出来。问题在于 MDC 是 ThreadLocal 的：线程池复用、`@Async`、CompletableFuture 和定时任务都会丢失上下文，而且在线程归还池子之前如果没有清理，下一条无关请求的日志会带着上一条的 TraceID，污染检索结果。需要用支持上下文传递的装饰器（如 Spring 的 `TaskDecorator`、OpenTelemetry Context 的包装工具）或 TransmittableThreadLocal 处理异步边界，并在 finally 里清理 MDC。跨 HTTP 和 gRPC 时要透传 `traceparent`，消息队列则要把上下文写进消息头，消费端创建新 span 时用 link 指向生产端，不必简单复用一个父子关系，因为生产与消费在时间上已经解耦。
+这样日志系统按 `trace_id` 建立字段索引后，一条链路对应的日志就能被检出来。问题在于 MDC 是 ThreadLocal 的：线程池复用、`@Async`、CompletableFuture 和定时任务都会丢失上下文，而且在线程归还池子之前如果没有清理，下一条无关请求的日志会带着上一条的 TraceID，污染检索结果。
 
-另一个常见误区是认为接入了追踪就能自动关联指标。Exemplar、spanmetrics、日志字段是三种独立的工程实现，需要分别配置并验证。验收时可以按三步走：从面板上的一个高延迟 exemplar 点进去能落到 trace，从 trace 能跳到对应服务实例，从 trace 详情能查到同一请求的日志；三跳都走通，指标、链路和日志才算真正串起来。
+需要用支持上下文传递的装饰器（如 Spring 的 `TaskDecorator`、OpenTelemetry Context 的包装工具）或 TransmittableThreadLocal 处理异步边界，并在 finally 里清理 MDC。跨 HTTP 和 gRPC 时要透传 `traceparent`，消息队列则要把上下文写进消息头，消费端创建新 span 时用 link 指向生产端，不必简单复用一个父子关系，因为生产与消费在时间上已经解耦。
+
+Exemplar、spanmetrics 和日志字段需要独立配置与验证。验收可从高延迟 exemplar 打开 trace，核对对应服务实例，再检索同一请求日志；同时检查采样决策、上下文传播和 MDC 清理，确认每次跳转使用的是同一请求标识。
 
 ## 参考文档
 

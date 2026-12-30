@@ -11,91 +11,162 @@ tags:
 cover: /img/covers/prompt-caching-engineering-practice.svg
 ---
 
-线上账单里输入 token 占了九成，系统提示和工具定义加起来三万多个 token，缓存命中率却接近零。把实际请求打印出来比对，常能看到第一行写着当前时间，或工具列表按 Go map 的遍历顺序拼接，两个请求只差几个字段的顺序。前缀缓存按 token 序列匹配，第一个不同的 token 之后整段都要重算；这样的字段留在前面，后面的内容再稳定也用不上。
+系统提示、工具定义和长资料反复发送时，前缀缓存可以复用预填充状态。命中率低却未必是缓存服务异常：时间戳放在第一行，工具顺序漂移，或模板每轮变化，都可能让后面的稳定内容失去匹配机会。检查实际渲染后的请求，比只看开关更有效。
 
-缓存省掉的是 prefill 计算，计费上分成写入和读取两档，各有倍率、TTL 和失效规则。把差异放进成本模型里更有用。
+缓存复用计算，不保存一个保证相同的答案。模型仍会处理新增输入并生成输出，成本、留存和隔离也需要单独核验。
 
 <!-- more -->
 
 ## 显式断点、自动前缀与持久缓存
 
-各家开关和控制粒度并不一样。Anthropic Messages、Bedrock Converse 和 GPT-5.6 之后的 OpenAI 接口支持显式断点，分别用 `cache_control`、`cachePoint` 和 `prompt_cache_breakpoint`，一次最多四处；Anthropic 另有顶层 `cache_control` 自动模式。Gemini 2.5 起默认隐式缓存，4 只保留这一种，3 和 2.5 仍可用 `CachedContent` 管理 TTL。DeepSeek 不设断点，请求结束后把前缀写成磁盘缓存单元，后续请求完整匹配某个单元才算命中。
+显式断点选择可复用前缀的结束位置；自动前缀由平台寻找可复用部分；持久缓存描述存储方式。控制粒度与存储介质是不同维度，不能看到“磁盘缓存”就推断它支持手工指定断点或长期保证命中。
 
-计费上，写入通常比基础输入贵，读取打折。Anthropic 的 5 分钟写入是 1.25 倍、1 小时 2 倍、读取 0.1 倍，部分新模型读价低至 0.025 倍；OpenAI 从 GPT-5.6 起默认 30 分钟写入 1.25 倍，12 小时写入 2.5 倍，读取多为 0.1 倍；Gemini 隐式缓存不收存储费和写入费，只对命中 token 打折。多数接口也有最低 token 门槛，512 到 4096 不等，低于门槛请求照常返回，缓存计数为零。
+Messages 的 `cache_control` 与 Bedrock 的缓存检查点属于各自接口约定，自动前缀接口和显式内容管理又有不同接线方式。模型支持、最小长度、TTL、写入价与读价需按目标接口确认，不把一家平台的字段和倍率直接套到另一家。
+
+| 机制 | 应用控制 | 常见失效 | 额外预算 |
+| --- | --- | --- | --- |
+| 显式断点 | 稳定前缀的结束位置 | 断点之前内容变化 | 写入、TTL 档位 |
+| 自动前缀 | 请求排布与稳定性 | 路由、长度或内容不匹配 | 未命中输入 |
+| 显式内容对象 | 内容版本与有效期 | 对象过期或引用不匹配 | 存储与更新 |
+| 持久缓存 | 依平台提供的能力而定 | 淘汰、未落盘或前缀不完整 | 留存与数据治理 |
+
+最低长度不满足时，请求仍可能成功但缓存计数为零。满足长度也不承诺命中，路由、可用容量和写入完成时机都会影响结果。高并发冷请求可能各自重算，不能把一次预热成功推广成全部请求都已预热。
+
+缓存价格是模型与服务档位的参数，不能用固定“节省百分之九十”概括所有账单。只减少输入的一部分时，输出、检索、工具和网络成本仍存在。核算先明确计价项，文章中的倍率与金额只采用公开的示例假设，不作为供应商报价。
 
 ## 把稳定内容放在断点之前
 
-Claude 按 tools、system、messages 的顺序序列化请求，Gemini 把 tools 排在 system_instruction 之前，`thinking_level` 更靠前。稳定内容尽量靠前：工具定义、系统提示、长期资料或示例，然后是会话历史，最后才是时间、请求 ID、租户 ID 和本轮问题。租户标识放进系统提示开头，会让每个租户各写一份缓存，公共部分永远命中不了。
+稳定工具定义、系统约束和可共享资料靠前，当前问题、时间戳和请求编号靠后。Messages 的前缀包含工具、系统和消息，改动前面任一部分都会影响后续匹配；其他接口的渲染顺序不能直接照搬。
 
-另一个常见误判是把 `cache_control` 打在每轮都变的消息上。写入只发生在断点，读取从断点往回找此前写过的条目，最多回看 20 个块。断点后的内容一变，断点处的哈希就变，回看找不到稳定部分的写入记录，结果每次都在付写入价。断点要落在最后一块跨请求不变的内容上，变化的部分放在断点之后。工具列表也要固定顺序和序列化结果，Python 用 `json.dumps(..., sort_keys=True)`，Go 不要直接遍历 map 生成 schema，字段顺序和省略方式在各进程间保持一致。
+断点落在每轮变化的消息末尾，可能每次都写新条目。稳定内容即便相同，也需要有可读取的对应前缀记录。检查断点、缓存计数和完整请求摘要，不能只比较业务代码中的几个字符串。
 
-最小请求里，断点在长手册末尾，租户和问题在断点之后：
+工具列表固定排序，对象字段统一序列化，空字段与省略字段使用同一策略。`json.dumps(..., sort_keys=True)` 只排序对象键，不会替应用排序工具数组。工具说明、模板空白和聊天格式变化也可能影响实际渲染结果。
+
+### 离线检查前缀与序列化漂移
+
+保存为 `prefix_fixture.py`，执行 `python3 -I prefix_fixture.py`。数字是人为设定的 token 编号，不经过真实 tokenizer。代码比较两个序列的公共前缀，并检查对象排序与租户作用域；不调用任何模型 API。
 
 ```python
-import anthropic
+import json
 
-client = anthropic.Anthropic()
-SYSTEM = "你是订单支持助手，只依据手册回答。"
-HANDBOOK = open("handbook.md", encoding="utf-8").read()
+stable = [11, 12, 13, 14]
+def common_prefix(a, b):
+    count = 0
+    for left, right in zip(a, b):
+        if left != right:
+            break
+        count += 1
+    return count
 
-resp = client.messages.create(
-    model="claude-sonnet-4-6",
-    max_tokens=800,
-    system=[
-        {"type": "text", "text": SYSTEM},
-        {"type": "text", "text": HANDBOOK,
-         "cache_control": {"type": "ephemeral"}},
-    ],
-    messages=[{"role": "user",
-               "content": "tenant=t-42\n订单 A1001 还没发货"}],
-)
-u = resp.usage
-total = u.input_tokens + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0)
-print((u.cache_read_input_tokens or 0) / total, u.cache_creation_input_tokens or 0)
+stable_match = common_prefix(stable + [101], stable + [102])
+volatile_match = common_prefix([101] + stable, [102] + stable)
+left = [{"name": "lookup", "description": "readonly"}]
+right = [{"description": "readonly", "name": "lookup"}]
+def render(tools):
+    return json.dumps(sorted(tools, key=lambda tool: tool["name"]),
+                      sort_keys=True, separators=(",", ":"))
+def scoped_key(scope):
+    return (scope, "template-v1", tuple(stable))
+assert stable_match == 4 and volatile_match == 0
+assert render(left) == render(right)
+assert scoped_key("tenant-a") != scoped_key("tenant-b")
+print(f"stable_prefix={stable_match} volatile_prefix={volatile_match}")
+print("canonical_equal=" + str(render(left) == render(right)))
+print("private_scope_equal=" + str(scoped_key("tenant-a") == scoped_key("tenant-b")))
 ```
+
+本地合成前缀夹具实测输出：
+
+```text
+stable_prefix=4 volatile_prefix=0
+canonical_equal=True
+private_scope_equal=False
+```
+
+结果建立了前缀位置、规范序列化和本地作用域键的性质，不能证明平台按字节或按这组编号建立缓存。真实 tokenizer、隐藏系统内容、路由与淘汰均未覆盖，也没有建立模型服务的命中率和延迟收益。
 
 ## 提示词、工具与模型变更的发布方式
 
-Claude 的缓存层级是 tools → system → messages，改动上层会让该层及之后全部失效。工具定义改一个字，整段作废；开关联网搜索或引用只让 system 和 messages 失效；`tool_choice` 只影响 message 层；图片、thinking 配置和 effort 变化也会让消息层失效，个别模型上还包括 system 和 tools。Gemini 的非延迟工具在 system_instruction 之前，顺序一变，系统提示和历史一起失效。模型或 tokenizer 变化，旧缓存不能复用。
+发布记录包含模型标识、工具 schema、系统提示和模板版本的摘要。摘要用于定位请求变化，指标标签只保留受控版本名，避免每条请求都创建新序列。原始提示可能含私有资料，不能为排查缓存而无条件完整打印。
 
-发版时把 `(model, tools_schema, system_prompt, template_version)` 的哈希写进日志和指标标签，命中率下跌时能定位是哪次变更。模板要改就升版本号，灰度流量按版本分流、各自建缓存；新版本上线后先发一个请求等响应开始再放量，并发冷请求只会一起触发写入。Claude 的 TTL 从请求开始计时，响应生成也算在内，长时间流式输出会吃掉不少 5 分钟窗口，回复慢的会话必要时改用 1 小时 TTL。
+模板变更先升版本，灰度流量按版本分流，各自建立缓存。缓存不可用时应回到相同授权与相同模型语义的普通请求，不能把旧模板输出当成新模板结果。模型或 tokenizer 改变后重新建立基线，不假定旧前缀状态仍能复用。
 
-## 成本、命中率与毛利核算
+新旧模板并行会增加冷写入，预热也会产生实际推理和账单。预热只使用已经授权的资料，次数计入发布预算，不能为维持命中不停发送无意义请求。这里不执行预热，只有离线夹具，真实命中需要目标服务的用量字段验证。
 
-先算回本所需的总调用次数 `n`（首轮写入 1 次加后续缓存复用 `n-1` 次）：写入倍率 `w`、读取倍率 `r` 时，`w + (n-1)r < n` 才算省。按读取 0.1 倍计，1.25 倍写入总跑 2 次（复用 1 次）就能回本，2 倍或 2.5 倍写入要总跑 3 次（复用 2 次）才划算。Anthropic 的 5 分钟 TTL 每次命中免费续期，请求间隔在 5 分钟内的密集流量用默认档；间隔超过 5 分钟、一小时内能跑满 3 次以上（复用 2 次以上），1 小时档才低于不用缓存，一小时内只跑两次反而更贵。
+TTL 是服务契约，不是应用定时器。流式生成可能占用保留窗口，下一轮开始时前缀已过期；也可能因淘汰而提前失去复用机会。有限重试后恢复普通处理，缓存异常不应造成业务请求无限等待。
 
-命中率要按 token 算，分母是读、写和未命中三部分之和，请求命中率会掩盖长前缀的收益。读/写比太低说明前缀里混进了每轮变化的内容，写入费吃掉了折扣。稳态模型可以按 `前缀 × (命中率 × 读倍率 + (1 - 命中率) × 写倍率) + 新增输入` 算出等效输入 token，乘以基础单价即成本；输出不受缓存影响。40k 前缀、90% 命中、基础价 $3/M 输入和 $15/M 输出时，单次成本约从 $0.131 降到 $0.037；按每次 $0.15 收费，毛利从 12% 升到 75%。
+回退需要同时恢复模板、工具和解析器。只回退提示文字可能仍因工具定义变化而失效；旧缓存也可能已经淘汰，回退容量规划按冷流量准备。业务正确性门禁独立于命中率，不能为了恢复折扣而保留错误模板。
+
+## 成本、命中率与回本计算
+
+回本比较总调用次数，包含首次写入一次和后续复用若干次。假设同一完整前缀只写一次，写倍率为 `w`、读倍率为 `r`，总调用次数为 `n`，前缀成本条件是 `w + (n-1)r < n`。TTL 内没复用足够次数，写入溢价可能得不偿失。
+
+稳态核算应区分读取、写入和普通未命中，三个比例加起来为一。有些接口不独立收写入费，不能把全部非读取都套写入倍率。多个 TTL 档位并存时分别计价；输出和其他服务费用另列，不能混进输入命中率。
+
+保存为 `cache_cost.py`，执行 `python3 -I cache_cost.py`。假定输入每百万计价三、输出十五，前缀四万、后缀八百、输出六百，读取比例九成、写入一成，写读倍率分别一点二五和零点一，单次收费零点一五。计价单位全部是假设。
 
 ```python
-def per_call(prefix: int, suffix: int, out: int, hit: float,
-             base_in: float = 3.0, out_price: float = 15.0,
-             write: float = 1.25, read: float = 0.1,
-             price: float = 0.15) -> tuple[float, float]:
-    in_cost = (prefix * (hit * read + (1 - hit) * write) + suffix) * base_in / 1e6
-    cost = in_cost + out * out_price / 1e6
-    return cost, 1 - cost / price
+from decimal import Decimal, ROUND_HALF_EVEN
 
-def min_total_calls(write: float, read: float = 0.1) -> int:
-    # 返回首次写入加后续缓存复用的最少总调用次数（对应缓存复用 n - 1 次）
+def per_call(prefix, suffix, output, read_share, write_share,
+             base_in, out_price, write, read):
+    read_share, write_share, base_in, out_price, write, read = [
+        Decimal(str(value)) for value in
+        (read_share, write_share, base_in, out_price, write, read)]
+    ordinary = Decimal(1) - read_share - write_share
+    if min(read_share, write_share, ordinary) < 0:
+        raise ValueError("invalid_shares")
+    charged = prefix * (read_share * read + write_share * write + ordinary) + suffix
+    return (charged * base_in + output * out_price) / Decimal(1_000_000)
+
+def min_total_calls(write, read):
+    write, read = Decimal(str(write)), Decimal(str(read))
+    if write < 0 or not 0 <= read < 1:
+        raise ValueError("unsupported_cost_assumption")
     n = 1
     while write + (n - 1) * read >= n:
         n += 1
     return n
 
-cost, margin = per_call(40_000, 800, 600, hit=0.9)
-print(f"${cost:.4f}/call, margin {margin:.0%}")   # $0.0372/call, margin 75%
-print(min_total_calls(1.25), min_total_calls(2.0), min_total_calls(2.5))  # 2 3 3
+cached = per_call(40_000, 800, 600, 0.9, 0.1, 3, 15, 1.25, 0.1)
+ordinary = per_call(40_000, 800, 600, 0, 0, 3, 15, 1.25, 0.1)
+margin = 1 - cached / Decimal("0.15")
+assert cached == Decimal("0.0372") and ordinary == Decimal("0.1314")
+assert min_total_calls("1.9", "0.1") == 3
+assert [min_total_calls(w, 0.1) for w in [1.25, 2, 2.5]] == [2, 3, 3]
+for shares in [("-0.1", "0"), ("0.8", "0.3")]:
+    try:
+        per_call(1, 0, 0, shares[0], shares[1], 3, 15, 1.25, 0.1)
+        raise AssertionError("invalid shares accepted")
+    except ValueError as error:
+        assert str(error) == "invalid_shares"
+unit = Decimal("0.0001")
+shown_old = ordinary.quantize(unit, rounding=ROUND_HALF_EVEN)
+shown_new = cached.quantize(unit, rounding=ROUND_HALF_EVEN)
+print(f"uncached={shown_old:.4f} cached={shown_new:.4f} margin={margin:.1%}")
+print("minimum_total_calls=" + " ".join(str(min_total_calls(w, 0.1)) for w in [1.25, 2, 2.5]))
 ```
+
+本地成本算术实测输出：
+
+```text
+uncached=0.1314 cached=0.0372 margin=75.2%
+minimum_total_calls=2 3 3
+```
+
+算例用 Decimal 从十进制字符串构造比例，按四位小数、半偶舍入展示金额，比较条件使用未舍入值。额外测试写倍率一点九、读倍率零点一：两次总调用成本恰好等于普通输入，第三次才严格回本，避免浮点误差改变边界。
+
+算例只证明给定价格和完整复用假设下的账本，未验证任何模型价格、真实毛利或生产节省。部分读取、并发多次冷写和 TTL 过期会改变结果；人工运维、检索与工具成本不在此公式中，应在完整预算里补齐。
 
 ## 多租户、流式与监控口径
 
-缓存按组织或工作区隔离，不按终端租户划分。Anthropic 的 Claude API 还按 workspace 隔离，Bedrock 和 Google Cloud 托管版按组织隔离，Gemini 按项目隔离。跨租户共享前缀能省钱，要求隔离就按租户拆 workspace 或 project。租户 ID、用户信息放在断点之后，公共部分仍能共享，放到系统提示里就变成每个租户各存一份。OpenAI 的 `prompt_cache_key` 用稳定值把请求路由到同一缓存分组，不要每请求随机生成。
+公共手册本来允许共享时，可以将公共前缀与私有后缀分开。租户编号挪到后面只改变匹配位置，不提供权限隔离。私有文档、租户工具 schema 和敏感历史不能因追求命中而进入共享前缀，缓存键也不能替代每次授权。
 
-流式接口的 usage 通常在首包或最后一包里。Claude 的 `cache_read_input_tokens` 和 `cache_creation_input_tokens` 在 `message_start` 事件里，`input_tokens` 只算最后一个断点之后的未命中部分，总输入要自己把三项相加；OpenAI Chat Completions 要打开 `stream_options.include_usage`，usage 在末尾的空 choices chunk；Responses 和 Gemini Interactions 在完成事件里给出总用量。取消流时服务端可能已生成部分输出，本地日志拿不到用量，对账以平台账单为准。
+平台隔离范围与应用租户范围分别验证，不能默认组织、项目或工作区等于终端租户。明确谁能读取缓存、数据留存多久以及能否符合删除要求；不满足敏感数据政策时停止缓存复用，普通请求同样需要符合数据处理规则。
 
-入库前把各家字段归一到读、写、未命中三个数：OpenAI 读 `input_tokens_details` 或 `prompt_tokens_details` 里的 cached_tokens 和 cache_write_tokens，Gemini 读 total_cached_tokens 和 total_input_tokens，DeepSeek 用 prompt_cache_hit_tokens 与 prompt_cache_miss_tokens；按 token 加权统计命中率，再按模型、版本和租户聚合读/写比、TTFT 与单次成本。
+用量适配层按接口分别映射。存在独立读、写与未缓存计数时可相加；总输入已包含缓存部分的接口不能再重复相加。按 token 加权统计命中率，请求命中过一小段与完整读取长前缀的经济效果不同。
 
-前缀缓存也有不划算的流量：一次性请求、短于最低门槛的提示、输入短而输出长的任务，以及前缀每轮都变的对话。上线前先发一次，等响应开始后用相同前缀再发一次，在 usage 里确认第二次出现非零缓存读取 token，再把这个比例接进日常看板；命中率突然跌到零时，先 diff 渲染后的完整请求，比怀疑服务端更可靠。
+流式取消可能拿不到完整用量，标为未知并与账单对账，不能填零。TTFT、输出长度与完整请求延迟分别记录，离线前缀相同不保证远端更快。突降时检查模板版本、渲染摘要、读取与写入计数，避免以未经验证的供应商默认值解释故障。
 
 ## 参考文档
 

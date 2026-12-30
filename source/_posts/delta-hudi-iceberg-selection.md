@@ -18,30 +18,44 @@ cover: /img/covers/delta-hudi-iceberg-selection.svg
 
 ## 三者如何记录“哪些文件属于这张表”
 
-**Delta Lake** 的核心是表根目录下的 `_delta_log` 事务日志。每次提交生成一个按顺序编号的 JSON 文件，记录本次新增（add）和删除（remove）了哪些数据文件以及 schema、分区等元信息；默认每 10 次提交生成一个 Parquet 格式的 checkpoint，并把最新 checkpoint 的位置写到 `_last_checkpoint`。读表时从最近的 checkpoint 往后重放日志就能得到某个版本的快照，时间旅行据此实现。并发控制依赖乐观并发：写入方先读最新版本、准备提交、原子地写入下一个版本号文件；在 HDFS 上靠 rename 的原子性，在 S3 这类对象存储上需要依赖对象存储的强一致 put 或额外的日志存储来协调多写入方。日常维护靠 `OPTIMIZE` 合并小文件、`ZORDER` 调整数据聚簇、`VACUUM` 清理过期文件（默认保留 7 天）。
+**Delta Lake** 的核心是表根目录下的 `_delta_log` 事务日志。每次提交生成一个按顺序编号的 JSON 文件，记录本次新增（add）和删除（remove）了哪些数据文件以及 schema、分区等元信息；默认每 10 次提交生成一个 Parquet 格式的 checkpoint，并把最新 checkpoint 的位置写到 `_last_checkpoint`。
 
-**Apache Hudi** 用一条时间线（timeline）管理操作，元数据目录下有 commit、deltacommit、compaction、clean 等 instant 文件，每个 instant 有 requested、inflight、completed 几个状态。Hudi 最突出的能力是更新和索引：它内置 Bloom Filter、Simple、HBase 等索引（也支持自定义索引）快速定位记录所在文件，支持写时复制（COW）和读时合并（MOR）两种表类型。COW 更新时重写整个基础文件，读性能好；MOR 把更新写进 delta log 文件，后台再异步 compaction 合并成新的基础文件，写放大更小，适合近实时写入。Hudi 还提供 incremental query，通过 `hoodie.datasource.query.type=incremental` 和起止 instant time 只拉取某个时间点之后变化的记录，很适合做 ODS 到 DWD 的增量加工。表服务（compaction、clean、归档）是 Hudi 运维的重点：异步 compaction 做不好，MOR 的读延迟会越来越差；cleaner 忘了配，旧文件会一直堆在存储上。
+读表时从最近的 checkpoint 往后重放日志就能得到某个版本的快照，时间旅行据此实现。并发控制依赖乐观并发：写入方先读最新版本、准备提交、原子地写入下一个版本号文件；在 HDFS 上靠 rename 的原子性，在 S3 这类对象存储上需要依赖对象存储的强一致 put 或额外的日志存储来协调多写入方。日常维护靠 `OPTIMIZE` 合并小文件、`ZORDER` 调整数据聚簇、`VACUUM` 清理过期文件（默认保留 7 天）。
 
-**Apache Iceberg** 采用三层元数据：`metadata.json` 记录表结构、分区规范和当前快照；manifest list 列出本次快照涉及的 manifest 文件；manifest 文件里记录了每个数据文件的路径、分区值和列级统计信息（min/max、null 数）。查询时通过 manifest 上的统计直接裁剪文件，不必打开数据文件。Iceberg 的分区由表定义中的 transform 推导，支持隐藏分区，比如按 `days(event_time)` 分区，查询直接写 `event_time >= ...` 就能裁剪，不需要在查询里显式引用分区列；分区可以在表生命周期内演化，旧数据仍按旧规范读取。V2 规范支持行级删除文件，位置删除适合记录 id 已知的删除，等值删除按主键匹配，Flink 流式 upsert 就是靠等值删除实现的：表要声明主键并设置 `write.upsert.enabled=true`，写时产生删除文件，读时合并。它把计算引擎和表格式解耦，Spark、Flink、Trino、Presto、Hive 都能通过对应连接器读写，Catalog 则决定了并发提交怎么协调。
+**Apache Hudi** 用一条时间线（timeline）管理操作，元数据目录下有 commit、deltacommit、compaction、clean 等 instant 文件，每个 instant 有 requested、inflight、completed 几个状态。
+
+Hudi 最突出的能力是更新和索引：它内置 Bloom Filter、Simple、HBase 等索引（也支持自定义索引）快速定位记录所在文件，支持写时复制（COW）和读时合并（MOR）两种表类型。COW 更新时重写整个基础文件，读性能好；MOR 把更新写进 delta log 文件，后台再异步 compaction 合并成新的基础文件，写放大更小，适合近实时写入。
+
+Hudi 还提供 incremental query，通过 `hoodie.datasource.query.type=incremental` 和起止 instant time 只拉取某个时间点之后变化的记录，很适合做 ODS 到 DWD 的增量加工。表服务（compaction、clean、归档）是 Hudi 运维的重点：异步 compaction 做不好，MOR 的读延迟会越来越差；cleaner 忘了配，旧文件会一直堆在存储上。
+
+**Apache Iceberg** 采用三层元数据：`metadata.json` 记录表结构、分区规范和当前快照；manifest list 列出本次快照涉及的 manifest 文件；manifest 文件里记录了每个数据文件的路径、分区值和列级统计信息（min/max、null 数）。查询时通过 manifest 上的统计直接裁剪文件，不必打开数据文件。
+
+Iceberg 的分区由表定义中的 transform 推导，支持隐藏分区，比如按 `days(event_time)` 分区，查询直接写 `event_time >= ...` 就能裁剪，不需要在查询里显式引用分区列；分区可以在表生命周期内演化，旧数据仍按旧规范读取。
+
+V2 规范支持行级删除文件，位置删除适合记录 id 已知的删除，等值删除按主键匹配，Flink 流式 upsert 就是靠等值删除实现的：表要声明主键并设置 `write.upsert.enabled=true`，写时产生删除文件，读时合并。它把计算引擎和表格式解耦，Spark、Flink、Trino、Presto、Hive 都能通过对应连接器读写，Catalog 则决定了并发提交怎么协调。
 
 ## 三种表格式的核心差异
 
 | 维度 | Delta Lake | Apache Hudi | Apache Iceberg |
 | --- | --- | --- | --- |
 | 元数据组织 | JSON 事务日志 + Parquet checkpoint | 时间线 instant + 可选元数据表 | metadata + manifest list + manifest |
-| Upsert 与索引 | 依赖文件级裁剪，需要 merge 逻辑 | 内置多种索引，upsert 最成熟 | 依赖 join 或删除文件，更新开销较高 |
+| Upsert 与索引 | 依赖文件级裁剪，需要 merge 逻辑 | 内置多种索引，用于 upsert 定位 | 依赖 join 或删除文件，更新开销较高 |
 | 流式写入 | Spark Structured Streaming 为主 | Spark、Flink 集成早 | Flink 1.16/1.17 写入已可用，但配置项多 |
-| 多引擎查询 | 以 Spark 为主，其他引擎支持较弱 | Spark、Presto/Trino 通过 Hive 或原生 Hudi 连接器（主要支持 COW 快照和 MOR 的 read-optimized 读） | 引擎中立性最好，Trino/Presto 体验好 |
+| 多引擎查询 | 以 Spark 为主，其他引擎支持较弱 | Spark、Presto/Trino 通过 Hive 或原生 Hudi 连接器（主要支持 COW 快照和 MOR 的 read-optimized 读） | 支持多引擎连接器，需核对 Trino/Presto 兼容性 |
 | 分区演化 | 支持，能力逐步完善 | 支持变更，但历史路径处理需谨慎 | 原生的分区演化与隐藏分区 |
 | 典型运维负担 | OPTIMIZE、VACUUM、日志清理 | compaction、clean、归档与索引维护 | 小文件重写、manifest 合并、快照过期 |
 
 ## 中小团队怎么选
 
-如果团队的技术栈主要是 Spark 批处理，偶尔有从 MySQL 同步过来的 CDC 数据需要 upsert，并且已经有 HDFS 或对象存储，**Hudi 的接入成本往往最低**。它的写入工具封装完整，MOR 表配合 Flink 或 Spark Streaming 可以做到分钟级可见；incremental query 让下游不必每次全量扫分区。代价是要有人盯着 compaction 和 clean，表类型、索引类型、字段配置组合多，第一次接入容易配错；Flink 和 Spark 的版本支持矩阵也要和集群版本对齐。
+Spark 批处理为主、同时需要从 MySQL 接收 CDC upsert 的团队，可评估 Hudi 的写入工具与现有 HDFS 或对象存储配置。MOR 表配合 Flink 或 Spark Streaming 可以做到分钟级可见；incremental query 可让下游只读取变更记录，减少反复全量扫描分区。
 
-如果团队有多个查询引擎，比如 Flink 入湖、Spark 做加工、Trino 给 BI 做即席查询，**Iceberg 更合适**。它最大的价值是引擎中立和隐藏分区：同一个表被不同引擎读取不会因为分区写法不一致而扫全表，分区演化也不需要重写历史文件。代价是写入侧对并发提交依赖 Catalog 的原子性，Hive Catalog 下并发写要谨慎，REST Catalog 或多写入协调方案要提前选好；Flink 写入的参数和 checkpoint 设计需要花时间调，小文件也需要定期用 `rewrite_data_files` 合并。读多写少、更新不频繁的表，用 COW 模式或定期 compaction 的 MOR 模式会比长期挂着等值删除文件更好查。
+代价是要有人盯着 compaction 和 clean，表类型、索引类型、字段配置组合多，第一次接入容易配错；Flink 和 Spark 的版本支持矩阵也要和集群版本对齐。
 
-如果已经重度使用 Spark、希望改动最少，**Delta Lake 是最顺滑的选择**。日志模型简单，时间旅行和 `OPTIMIZE`、`ZORDER` 的体验成熟，文档和社区示例大多围绕 Spark。短板是跨引擎能力相对弱一些，如果后续要接 Trino 做交互查询，需要验证连接器对当前版本表协议的支持程度，尤其是 schema 变更后的表。
+多个查询引擎协同时，例如 Flink 入湖、Spark 加工、Trino 提供 BI 即席查询，可重点评估 Iceberg 的引擎适配和隐藏分区。不同引擎读取同一表时需核对分区裁剪行为；分区演化保留历史文件按旧规范读取。
+
+代价是写入侧对并发提交依赖 Catalog 的原子性，Hive Catalog 下并发写要谨慎，REST Catalog 或多写入协调方案要提前选好；Flink 写入的参数和 checkpoint 设计需要花时间调，小文件也需要定期用 `rewrite_data_files` 合并。读多写少、更新不频繁的表，用 COW 模式或定期 compaction 的 MOR 模式会比长期挂着等值删除文件更好查。
+
+重度使用 Spark、希望复用现有建表与查询流程时，可评估 Delta Lake。其日志模型、时间旅行以及 `OPTIMIZE`、`ZORDER` 的相关文档和社区示例主要围绕 Spark。后续接入 Trino 做交互查询时，需验证连接器对当前表协议和 schema 变更的支持。
 
 ```scala
 // Iceberg：按天分区建表，再用存储过程合并小文件

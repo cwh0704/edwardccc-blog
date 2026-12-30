@@ -18,9 +18,13 @@ cover: /img/covers/hbase-rowkey-region-split.svg
 
 HBase 的数据模型是一张稀疏、多版本、按 RowKey 字典序排序的分布式表。行由 RowKey 唯一确定，列属于某个列族（Column Family），列族下可以有任意多个列限定符（Qualifier），每个单元格保存值和时间戳。建立索引和物理存储依靠的只有两级：RowKey 和列族，列限定符在列族内部按前缀组织。
 
-底层存储借鉴 LSM-Tree。写入先追加到 WAL（Write-Ahead Log），再写入内存中的 MemStore，默认 WAL 同步完成后才向客户端返回；MemStore 大小超过 `hbase.hregion.memstore.flush.size`（默认 128MB）后刷写成不可变的 HFile。如果整个 RegionServer 的 MemStore 占用超过 `hbase.regionserver.global.memstore.size`（默认约为堆的 0.4），刷写跟不上时写入会被阻塞，这时的写慢通常与磁盘无关，瓶颈在内存压力。
+底层存储借鉴 LSM-Tree。写入先追加到 WAL（Write-Ahead Log），再写入内存中的 MemStore，默认 WAL 同步完成后才向客户端返回；MemStore 大小超过 `hbase.hregion.memstore.flush.size`（默认 128MB）后刷写成不可变的 HFile。
 
-读取需要先查 MemStore，再经过 BlockCache 和磁盘上的若干 HFile。磁盘上的文件不可变，更新和删除都是追加新版本或墓碑标记（tombstone），读取时合并多版本，删除标记和过期版本要等 compaction 才真正释放。某个 Store 下的 HFile 数量达到 `hbase.hstore.compactionThreshold`（默认 3）时会触发 minor compaction，把部分小文件合并成大文件；major compaction 则把一个 Region 的所有 HFile 合成一个，同时清理墓碑、过期版本和 TTL 数据。
+如果整个 RegionServer 的 MemStore 占用超过 `hbase.regionserver.global.memstore.size`（默认约为堆的 0.4），刷写跟不上时写入会被阻塞，这时的写慢通常与磁盘无关，瓶颈在内存压力。
+
+读取需要先查 MemStore，再经过 BlockCache 和磁盘上的若干 HFile。磁盘上的文件不可变，更新和删除都是追加新版本或墓碑标记（tombstone），读取时合并多版本，删除标记和过期版本要等 compaction 才真正释放。
+
+某个 Store 下的 HFile 数量达到 `hbase.hstore.compactionThreshold`（默认 3）时会触发 minor compaction，把部分小文件合并成大文件。major compaction 同样以 Store 为单位，将该列族的 HFile 合成一个 StoreFile，并按保留规则清理墓碑、过期版本和 TTL 数据；不同列族不会合成同一个文件。
 
 写放大主要来自 WAL 和反复 compaction，读放大来自 HFile 数量和版本合并，Bloom Filter 与 BlockCache 在读路径上兜底。遇到吞吐上不去或者延迟抖动，可以先把现象归到这几类里再往下查。
 
@@ -28,11 +32,15 @@ HBase 的数据模型是一张稀疏、多版本、按 RowKey 字典序排序的
 
 表按 RowKey 范围水平切分成 Region，一个 Region 同一时刻只由一个 RegionServer 负责。新表默认只有一个 Region，所有写入先落在它上面，数据增长后由分裂策略决定何时拆成两个。
 
-HBase 2.x 默认的分裂策略是 `SteppingSplitPolicy`：当这张表在该 RegionServer 上只有 1 个 Region 时，阈值是 `2 × hbase.hregion.memstore.flush.size`（默认 256MB），其余情况按 `hbase.hregion.max.filesize`（默认 10GB）判断。HBase 1.x 默认的 `IncreasingToUpperBoundRegionSplitPolicy` 会按本机同表 Region 数量动态放大阈值。两种策略都意味着第一次分裂远早于 10GB，表会在数据量还不大时就开始铺开。
+HBase 2.x 默认的分裂策略是 `SteppingSplitPolicy`：当这张表在该 RegionServer 上只有 1 个 Region 时，阈值是 `2 × hbase.hregion.memstore.flush.size`（默认 256MB），其余情况按 `hbase.hregion.max.filesize`（默认 10GB）判断。
 
-分裂点不按行数取中位数，而是从最大 StoreFile 的块索引中点附近选一个 RowKey。分裂本身不复制数据：子 Region 生成 Reference 文件指向父 HFile 的上半段或下半段，等后台 compaction 重写这些文件后子 Region 才真正独立，在此之前它不能再分裂。分裂期间 Region 在 `hbase:meta` 里处于 SPLITTING 等过渡状态，落到它上面的请求会收到 `NotServingRegionException`，客户端重试即可。
+HBase 1.x 默认的 `IncreasingToUpperBoundRegionSplitPolicy` 会按本机同表 Region 数量动态放大阈值。两种策略都意味着第一次分裂远早于 10GB，表会在数据量还不大时就开始铺开。
 
-默认单 Region 起步对写入并不友好，生产表通常在建表时做预分区：按 RowKey 前缀分布生成 `splitKeys`，一次建出多个 Region。切分点要和盐值设计对齐。盐值是两位十六进制时，按 `00-0f`、`10-1f` 一直到 `f0-ff` 划成 16 段，别随手切 10 份。
+分裂点不按行数取中位数，而是从最大 StoreFile 的块索引中点附近选一个 RowKey。分裂本身不复制数据：子 Region 生成 Reference 文件指向父 HFile 的上半段或下半段，等后台 compaction 重写这些文件后子 Region 才真正独立，在此之前它不能再分裂。
+
+分裂期间 Region 在 `hbase:meta` 里处于 SPLITTING 等过渡状态，落到它上面的请求会收到 `NotServingRegionException`，客户端重试即可。
+
+默认单 Region 起步对写入并不友好，生产表通常在建表时做预分区：按 RowKey 前缀分布生成 `splitKeys`，一次建出多个 Region。切分点要和盐值设计对齐。盐值是两位十六进制时，按 `00-0f`、`10-1f` 一直到 `f0-ff` 划成 16 段；切分边界需要对应盐值范围，不能随意切成 10 份。
 
 ## RowKey 设计原则
 
@@ -40,7 +48,9 @@ HBase 2.x 默认的分裂策略是 `SteppingSplitPolicy`：当这张表在该 Re
 
 长度同样需要控制。RowKey 会出现在每个单元格的 key 里，也会被每一级索引重复引用，过长的 RowKey 会放大存储和缓存占用。能用二进制定长编码就不要拼长字符串，比如时间戳用 8 字节 long、店铺 ID 用 4 字节 int；确实要用字符串，也应保持定长，避免前缀比较时出现长度歧义。
 
-字段顺序跟查询模式走。RowKey 靠前的字段决定范围扫描的效率。查询“某用户最近 N 天的事件”时，可以设计成 `salt + userId + reverseTimestamp + orderId`，同一用户的记录在物理上连续，时间用 `Long.MAX_VALUE - ts` 反转后变成倒序。盐值由 userId 计算得出，查询时先算出盐值就能直接用前缀扫描；如果查询需要跨所有用户按时间范围扫描，就得对每个盐桶分别发起扫描再合并，代价明显上升，这一点在设计时就要接受。
+字段顺序跟查询模式走。RowKey 靠前的字段决定范围扫描的效率。查询“某用户最近 N 天的事件”时，可以设计成 `salt + userId + reverseTimestamp + orderId`，同一用户的记录在物理上连续，时间用 `Long.MAX_VALUE - ts` 反转后变成倒序。
+
+盐值由 userId 计算得出，查询时先算出盐值就能直接用前缀扫描；如果查询需要跨所有用户按时间范围扫描，就得对每个盐桶分别发起扫描再合并，代价明显上升，这一点在设计时就要接受。
 
 热点不只出现在写入侧。某个大客户 ID 可能被高频查询，除了把盐值作为前缀，也可以把热点 key 拆成多个带后缀的行，比如 `shopA#0` 到 `shopA#3`，写入和读取时按后缀分散，查询时并发读多个后缀再合并。读写复杂度都会上升，只适合确有热点的大 key。
 
@@ -100,7 +110,7 @@ major compaction 会放大 IO。生产上通常关闭自动 major（`hbase.hregi
 
 批量写入用 `BufferedMutator`。高吞吐写入不要每行一个同步 `Put`，用 `BufferedMutator` 或批量 `put`，调整 `hbase.client.write.buffer`（默认 2MB 左右）和重试策略；Region 分裂、迁移时出现 `NotServingRegionException` 属于正常现象，客户端需要退避重试。
 
-HBase 的写入上限取决于数据在 Region 间和机器间的均匀程度，RowKey 是唯一能在写入前决定分布的地方。建表后可以到 `hbase:meta` 核对各 Region 落在哪些 RegionServer 上，再用实际写入的前缀分布对照预分区的切分点，比上线后再改 split policy 省事。
+HBase 的写入上限取决于数据在 Region 间和机器间的均匀程度，RowKey 是唯一能在写入前决定分布的地方。建表后可以到 `hbase:meta` 核对各 Region 对应的 RegionServer，再用实际写入的前缀分布检查预分区切分点是否对齐，减少上线后调整 split policy 的需要。
 
 ## 参考文档
 

@@ -20,7 +20,9 @@ Spring Boot 3.0.1 要求最低运行环境为 Java 17，底层同步跨大版本
 
 跨度太大直接从 2.5/2.6 跳到 3.0 风险偏高，稳妥路线是先升到最新的 Spring Boot 2.7.x，把编译期废弃警告与配置迁移提示全部清零；权限模块复杂的服务还可以先在 2.7 下单独把 Spring Security 升到 5.8，按官方过渡期 API 改完再切入 6.0。
 
-配置属性层面，升级期可以临时引入 `org.springframework.boot:spring-boot-properties-migrator` 依赖，在本地启动时让它自动扫描并打印已废弃或已改名的配置键。常见变动包括 `spring.redis.*` 迁至 `spring.data.redis.*`、`spring.flyway.*` 部分开关调整以及监控指标属性收拢。将所有配置修正完毕后，务必在打包上线前移除该临时依赖，避免运行期保留无谓的属性拦截开销。
+配置属性层面，升级期可以临时引入 `org.springframework.boot:spring-boot-properties-migrator` 依赖，在本地启动时让它自动扫描并打印已废弃或已改名的配置键。常见变动包括 `spring.redis.*` 迁至 `spring.data.redis.*`、`spring.flyway.*` 部分开关调整以及监控指标属性收拢。
+
+将所有配置修正完毕后，务必在打包上线前移除该临时依赖，避免运行期保留无谓的属性拦截开销。
 
 外部依赖要逐项确认 Jakarta 适配版本：Spring Cloud 对应 2022.0.x（Kilburn）；接口文档组件 Springfox 已不再跟进 `jakarta.*`，需要替换为 `springdoc-openapi-starter-webmvc-ui` 2.0.x。
 
@@ -83,7 +85,8 @@ public class TraceFilter extends OncePerRequestFilter {
 
 ### 传递依赖残留 javax 的定位方式
 
-即使业务代码里已经找不到一行 `import javax.servlet`，编译也能顺利通过，启动阶段依然可能因为某个二方 SDK 或旧版日志/校验组件内部引用了 `javax.servlet.Filter` 或 `javax.validation.ConstraintViolation`，导致运行时报 `NoClassDefFoundError: javax/servlet/http/HttpServletRequest` 或 `BeanCreationException`。
+即使业务代码里已经找不到一行 `import javax.servlet`，编译也能顺利通过，启动阶段依然可能因为某个二方 SDK 或旧版日志/校验组件内部引用了 `javax.servlet.Filter` 或 `javax.validation.ConstraintViolation`，
+导致运行时报 `NoClassDefFoundError: javax/servlet/http/HttpServletRequest` 或 `BeanCreationException`。
 
 排查这类残留依赖可以直接用 Maven 过滤出依赖树中的全部 `javax` 坐标：
 
@@ -178,7 +181,7 @@ public class JsonMapUserType implements UserType<Map<String, Object>> {
 
 ### HQL 严格类型检查与方言自动探测
 
-Hibernate 6 启用了全新的 SQM（Semantic Query Model）解析器，对 HQL/JPQL 中的隐式类型转换不再宽容。在 Hibernate 5 里能糊弄过去的写法，升级后会在启动或查询期直接报错：
+Hibernate 6 使用 SQM（Semantic Query Model）解析 HQL/JPQL，并收紧隐式类型转换。部分 Hibernate 5 可接受的表达式，在升级后会于启动或查询阶段报错：
 
 ```text
 -- 历史 HQL（u.id 为 Long，却和字符串字面量比较）
@@ -292,7 +295,7 @@ Positive matches:
       - @ConditionalOnClass found required class 'com.example.starter.audit.AuditClient' (OnClassCondition)
 ```
 
-如果报告的 Positive、Negative 和 Unconditional 列表里都搜不到该类，八成说明依赖 jar 里的配置还留在旧 `spring.factories` 中，压根没有进入加载流程。
+报告的 Positive、Negative 和 Unconditional 列表都未出现该类时，应检查依赖 jar 中的登记文件，确认配置是否仍只写在旧 `spring.factories` 中，并核对它是否进入加载流程。
 
 ### Security 6 与尾斜杠路由变化
 
@@ -334,7 +337,7 @@ Spring MVC 6 默认关闭了尾斜杠匹配，原本 `/orders` 与 `/orders/` �
 | JPA / Hibernate 6 | 核对主键策略、自定义 `UserType` 与 HQL 参数类型 | 新增写库序列无报错、复杂查询与分页 SQL 结果一致 |
 | 可观测性 | 替换 Sleuth、配齐 `logging.pattern.level` | 日志出现 `traceId`/`spanId`、`/actuator/prometheus` 指标不断流 |
 
-至于 Spring Boot 3 带来的 AOT 与 GraalVM 22.3+ 原生镜像支持，2023 年初仍有不少三方库缺少完整反射可达性元数据，常规业务服务不必把原生编译绑进这次大版本迁移里，先把 JVM 模式下的升级稳稳跑通再单独评估更划算。
+Spring Boot 3 的 AOT 与 GraalVM 22.3+ 原生镜像支持，可以独立于框架迁移评估。2023 年初，部分第三方库仍缺少完整反射可达性元数据；常规业务服务可先完成 JVM 模式回归，再验证原生编译的依赖适配与运行结果。
 
 ## 参考文档
 

@@ -10,113 +10,128 @@ tags:
 cover: /img/covers/mysql-explain-analyze.svg
 ---
 
-普通 `EXPLAIN` 给出的 rows 和 cost 都是优化器估算值，慢查询排查最难受的地方就在这里：估算说只扫 100 行，实际可能扫了 10 万行；优化器认为走索引更便宜，结果每个循环都得回表。MySQL 8.0.18 引入的 `EXPLAIN ANALYZE` 会真正执行语句，把每一层算子的估算值和实际值并排打印出来。
-
-在示例订单表上，普通 `EXPLAIN` 可能显示走了联合索引、预估几百行，`EXPLAIN ANALYZE` 却显示内层循环执行了十几万次。问题往往不在索引是否存在，而在两列相关性让优化器把过滤率算错了。
+普通执行计划中的扫描行数来自估算，不能确认某个内层查找实际重复了多少次。MySQL 八点零的执行分析会运行读取语句，记录迭代器的产出和耗时。排查重点是找出估算偏差开始出现的位置，再判断它是否放大了回表、排序或连接成本，避免只盯最终耗时。
 
 <!-- more -->
 
-## 估算值与真实值并排
+## 迭代器计数与时间口径
 
-`EXPLAIN ANALYZE` 只支持 TREE 格式，不能和 `FORMAT=JSON` 或 `FORMAT=TRADITIONAL` 同时使用；MySQL 8.0.21 起可以显式写 `FORMAT=TREE`。先在本地准备两张表和一点数据：
+执行分析从八点零点十八开始提供，使用树形格式；八点零点二十一允许显式指定该格式。查询不向客户端返回业务结果，但会真实执行读取路径。带聚合、排序或昂贵函数的语句仍然会消耗资源，执行分析不能代替执行前的代价评估。
+
+每个迭代器包含估算行数、实际产出行数和循环次数。循环多次时，实际行数是每次循环的平均产出，总产出近似等于平均行数乘循环数。过滤节点的产出小，不代表它读取的行数小，要继续检查它的子节点。未执行的分支与执行过但没有结果的分支也应区分。
+
+### 节点耗时不能直接相加
+
+实际时间的前一个值是首次返回行的时间，后一个值是完成该迭代器的时间，单位为毫秒。循环多次时按循环平均，节点耗时包含子迭代器，不包含父迭代器。把所有节点时间相加会重复计算，乘循环数也只能帮助观察重复工作，不能当成独立的墙钟总耗时。
+
+平均行数出现小数是正常现象，表示不同循环产出不一致。显示值经过舍入后，再乘循环次数可能与精确结果略有差异，应结合独立计数核对。只比较输出行数会遗漏被过滤的候选，连接内层的查找节点和过滤节点需要成对阅读。
+
+部分迭代器没有完整的代价估算，缺少某个成本值不能解释为没有成本。优化器的代价单位也不等于毫秒，不能将估算数字直接除以实测时间计算“准确率”。更有用的比较是数量级偏差是否改变访问路径，以及偏差从哪个输入阶段开始。
+
+执行分析还会增加计时与计数开销，短查询的微小时间差不适合据此排名。不同参数可能触发完全不同的分布，应至少覆盖稀少值、常见值和边界日期，保留计划形态与计数，再用独立请求观察实际延迟。
+
+父节点等待子节点输出，排序等阻塞节点还可能在首行之前处理大量输入。应同时观察首行时间、完成时间和输入行数。首次执行的缓存未命中会增加读取成本，连续执行的比较要保持参数和环境一致，不能把缓存变热误认为结构改进。
+
+| 字段 | 可用来判断 | 常见误读 |
+| --- | --- | --- |
+| 估算行数 | 优化器选择的依据 | 当成真实扫描量 |
+| 实际行数 | 单次循环产出 | 当成整个节点累计量 |
+| 循环次数 | 内层重复工作 | 只看单次耗时忽略重复 |
+| 完成时间 | 含子节点的执行成本 | 跨节点求和得到总耗时 |
+
+## 用两次连接循环校验计数
+
+实验使用空白本地 MySQL 八点零点三十二实例，新建专用库并在末尾清理。两名二级用户各关联不同数量的订单，最终有三笔符合状态条件。固定连接顺序和索引提示，仅用于展示循环计数，不把这条强制路径作为业务优化建议。
 
 ```sql
+CREATE DATABASE lab_analyze_2023;
+USE lab_analyze_2023;
+CREATE TABLE t_user (
+  id BIGINT PRIMARY KEY, level TINYINT NOT NULL
+) ENGINE=InnoDB;
 CREATE TABLE t_order (
-  id BIGINT NOT NULL AUTO_INCREMENT,
+  id BIGINT PRIMARY KEY,
   user_id BIGINT NOT NULL,
   status TINYINT NOT NULL,
   created_at DATETIME NOT NULL,
   amount DECIMAL(10,2) NOT NULL,
-  PRIMARY KEY (id),
-  KEY idx_status_created (status, created_at),
-  KEY idx_user (user_id)
+  KEY idx_user (user_id),
+  KEY idx_status_created (status, created_at)
 ) ENGINE=InnoDB;
-
-CREATE TABLE t_user (
-  id BIGINT NOT NULL AUTO_INCREMENT,
-  level TINYINT NOT NULL,
-  PRIMARY KEY (id)
-) ENGINE=InnoDB;
-
+INSERT INTO t_user VALUES (1,2),(2,1),(3,2);
+INSERT INTO t_order VALUES
+  (1,1,1,'2023-02-01',10),(2,1,1,'2023-02-02',20),
+  (3,1,0,'2023-02-03',30),(4,2,1,'2023-02-01',40),
+  (5,3,1,'2023-02-01',50),(6,3,0,'2023-02-02',60);
+ANALYZE TABLE t_user, t_order;
 EXPLAIN ANALYZE
-SELECT o.id, o.user_id, o.amount
-FROM t_order o
-JOIN t_user u ON u.id = o.user_id
-WHERE o.status = 1
-  AND o.created_at >= '2023-01-01'
-  AND u.level = 2;
+SELECT o.id, o.amount
+FROM t_user u STRAIGHT_JOIN t_order o FORCE INDEX (idx_user)
+  ON o.user_id = u.id
+WHERE u.level = 2 AND o.status = 1;
+SELECT COUNT(*) AS lookup_total, SUM(o.status = 1) AS matched_total
+FROM t_user u JOIN t_order o ON o.user_id = u.id WHERE u.level = 2;
+SELECT o.id, o.amount
+FROM t_user u JOIN t_order o ON o.user_id = u.id
+WHERE u.level = 2 AND o.status = 1 ORDER BY o.id;
+ANALYZE TABLE t_order UPDATE HISTOGRAM ON amount WITH 4 BUCKETS;
+SELECT COLUMN_NAME,
+       JSON_UNQUOTE(JSON_EXTRACT(HISTOGRAM, '$."histogram-type"')) AS histogram_type,
+       JSON_LENGTH(JSON_EXTRACT(HISTOGRAM, '$.buckets')) AS buckets
+FROM information_schema.COLUMN_STATISTICS
+WHERE SCHEMA_NAME = 'lab_analyze_2023' AND TABLE_NAME = 't_order';
+ANALYZE TABLE t_order DROP HISTOGRAM ON amount;
+DROP DATABASE lab_analyze_2023;
 ```
 
-输出形如：
+本地测试环境实际输出摘录，计划只保留节点行数与循环，完整计划另存实验记录：
 
 ```text
--> Nested loop inner join  (cost=1890.5 rows=420) (actual time=0.412..186.331 rows=118 loops=1)
-    -> Filter: (u.level = 2)  (cost=621.7 rows=622) (actual time=0.196..4.882 rows=156 loops=1)
-        -> Table scan on u  (cost=621.7 rows=6220) (actual time=0.031..2.105 rows=6220 loops=1)
-    -> Filter: ((o.status = 1) and (o.created_at >= '2023-01-01'))  (cost=4.87 rows=0.76) (actual time=0.010..1.169 rows=0.76 loops=156)
-        -> Index lookup on o using idx_user (user_id=u.id)  (cost=1.42 rows=1.1) (actual time=0.008..1.162 rows=1 loops=156)
+lookup_total  matched_total
+5             3
+id  amount
+1   10.00
+2   20.00
+5   50.00
+COLUMN_NAME  histogram_type  buckets
+amount       equi-height    4
+外层用户过滤：rows=2，loops=1
+内层 idx_user 查找：rows=2，loops=2
+内层状态过滤：rows=2，loops=2
+连接结果：rows=3，loops=1
 ```
 
-读的时候抓四个点：
+独立计数确认查找累计取得五笔订单，状态过滤后剩三笔。理论平均分别为二点五和一点五，本次版本的树形输出按整数显示，两者均为二。直接用显示值乘两次循环会得到四，不能还原精确总量；平均值的语义与显示精度需要分别理解。
 
-1. 每个节点前面的 `cost=... rows=...` 是优化器的估算，后面的 `(actual time=... rows=... loops=...)` 是真实执行结果。两组数字差一个数量级，就说明统计信息或代价模型失真。
-2. `actual time` 是第一个匹配行到最后一个匹配行的时间，单位毫秒；对 `loops > 1` 的节点，`actual time` 和 `actual rows` 报的都是单次循环的平均值，想看总耗时要把 `actual time` 乘以 `loops`（总行数同理）。
-3. 从最内层、`rows` 最大或 `loops` 最多的节点开始看，它们通常是扫描量的来源。像上面内层索引查找执行了 156 次，每次约 1.16ms，累计约 180ms，和整个 join 的 186ms 基本对上，耗时大头就在这。
-4. 节点根本没执行时会直接显示 `(never executed)`，而不是 `rows=0`；`rows=0` 且 `loops > 0` 表示执行过但没有产出。不要被节点数量迷惑，先找真正跑了大量循环的分支。
+计划中的代价和毫秒数不作为性能结论。实验数据目录位于临时内存文件系统，六行数据不能证明大表会选择同样路径，也不能检验磁盘冷读。保留完整输出与独立计数，可以验证循环关系，同时避免把舍入误差误判成查询漏行。
 
-`EXPLAIN ANALYZE` 只返回计划，不把查询结果返回给客户端，但读取路径和行数统计是真实发生的。MySQL 8.0.20 起支持用 `KILL QUERY` 或 Ctrl-C 中止执行，跑之前要心里有数。
+## 统计信息与直方图的分工
 
-## 统计信息失真与直方图
+InnoDB 持久化统计按索引前缀记录基数，采样页数会影响稳定性。大量修改、数据倾斜和列间相关性都可能造成估算偏差，但不能仅看到偏差就断定采样不足。需要先核对实际参数分布，区分某个罕见值、局部时间段和多列联合条件的影响。
 
-优化器选错索引，十有八九和数据分布有关。InnoDB 的统计信息默认持久化（`innodb_stats_persistent=ON`），只维护索引前缀的 cardinality（如 `n_diff_pfx01`、`n_diff_pfx02`），并且由 `innodb_stats_persistent_sample_pages` 控制抽样页数，默认只有 20 页，大表上抽样波动可能不小。当多列强相关时，优化器默认各列独立，会把组合条件的过滤率相乘，估算值就会严重偏离现实。比如 `status` 只有 0 和 1 两种值，`created_at` 又集中在最近一个月，优化器可能认为 `status = 1 AND created_at >= ...` 只占万分之一，于是选择了走二级索引回表，实际却命中了大半个表。
+列直方图适合描述单列分布，创建时可指定一至一千零二十四个桶，未指定时使用一百个。不同值数量较少时生成单值桶，更多时使用等高桶。它既不建立访问索引，也不减少读取行数，只是给优化器提供更细的选择性信息。
 
-MySQL 8.0 提供了列直方图，可以显式收集数据分布：
+### 单列信息无法表达联合相关性
 
-```sql
--- 为非索引列收集直方图，默认 100 个桶，N 取值范围 1 到 1024
-ANALYZE TABLE t_order UPDATE HISTOGRAM ON status, amount WITH 100 BUCKETS;
+状态与时间高度相关时，分别统计两列也不能完整描述组合分布。联合索引可能改善访问路径与前缀基数估计，但是否值得增加要结合查询频率和写入成本。直方图创建后不会随每次写入自动刷新，分布持续变化时需要安排重新收集并验收计划。
 
--- 查看直方图信息（JSON 格式，注意 histogram-type 是 singleton 还是 equi-height）
-SELECT TABLE_NAME, COLUMN_NAME, HISTOGRAM
-FROM information_schema.COLUMN_STATISTICS
-WHERE TABLE_NAME = 't_order';
+收集统计信息本身需要扫描和资源预算。实验在六行表上执行，不应复制成线上高频任务；检查统计视图时同时限定库名与表名，防止误读其他环境的同名表。删除直方图可以撤销这次信息变更，但不保证优化器立即回到某份历史计划。
 
--- 排查结束后可以删除，避免维护成本
-ANALYZE TABLE t_order DROP HISTOGRAM ON amount;
-```
+## 从放大节点选择改动
 
-直方图对等值条件、范围条件的估算都有帮助，特别是 `WHERE col > ?` 这种分布不均匀又没索引的情况。需要注意几点：直方图只在列上维护，默认 100 个桶，唯一值数量不超过桶数时生成 singleton 直方图，否则生成 equi-height 直方图；它只对单列有效，解决不了列间相关性；每次更新直方图都要扫描表并写入数据字典，写入频繁的大表不要频繁跑；直方图不会自动更新，数据分布变化后估算可能重新失准。MySQL 8.0 里几何类型和 JSON 列不支持直方图。
+连接内层循环很多时，应先问外层过滤是否足够早、连接键是否有合适索引。一次查找很便宜，累计执行几十万次仍然昂贵。将过滤条件移入正确关系或预先聚合，必须保持重复行与空值语义，尤其不能把外连接悄悄改成内连接。
 
-对于列间相关性更强的问题，可以在确认 SQL 稳定后建立合适的联合索引，或者调整 SQL 让驱动表顺序符合实际过滤量，必要时先用索引提示验证思路再改结构。还有一种情况是统计信息本身太久没更新：表数据大量变更后，可以用 `ANALYZE TABLE t_order;` 手动刷新 InnoDB 统计信息，并检查 `innodb_stats_persistent_sample_pages` 是否太小导致抽样波动。`EXPLAIN ANALYZE` 本身不会更新统计信息。
+排序输入远大于返回结果时，可以检查等值列之后的索引顺序是否匹配排序，并限制投影宽度。覆盖索引减少回表，索引条件下推减少无效回表，两者作用不同。为了消除某个排序节点而加入宽索引，可能把读取收益转化为长期写入放大。
 
-## 执行前先确认代价
+改动应拆成查询改写、统计刷新、索引变更三个阶段。每阶段使用相同参数集比较结果、路径、实际行数与循环，另行观察写入代价。索引提示可以验证候选路径，不宜永久掩盖统计问题；回归时保留旧查询，并先去除提示或恢复原索引可见性。
 
-`EXPLAIN ANALYZE` 会真的执行读取路径，代价和 SQL 本身一样高。对慢查询直接跑可能拖垮实例，尤其带排序、聚合或全表扫描的语句；排查时最好在从库或本地样本库上跑，或者把原 SQL 限定在主键范围、加很小的 `LIMIT` 观察计划形状，但要知道加了 `LIMIT` 之后的计划可能和原 SQL 不同。SELECT 里调用的有副作用的存储函数同样会执行，这一点容易被忽略。
+## 执行预算与回滚边界
 
-关于 DML 也要说清楚：MySQL 8.0 的 `EXPLAIN ANALYZE` 支持 SELECT、TABLE（8.0.19 起）以及多表 UPDATE/DELETE，单表 UPDATE/DELETE 会提示无法由迭代器执行器执行。不同版本里写操作是否真正落盘的表现并不完全一致，没必要去赌，排查 DML 仍应在测试库、从库或可回滚环境里进行。
+执行分析的预算应与原查询同等对待。优先在隔离样本或测试实例执行，只读事务也不能消除读取负载和函数副作用。增加限制条件或小行数上限会改变计划，所得结论只覆盖改写后的语句，不能直接推断完整查询的成本。
 
-结果还会受缓存和并发影响。第一次执行可能因为 buffer pool 冷而出现大量物理读，第二次执行时间明显变短；如果只跑一次就下结论，很容易把缓存效应误判成执行计划差异。一般连续跑两三次，重点看 `rows`、`loops` 和节点结构是否稳定，不必盯绝对毫秒数；实例上有其他负载时，单次耗时波动更大。
+本篇只分析只读查询，不依赖写语句的执行分析行为。中断操作需要可用的会话与权限，取消失败或客户端断开不应被当成服务器已经停止工作。排查前记录连接标识和时间预算，避免在故障实例上启动第二份同样昂贵的读取。
 
-## 从计划回到索引与 SQL
-
-拿到实际执行数据后，优化方向通常比较明确：如果某个全表扫描节点的实际行数很大而过滤后很少，考虑建覆盖索引或把过滤条件下推；如果嵌套循环内层 loops 很高，优先让过滤后行数更少的表做驱动表，或者把子查询改成 JOIN 让优化器有更多重排空间；如果出现 `Sort` 节点且耗时很高，检查排序字段能否被索引顺序覆盖。
-
-```sql
--- 示例：按用户和状态查最近订单时，现有 idx_user 仍需回表过滤 status 并排序
--- 按等值列在前、排序列在后的原则建联合索引，利用索引反向扫描消除 Sort
-ALTER TABLE t_order ADD INDEX idx_user_status_created (user_id, status, created_at), ALGORITHM=INPLACE, LOCK=NONE;
-
--- 再次对比真实执行情况，确认访问路径切换且 Sort 节点消失
-EXPLAIN ANALYZE
-SELECT id, user_id, amount FROM t_order
-WHERE user_id = 10086 AND status = 1
-ORDER BY created_at DESC
-LIMIT 50;
-```
-
-`ALGORITHM=INPLACE, LOCK=NONE` 明确要求在线 DDL，条件不满足时会直接报错，不会悄悄退化成锁表，这比默默阻塞业务安全；大表变更仍建议安排在低峰窗口，并提前评估磁盘和复制延迟。
-
-执行计划不会一成不变。表从几万行涨到几百万行、数据分布变化、实例参数调整，都可能让同一个 SQL 走上不同分支。把 `EXPLAIN ANALYZE` 纳入慢 SQL 复盘流程，记录当时的实际 rows、loops、访问路径和统计信息状态，比背“索引失效的十条规则”可靠得多。
+恢复统计、删除新增索引与回退 SQL 的成本不同，撤销顺序应提前确定。执行时间受并发和缓存影响，验收应更重视结果一致、行数放大是否收敛与访问结构是否合理。最终保留完整计划和造数规则，让后续复核能追到具体节点，而非只有一组毫秒数字。
 
 ## 参考文档
 

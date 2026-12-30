@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/prometheus-grafana-monitoring.svg
 ---
 
-发布后接口开始超时，Grafana 面板上 CPU、内存、磁盘却都是正常的绿色，告警也没响，这种场面并不少见。常见原因是监控只采了主机指标，没有线程池、连接池和 GC 指标；告警规则里又没写 `for`，瞬时抖动恢复后只留下一条没来得及触发的记录。搭建监控时先按“能回答哪些问题”来设计，比先把面板铺满更重要。
+发布后接口开始超时，Grafana 面板上 CPU、内存、磁盘却都是正常的绿色，告警也没响，这种场面并不少见。常见原因是监控只采了主机指标，没有线程池、连接池和 GC 指标；告警规则里又没写 `for`，瞬时抖动恢复后只留下一条没来得及触发的记录。监控设计需明确各面板回答的故障问题，例如请求延迟与线程池、连接池和 GC 状态的关联，再确定采集范围与告警规则。
 
 <!-- more -->
 
@@ -29,7 +29,7 @@ Prometheus 的核心是拉取（pull）：它按配置定期访问目标的 `/me
 | Histogram | 客户端按预设桶统计分布，暴露 `_bucket`、`_sum`、`_count` | 桶边界由客户端决定，服务端用 `histogram_quantile` 近似分位数，多个实例的同一指标可以聚合后再算 |
 | Summary | 客户端直接算出分位数（如 P99） | 不能跨实例聚合，因为分位数本身不可加；多副本服务想看整体 P99，优先用 Histogram |
 
-目前 Java 服务主流使用 Spring Boot 2.2/2.3，接入 Micrometer 后暴露 Prometheus 格式，比单独维护 JMX Exporter 省事；老项目或非 Spring 的 JVM 进程仍然常用 `jmx_exporter`。在 `pom.xml` 里加入 `micrometer-registry-prometheus`，再把端点打开：
+Spring Boot 2.2/2.3 的 Java 服务可通过 Micrometer 暴露 Prometheus 格式；老项目或非 Spring 的 JVM 进程也可使用 `jmx_exporter`。在 `pom.xml` 中加入 `micrometer-registry-prometheus` 并开放端点，需要核对 HTTP 请求直方图与业务 SLO 的桶边界。
 
 ```yaml
 # application.yml（示例，Spring Boot 2.3 写法）
@@ -48,7 +48,9 @@ management:
         "[http.server.requests]": 100ms,300ms,1s
 ```
 
-这里为 HTTP 请求打开直方图并设置与 SLO 对齐的桶边界。`percentiles-histogram` 默认会在 1ms 到 1min 范围内生成一组指数分布的桶，密度不低、每个接口和状态码都会多出几十条 `le` 序列；如果业务目标是“P99 低于 300ms”，用 `slo` 补上 100ms、300ms、1s 这几个关键边界，再配合 `minimum-expected-value`、`maximum-expected-value` 收窄范围，既省序列又能让分位数在关键阈值附近更准。Spring Boot 2.2 里对应的属性名叫 `sla`，2.3 才改成 `slo`，照着旧文档配不上时先检查版本。
+这里为 HTTP 请求打开直方图并设置与 SLO 对齐的桶边界。`percentiles-histogram` 默认会在 1ms 到 1min 范围内生成一组指数分布的桶，密度不低、每个接口和状态码都会多出几十条 `le` 序列；
+
+如果业务目标是“P99 低于 300ms”，用 `slo` 补上 100ms、300ms、1s 这几个关键边界，再配合 `minimum-expected-value`、`maximum-expected-value` 收窄范围，既省序列又能让分位数在关键阈值附近更准。Spring Boot 2.2 里对应的属性名叫 `sla`，2.3 才改成 `slo`，照着旧文档配不上时先检查版本。
 
 ```yaml
 # prometheus.yml（示例）
@@ -87,7 +89,9 @@ sum by (instance) (jvm_memory_used_bytes{application="order-service", area="heap
 sum by (instance) (rate(jvm_gc_pause_seconds_count{application="order-service"}[5m]))
 ```
 
-几个细节容易踩：`rate` 的时间窗口最好不小于抓取间隔的 4 倍，窗口太短会因样本不足或抓取抖动产生锯齿；`irate` 只看最后两个点，适合看瞬时尖峰，不适合告警；`histogram_quantile` 必须保留 `le` 标签聚合，而且它是在桶内做线性插值，桶边界没覆盖到真实延迟分布、或者最大桶太小导致大量样本落在 `+Inf` 里，算出来的 P99 会明显失真。按接口算分位时 `sum by (le, uri)` 不能漏掉 `uri`，否则得到的是所有接口混在一起的总体分位数，一个慢接口会被大量快请求稀释。页面平均值很漂亮不代表用户不慢，尾延迟要看分位数。
+几个细节容易踩：`rate` 的时间窗口最好不小于抓取间隔的 4 倍，窗口太短会因样本不足或抓取抖动产生锯齿；`irate` 只看最后两个点，适合看瞬时尖峰，不适合告警；`histogram_quantile` 必须保留 `le` 标签聚合，而且它是在桶内做线性插值，桶边界没覆盖到真实延迟分布、或者最大桶太小导致大量样本落在 `+Inf` 里，算出来的 P99 会明显失真。
+
+按接口算分位时 `sum by (le, uri)` 不能漏掉 `uri`，否则得到的是所有接口混在一起的总体分位数，一个慢接口会被大量快请求稀释。总体平均值可能掩盖慢请求，尾延迟需结合分位数与接口维度分别观察。
 
 JVM 堆内存是 Gauge，`jvm_memory_used_bytes` 会按 `id` 拆成多个内存池序列，不聚合直接看图会得到多条线，用 `sum by (instance)` 或按池筛选更清晰。看堆内存更关注 GC 后的基线，不必盯着锯齿顶点，单看瞬时值很容易误报；GC 指标也最好按 GC 类型或 `action` 标签分开看，不同收集器、不同 `cause` 的标签值并不一致。
 
@@ -119,15 +123,21 @@ groups:
 
 告警要尽量面向用户可感知的症状（错误率、延迟、可用性）加少量原因型告警（磁盘将满、连接池耗尽），每条告警都要让人知道收到后第一步看哪个面板、能不能先回滚。`severity=warning` 发到值班群，`critical` 才电话通知；发布期间用静默或抑制压掉已知告警，但静默要有过期时间。
 
-Grafana 面板按 RED 方法组织：Rate（QPS）、Errors（错误率）、Duration（延迟分位）；资源类面板按 USE 方法：使用率、饱和度、错误。一个服务一页，顶部放核心指标和发布事件注解，再往下按入口、JVM、连接池、GC 分层，点击延迟图表可以通过变量下钻到具体接口。面板不是越多越好，没人看的图表不如删掉。
+Grafana 面板按 RED 方法组织：Rate（QPS）、Errors（错误率）、Duration（延迟分位）；资源类面板按 USE 方法：使用率、饱和度、错误。一个服务一页，顶部放核心指标和发布事件注解，再往下按入口、JVM、连接池、GC 分层，点击延迟图表可以通过变量下钻到具体接口。面板按排障用途保留，缺少明确使用场景的图表可以移除；请求、JVM、连接池和 GC 分层仍需保持对应的查询入口。
 
 ## 标签基数、存储与时钟问题
 
-最常见的问题是标签基数失控。有人在埋点里把 `userId`、`orderId` 或者未归一化的 `uri` 原样放进标签，一个接口几个请求就产出一条新序列，几天后 Prometheus 内存暴涨、抓取超时。解决办法是从源头限制标签：路径用路由模板，不用实际 URL，状态码用 `status`，用户维度放到日志或链路里；实在改不了，就在采集端用 `metric_relabel_configs` 丢弃或重写，`labeldrop`、`replace` 都是在数据入库前做裁剪的手段。
+最常见的问题是标签基数失控。有人在埋点里把 `userId`、`orderId` 或者未归一化的 `uri` 原样放进标签，一个接口几个请求就产出一条新序列，几天后 Prometheus 内存暴涨、抓取超时。
 
-历史存储和高可用同样容易忽略。单机 Prometheus 不是长期存储，默认保留 15 天，也受磁盘容量限制，节点挂了这段时间的数据就缺了；常见做法是跑两套 Prometheus 抓同样的目标做冗余，Alertmanager 集群会对重复告警去重分组，长期存储再考虑远端写入。第三方推送场景才用 Pushgateway，抓取它的 job 要设置 `honor_labels: true`，而且推送上去的指标不会自动过期，任务停了旧指标会一直留着继续触发告警，需要定时清理或通过管理接口显式删除对应分组的指标，开启持久化时还要注意清理重启后的残留。
+解决办法是从源头限制标签：路径用路由模板，不用实际 URL，状态码用 `status`，用户维度放到日志或链路里；实在改不了，就在采集端用 `metric_relabel_configs` 丢弃或重写，`labeldrop`、`replace` 都是在数据入库前做裁剪的手段。
 
-时钟问题也常被误解。Prometheus 抓取时通常用服务器自己的时间给样本打时间戳，大多数 exporter 的 `/metrics` 输出并不带时间戳，所以目标机器时钟偏几秒一般不影响指标时间轴；但如果 exporter 自己输出时间戳且 `honor_timestamps` 保持默认的 true，或者通过 Pushgateway、远端写入带入第三方时间戳，目标端的时间偏差就会直接写进 TSDB。更关键的是 Prometheus 服务器、Alertmanager 和 Grafana 所在机器的时钟：服务器时间回拨会让时间序列出现乱序、断点或 `rate` 异常尖峰，时间漂移会让告警静默和面板时间对不上。部署前所有相关机器确认 NTP，比事后排查“数据为什么缺一块”省事得多。
+历史存储和高可用同样容易忽略。单机 Prometheus 不是长期存储，默认保留 15 天，也受磁盘容量限制，节点挂了这段时间的数据就缺了；常见做法是跑两套 Prometheus 抓同样的目标做冗余，Alertmanager 集群会对重复告警去重分组，长期存储再考虑远端写入。
+
+第三方推送场景才用 Pushgateway，抓取它的 job 要设置 `honor_labels: true`，而且推送上去的指标不会自动过期，任务停了旧指标会一直留着继续触发告警，需要定时清理或通过管理接口显式删除对应分组的指标，开启持久化时还要注意清理重启后的残留。
+
+时钟问题也常被误解。Prometheus 抓取时通常用服务器自己的时间给样本打时间戳，大多数 exporter 的 `/metrics` 输出并不带时间戳，所以目标机器时钟偏几秒一般不影响指标时间轴；但如果 exporter 自己输出时间戳且 `honor_timestamps` 保持默认的 true，或者通过 Pushgateway、远端写入带入第三方时间戳，目标端的时间偏差就会直接写进 TSDB。
+
+更关键的是 Prometheus 服务器、Alertmanager 和 Grafana 所在机器的时钟：服务器时间回拨会让时间序列出现乱序、断点或 `rate` 异常尖峰，时间漂移会让告警静默和面板时间对不上。部署前确认所有相关机器的 NTP 状态，运行期间观察时钟漂移，并将异常时间段与乱序、断点和告警静默记录对照。
 
 监控体系是否够用，最终看故障时能不能在几分钟内回答：哪里坏了、影响多少用户、和最近哪次发布或配置变更有关。
 

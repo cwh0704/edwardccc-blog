@@ -115,28 +115,25 @@ Axum 提取器按参数顺序依次运行。`Path` 解析失败或 `Json` 反序
 
 在 `Router` 上连续链式调用 `.layer(A).layer(B)` 时，后加的 `B` 包在最外层，阅读起来容易反直觉。改用 `ServiceBuilder::new().layer(A).layer(B)` 后，最先写的层就在最外侧，请求自顶向下穿过各层到达 handler，响应再沿反方向逐层折返。
 
-```text
-Incoming HTTP Request
-        |
-        v
-+---------------------------------------------------+
-| TraceLayer         (记录请求开始与最终状态码/耗时)   |
-|  +---------------------------------------------+  |
-|  | CatchPanicLayer (拦截 handler panic 转 500)  |  |
-|  |  +---------------------------------------+  |  |
-|  |  | TimeoutLayer (超时取消 Future 返回 408)|  |  |
-|  |  |  +---------------------------------+  |  |  |
-|  |  |  | DefaultBodyLimit (限制 1MB body)|  |  |  |
-|  |  |  |  +---------------------------+  |  |  |  |
-|  |  |  |  |   Axum Router & Handler   |  |  |  |  |
-|  |  |  |  +---------------------------+  |  |  |  |
-|  |  |  +---------------------------------+  |  |  |
-|  |  +---------------------------------------+  |  |
-|  +---------------------------------------------+  |
-+---------------------------------------------------+
-        |
-        v
-Outgoing HTTP Response
+```mermaid
+sequenceDiagram
+accTitle: Axum 中间件请求进入与响应返回的顺序
+  participant Client as HTTP 客户端
+  participant Trace as TraceLayer
+  participant Panic as CatchPanicLayer
+  participant Timeout as TimeoutLayer
+  participant Body as DefaultBodyLimit
+  participant Handler as Router 与 Handler
+  Client->>Trace: 请求进入
+  Trace->>Panic: 记录开始
+  Panic->>Timeout: panic 转为 500
+  Timeout->>Body: 超时取消 Future，返回 408
+  Body->>Handler: 检查 1MB body 上限
+  Handler-->>Body: 响应
+  Body-->>Timeout: 返回
+  Timeout-->>Panic: 返回
+  Panic-->>Trace: 最终状态
+  Trace-->>Client: 记录耗时并返回
 ```
 
 这个顺序不能随意颠倒。`TraceLayer` 放最外层，超时产生的 408 和 panic 转换的 500 才能被完整记入访问日志；`CatchPanicLayer` 放在 `TimeoutLayer` 外侧，即便超时层内侧某个组件触发了 panic，也能返回规范的 500 响应，避免连接直接被重置。
@@ -324,7 +321,7 @@ impl IntoResponse for AppError {
 
 ## 排查 Send 报错与发布构建配置
 
-刚接触 Axum 时，最让人卡壳的编译器输出莫过于 `future cannot be sent between threads safely`。典型诱因是在 handler 里拿了 `std::sync::MutexGuard`，又顺手把变量留到了 `.await` 之后。
+Axum handler 常见的编译错误包括 `future cannot be sent between threads safely`。典型诱因是在 handler 中持有 `std::sync::MutexGuard`，并使其生命周期跨过 `.await` 挂起点。
 
 ### MutexGuard 跨 await 报错与修复对照
 
@@ -351,7 +348,7 @@ note: future is not `Send` as this value is used across an await
     | - `guard` is later dropped here
 ```
 
-定位这类报错只看 `note: future is not Send as this value is used across an await` 这一段就够了。修复方式不用把锁换成异步锁，只需要用花括号把锁守卫的生命周期收紧到 `.await` 之前，让编译器在挂起点前确定守卫已经释放。
+可先沿 `note: future is not Send as this value is used across an await` 定位跨挂起点保留的变量。该示例可通过花括号收紧锁守卫的作用域，在 `.await` 之前释放守卫，无需改用异步锁。
 
 ```rust
 async fn fixed_handler(State(state): State<Arc<CounterState>>) -> StatusCode {
@@ -367,7 +364,7 @@ async fn fixed_handler(State(state): State<Arc<CounterState>>) -> StatusCode {
 }
 ```
 
-另一个高频编译报错出现在 `tokio::spawn` 启动后台任务时，编译器要求传入的 Future 满足 `'static` 生命周期。遇到借用报错时，在 `spawn` 之前把 `&str` 或结构体句柄转成拥有所有权的 `String` 和 `Arc::clone`，比硬拗生命周期标注省心得多。
+另一个高频编译错误出现在 `tokio::spawn` 启动后台任务时，传入的 Future 必须满足 `'static` 生命周期。遇到借用报错时，可在 `spawn` 之前将 `&str` 或结构体句柄转换为拥有所有权的 `String` 和 `Arc::clone`，显式满足任务的所有权要求。
 
 ### Release 构建优化与选型边界
 
@@ -380,7 +377,7 @@ codegen-units = 1
 strip = true
 ```
 
-从工程投入看，Axum 加 Tower 体系提供了完备的限流、超时、压缩和跨域能力，内存占用低且尾延迟稳定，但事务传播、对象映射、配置热更新等便利设施比 Spring Boot 原始，不少胶水代码要自己定规矩。把它放在高并发、低延迟、资源敏感的网关、代理或边车服务上回报最明显；普通业务 CRUD 先挑一个边界清晰的小服务，把状态注入、错误处理、日志追踪和优雅停机固定成脚手架模板，再决定是否向更大范围推广。
+Axum 加 Tower 体系可提供限流、超时、压缩和跨域能力。事务传播、对象映射、配置热更新等设施仍需应用自行组织，选型时应计入开发和维护成本。网关、代理或边车服务可重点评估内存占用与尾延迟；普通业务 CRUD 可从边界清晰的小服务开始，将状态注入、错误处理、日志追踪和优雅停机固定为脚手架，再决定推广范围。
 
 ## 参考文档
 

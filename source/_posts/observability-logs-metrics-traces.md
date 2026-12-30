@@ -10,114 +10,128 @@ tags:
 cover: /img/covers/observability-logs-metrics-traces.svg
 ---
 
-告警显示订单接口 5xx 比例升高。只看指标，能知道影响范围和开始时间，却不知道是哪条请求、哪次下游调用出的错；翻日志能找到堆栈，但如果没有统一的 trace id，跨服务就串不起一条请求。Logs、Metrics、Traces 各自回答不同问题，配合起来才能快速定位；买三套系统各存一份相似的数据意义不大。
+告警显示接口错误比例升高，指标能描述范围和开始时间；日志留下异常与上下文，链路说明哪次调用、哪一跳失败。三类数据采用同一服务身份和 trace 标识，排障才能从聚合现象回到请求。重复购买存储系统并不能补齐缺失的关联关系。
 
 <!-- more -->
 
-## 三类数据的职责和成本模型
+## 三类信号的职责与成本
 
-指标（Metrics）是聚合后的数值时间序列，适合看趋势、做告警和容量规划。它便宜、查询快、适合长期保留，但前提是标签基数可控：把 user_id、order_id、request_id 当标签放进去，时间序列数量会爆炸，Prometheus 内存和存储很快撑不住。日志（Logs）是离散事件，保留了完整上下文，适合查具体报错和现场；它最灵活，也最贵，索引和存储成本随量线性上升。链路追踪（Traces）记录单次请求跨服务、跨中间件的调用路径和耗时，适合回答"慢在哪一跳、哪次调用失败了"，通常通过采样控制成本。
+指标是聚合后的时间序列，适合趋势、告警和容量规划。标签必须可控，把用户、订单和请求编号做成标签，会让序列数量随业务增长。日志是离散事件，保留具体上下文，适合查异常，但索引、正文和保留期都要进入预算。
 
-一个常见的 PromQL 例子，按接口算错误比例和 P99 延迟（指标名示例来自 Micrometer 的 Prometheus 导出格式）：
+链路描述单次请求跨服务与依赖的调用关系及耗时，采样可以控制留存。抽到一条慢链路能提供排查线索，没抽到错误链路却不能证明没有错误。总体成功率与延迟分布应由聚合指标承担，不直接从偏向错误的采样结果求比例。
+
+| 信号 | 适合回答 | 主要成本变量 | 不适合承担 |
+| --- | --- | --- | --- |
+| Metrics | 影响范围与趋势 | 标签基数、采集间隔 | 请求正文与完整堆栈 |
+| Logs | 具体错误与上下文 | 事件量、索引和保留期 | 大范围实时比率计算 |
+| Traces | 失败路径与调用耗时 | span 数、采样和属性 | 未采样请求的总体统计 |
+
+### 缺失错误序列与零流量要分开
+
+按 Micrometer 的示例指标计算接口错误率时，健康接口可能没有五百类状态的序列。用总请求序列生成同标签零值，才能补齐错误分子；直接加一个无标签零向量不能补出每个接口。总请求为零或采集缺失则应报告未知。
 
 ```promql
-# 5 分钟内接口 5xx 比例超过 1%
-sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) by (uri)
-/
-sum(rate(http_server_requests_seconds_count[5m])) by (uri)
-> 0.01
+(
+  (
+    sum by (uri) (rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+    or on (uri)
+    (0 * sum by (uri) (rate(http_server_requests_seconds_count[5m])))
+  )
+  / sum by (uri) (rate(http_server_requests_seconds_count[5m]))
+) > 0.01
+and on (uri)
+(sum by (uri) (rate(http_server_requests_seconds_count[5m])) > 0)
 
-# 直方图指标估算 P99，必须保留 le 标签聚合
 histogram_quantile(0.99,
-  sum(rate(http_server_requests_seconds_bucket[5m])) by (le, uri))
+  sum by (le, uri) (rate(http_server_requests_seconds_bucket[5m])))
 ```
 
-这里有两个 PromQL 细节：`rate()` 在窗口内至少要两条样本，采集间隔太长或者刚启动时曲线会断点；`histogram_quantile` 基于桶做线性插值，桶边界太稀疏时 P99 只是近似值，对延迟精度要求高时要围绕 SLO 区间细化桶边界，或在客户端侧用 Summary 指标直接汇报分位数（代价是不能跨实例聚合）。另外，按 `uri` 聚合前要先确认路径已被模板化（如 `/orders/{id}`），否则每个订单 ID 一条时间序列，基数问题立刻出现。
+`rate` 需要足够样本，新启动和采集断点会影响结果。直方图保留 `le` 聚合，分位数依赖桶边界，不能把插值结果当成逐请求精确分位数。客户端 Summary 的分位数又不能直接跨实例求平均，选择时需明确聚合范围。
 
-三类数据分工不同：指标回答有没有异常、范围多大，链路回答哪条路径慢、哪次调用错，日志留下当时的输入、堆栈和上下文。少了任何一个，排障都会缺一块拼图。
+接口路径采用模板，例如 `/orders/{id}`，原始路径不进入标签。缺失值补零只适用于确认总请求存在但错误序列不存在的情况，不能掩盖采集故障。告警还需独立检查数据新鲜度，错误率表达式没有结果不等于服务健康。
 
-## TraceID 串联与上下文传播
+## TraceID 与异步上下文传播
 
-链路追踪能跨服务，靠的是上下文传播。现在的通用做法是 W3C Trace Context 规范，HTTP 头里带 `traceparent`，格式是 `版本-trace id-parent id-flags`，例如 `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`；其中 trace id 是 32 位十六进制，入站请求里的 `parent-id`（16 位十六进制）是上游调用方的 span id，也就是本服务这一跳的 `parentSpanId`，接收方需要为本服务生成一个新的 16 位本地 `spanId`，再把它作为下一跳出站请求的 `parent-id` 往下传递，flags 的最低位表示是否采样。消息队列则把上下文放进消息头。网关在请求入口创建根 span，下游服务、RPC 客户端、数据库访问各自创建子 span；如果某跳没有正确传播，链路就会断成两截。
+W3C Trace Context 使用 `traceparent` 传递版本、trace 标识、父 span 标识和标志位。入站父标识来自上游，当前服务创建自己的 span，再把当前 span 标识传给下一跳。只复制同一个 trace 标识，不能构成完整的父子调用关系。
 
-还要让日志和链路对上：把 traceId、spanId 写进日志的 MDC，日志平台按 traceId 一搜就能看到这条请求的全部日志。更容易出错的是异步场景：线程池复用线程后 ThreadLocal 里的上下文丢了，或者消息消费端没有从消息头恢复上下文。完整的实现交给 OpenTelemetry 或 SkyWalking 这类链路库更省心，但要确认线程池装饰、MQ 拦截器和 JDBC 探针都安装到位。一段简化代码可以说明入口如何解析并透传 traceId，完整 span 管理仍应由链路库完成：
+日志记录 trace 和 span 标识，便于从一次异常跳转到链路。响应里附加自定义查询标识可以方便排查，但不替代标准出站传播。标识来自请求时也不是可信身份，不能用来授权或选择租户数据，采样标志更不能授予额外权限。
 
-```java
-public class TraceIdFilter extends OncePerRequestFilter {
-    private static final Pattern TRACEPARENT =
-            Pattern.compile("^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$");
+线程池复用线程时，上下文可能丢失或残留。任务提交时捕获上下文，执行前恢复，结束后清理；只在工作线程中设置一次 ThreadLocal，会把上一请求的标识带给下一请求。消息消费还需从消息头提取上下文，并为当前处理建立自己的 span。
 
-    @Override
-    protected void doFilterInternal(HttpServletRequest request,
-                                    HttpServletResponse response,
-                                    FilterChain chain) throws ServletException, IOException {
-        String traceId = UUID.randomUUID().toString().replace("-", "");
-        String parentSpanId = null;
-        String header = request.getHeader("traceparent");
-        if (header != null) {
-            Matcher m = TRACEPARENT.matcher(header);
-            if (m.matches() && !m.group(1).matches("0{32}") && !m.group(2).matches("0{16}")) {
-                traceId = m.group(1);
-                parentSpanId = m.group(2);
-            }
-        }
-        String spanId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-        MDC.put("traceId", traceId);
-        MDC.put("spanId", spanId);
-        if (parentSpanId != null) {
-            MDC.put("parentSpanId", parentSpanId);
-        }
-        response.setHeader("X-Trace-Id", traceId);
-        try {
-            chain.doFilter(request, response);
-        } finally {
-            MDC.remove("traceId");
-            MDC.remove("spanId");
-            MDC.remove("parentSpanId");
-        }
-    }
-}
+完整 span 生命周期交给已验证的链路库更稳妥，手工日志标识过滤器不等于可导出的链路实现。框架、线程池、消息客户端和自定义 RPC 分别检查传播，尤其关注异步边界是否出现两个根 span。同步请求通过不能替代这些测试。
+
+请求头和 baggage 不携带密码、个人身份或大段业务正文。跨组织边界只传播允许的字段，日志也避免记录完整请求体。时间同步帮助解释事件先后，但因果关系来自父子调用与证据，不能单凭两台机器的时间戳判断责任。
+
+## 用 SLO 约束分页告警
+
+症状型指标描述用户影响，资源型指标解释原因。错误率、核心请求延迟可以进入分页告警，CPU 和连接池通常先进入看板或工单；接近耗尽且能对应用户影响时再升级，避免每次波动都打断值班。
+
+SLO 先定义可计数的 SLI。可用性目标百分之九十九点九，允许失败比例千分之一，错误预算按符合定义的请求数计算。重试算一次用户请求还是多次服务请求需明确，不能混用两种分母来报告预算消耗。
+
+多窗口燃烧率比较错误比例与预算比例。以三十天、小时间流量相同的简化条件为例，十四点四倍持续一小时消耗月预算的百分之二；真实流量不均匀时需按请求数求预算，不能只用时间比例作精确账本。
+
+长窗口判断持续影响，短窗口确认当前仍在消耗，两者同时超限才触发对应策略。低请求量时比例跳动大，要补绝对失败数与最低样本门槛；关键低频业务仍需独立断言，不能因流量小就忽略一次严重失败。
+
+Alertmanager 的分组、抑制和有期限的静默减少重复通知。数据缺失、采集故障和业务恢复分开处理；发布事件可以辅助解释，不能自动静默全部错误。告警阈值与运行手册一起版本化，回退保留已发生的通知和处置记录。
+
+## 离线回放错误预算与缺失值
+
+保存为 `signals_budget.py`，执行 `python3 -I signals_budget.py`。代码用合成窗口计数实现预算算术，错误序列缺失用字典无键表示。没有运行 Prometheus，不覆盖 `rate` 的外推、计数器重置、标签匹配或真实告警引擎。
+
+```python
+BUDGET_RATIO = 0.001
+THRESHOLD = 14.4
+
+def burn(errors, total):
+    return None if total <= 0 else errors / total / BUDGET_RATIO
+
+def page(long_errors, long_total, short_errors, short_total):
+    if min(long_total, short_total) < 100:
+        return False
+    return burn(long_errors, long_total) > THRESHOLD and burn(short_errors, short_total) > THRESHOLD
+
+totals = {"/healthy": 1000, "/idle": 0}
+errors = {}
+healthy = burn(errors.get("/healthy", 0), totals["/healthy"])
+idle = burn(errors.get("/idle", 0), totals["/idle"])
+assert healthy == 0 and idle is None
+print(f"missing_error_series_burn={healthy:.1f}")
+print("zero_traffic=unknown")
+long = burn(200, 10000)
+short = burn(20, 1000)
+assert long == short == 20 and page(200, 10000, 20, 1000)
+print(f"long_burn={long:.1f} short_burn={short:.1f} page=True")
+assert not page(1, 10, 1, 5)
+print("low_volume_page=False")
+monthly_requests = 1_000_000
+allowed_errors = monthly_requests * BUDGET_RATIO
+raw_logs = 1_000_000 * 500 * 7
+print(f"monthly_allowed_errors={allowed_errors:.0f} raw_log_gib={raw_logs / 1024**3:.2f}")
 ```
 
-日志格式里用 `%X{traceId}`、`%X{spanId}`（按需补上 `%X{parentSpanId}`）输出即可；跨线程时需要用装饰器（Spring 里可用 `TaskDecorator`）把 MDC 传过去，否则异步任务里的日志查不到 traceId。服务间调用要记得用本服务的 `spanId` 拼出新的 `traceparent` 头继续往下传，响应头里的 `X-Trace-Id` 只是方便浏览器和排障人员查看，不是标准字段。
+本地窗口计数夹具实测输出：
 
-## 告警分级与 SLO
-
-告警上的问题多半出在策略，不在技术：每个 CPU 超过 80% 都发短信，值夜班的人很快对所有告警麻木。更合理的做法是按"用户是否感知"分层：错误率、延迟、核心业务量这些症状型指标走分页告警；CPU、磁盘、连接池使用率这些原因型指标走工单或看板，只有在即将耗尽时才升级。
-
-SLO（服务等级目标）能把告警从拍脑袋阈值变成有依据的判断。先定义 SLI（比如请求成功率、P99 延迟），再定目标（例如 99.9%），剩余的 0.1% 就是错误预算。用多窗口燃烧率告警，既能在预算快速消耗时及时叫人，也能避免单点抖动反复打扰。以 99.9% 可用性 SLO 为例，配 1 小时和 5 分钟双窗口：14.4 倍燃烧率持续 1 小时会烧掉月度预算的 2%（30 天按 720 小时算，0.02 × 720 / 1 = 14.4），5 分钟窗口用来让告警快速恢复：
-
-```yaml
-groups:
-  - name: order-api-slo
-    rules:
-      - alert: OrderApiErrorBudgetBurn
-        expr: |
-          (
-            sum(rate(http_server_requests_seconds_count{app="order-api",status=~"5.."}[1h]))
-            /
-            sum(rate(http_server_requests_seconds_count{app="order-api"}[1h]))
-          ) > (14.4 * 0.001)
-          and
-          (
-            sum(rate(http_server_requests_seconds_count{app="order-api",status=~"5.."}[5m]))
-            /
-            sum(rate(http_server_requests_seconds_count{app="order-api"}[5m]))
-          ) > (14.4 * 0.001)
-        for: 2m
-        labels:
-          severity: page
-        annotations:
-          summary: "order-api 1 小时与 5 分钟错误率均超过 99.9% SLO 的快速燃烧阈值"
+```text
+missing_error_series_burn=0.0
+zero_traffic=unknown
+long_burn=20.0 short_burn=20.0 page=True
+low_volume_page=False
+monthly_allowed_errors=1000 raw_log_gib=3.26
 ```
 
-阈值要按自己的 SLO 调整，比如 6 倍燃烧率、6 小时窗口对应烧掉 5% 预算，1 倍、3 天窗口对应 10% 预算的工单告警。规则多了以后用 recording rules 预计算各窗口错误比，避免告警评估时反复扫描原始指标。同时要配好 Alertmanager 的分组、抑制和静默，同一根因引发的几十条告警应当合并成一条。
+结果验证了错误分子缺失与无流量的区别、双窗口门槛和预算换算。日志数字是假设每天一百万条、每条五百字节、保留七天的原始大小，不含索引、压缩、副本和元数据。它不能证明实际存储成本或故障发现效果。
 
-## 从大盘到 TraceID 的排查顺序
+## 排障顺序与退路
 
-比较高效的排障顺序：先看大盘确认影响范围和时间点，再挑一条出错或慢的请求看链路，然后按 traceId 拉出相关日志。服务维度看 RED（请求速率、错误、耗时），资源维度看 USE（使用率、饱和度、错误）。这套顺序能避免一上来就扎进日志海里。
+排查先确认影响范围与时间窗，再选错误或慢请求看链路，最后按 trace 标识查询日志。服务看请求、错误与耗时，资源看使用、饱和与错误。三种视角对应不同粒度，不能从一条异常日志推断整体故障，也不能用总体均值排除长尾。
 
-几个高频误区：时钟不同步导致日志和链路的先后顺序对不上，NTP 要在所有节点配好；全量采样在高峰期会把 Collector 和存储压垮，通常是按比例头部采样，再配合尾部采样保留错误和慢请求，但尾部采样要预留足够缓冲内存，而且需要同一个 trace 的所有 span 汇聚到同一个 Collector 实例；指标标签基数失控往往是研发随手加业务字段造成的；日志保留期一律设得很长，账单比出事更早找上门。还有一点，三类数据要有统一的资源属性（例如 `service.name`、`instance`），不然同一服务在三个系统里名字都不一样，根本关联不起来。
+保留期按用途制定，常规成功日志与错误事件不必同样长期索引。控制采样、日志级别与属性大小，采集故障时保护业务线程，不无限阻塞等待导出。预算按实际信号量统计，重复采集同一日志会增加开销，却未增加独立证据。
+
+尾部采样需要等待和汇聚同一 trace，内存不足或 span 晚到会影响决策。头部已经丢弃的数据无法靠尾部恢复；错误率继续来自聚合计数，链路缺失单独报告。高峰时优先保住低基数指标和关键错误日志，而非所有正文全量留存。
+
+隔离按服务与租户授权，拥有 trace 标识不代表可以读取完整日志。查询结果脱敏，跨团队排障提供必要片段，错误正文也可能复述用户输入。遥测不能成为绕过业务权限的另一条数据接口。
+
+接入或升级分批进行，保留旧采集入口与查询路径。新导出链路失败时回到已验证配置，避免同时更换格式、采样和存储。规则回退不清除业务故障，离线计数算例也不替代真实采集、异步传播与告警联调。
 
 ## 参考文档
 

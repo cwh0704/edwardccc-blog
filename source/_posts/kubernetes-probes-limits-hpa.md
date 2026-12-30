@@ -18,7 +18,9 @@ cover: /img/covers/kubernetes-probes-limits-hpa.svg
 
 ### 三类探针的职责边界与超时陷阱
 
-把流量控制与进程存活性混在同一个健康检查接口上，是线上雪崩最常见的导火索。`readinessProbe` 负责告诉 kube-proxy 和 Ingress 当前 Pod 能否接收新请求，失败后只从 Endpoints 摘除 IP，不会杀进程，适合校验依赖连接与缓存预热。`livenessProbe` 决定 kubelet 何时重启容器，应当只反映进程自身是否死锁或核心线程耗尽，绝不能去探测数据库或下游 RPC，否则下游一次短暂抖动就会让所有副本同时被杀并陷入重启风暴。
+流量就绪与进程存活应由不同的健康检查表达，避免依赖故障触发所有实例重启。`readinessProbe` 负责告诉 kube-proxy 和 Ingress 当前 Pod 能否接收新请求，失败后只从 Endpoints 摘除 IP，不会杀进程，适合校验依赖连接与缓存预热。
+
+`livenessProbe` 决定 kubelet 何时重启容器，应当只反映进程自身是否死锁或核心线程耗尽，绝不能去探测数据库或下游 RPC，否则下游一次短暂抖动就会让所有副本同时被杀并陷入重启风暴。
 
 启动耗时几十秒的 Java 服务，从 K8s 1.20 起应当直接启用已经稳定的 `startupProbe`。启动阶段由它独立探测，期间 liveness 和 readiness 均处于暂停状态，一旦首次成功便交由后两者接管，既避免了给 liveness 设过长的 `initialDelaySeconds`，又不会在启动期误杀进程。
 
@@ -28,15 +30,25 @@ cover: /img/covers/kubernetes-probes-limits-hpa.svg
 
 滚动更新或缩容时经常出现短暂 502/504，根源在于删除 Pod 时，控制面摘除流量与 kubelet 停止容器是并行触发的，两者之间没有强同步屏障：
 
-```text
-  t=0s  kubectl delete / 滚动更新触发，Pod 进入 Terminating 状态
-        ├── 控制面路径（异步）: Endpoints Controller 移除 Pod IP
-        │        └─> 各节点 kube-proxy 刷新 iptables/IPVS、Ingress 更新 upstream（耗时约 1~5s）
-        └── 节点路径（并行）: kubelet 立即执行 preStop 钩子（sleep 15s）
-                 ├─ t=0~15s:  仍在路上的旧流量继续由进程正常处理，不产生 502
-                 ├─ t=15s:    preStop 结束，kubelet 发送 SIGTERM 给主进程
-                 ├─ t=15~40s: Spring Boot 拒绝新连接，等待在途请求完成（最长 25s）
-                 └─ t=45s:    若进程仍未退出，terminationGracePeriodSeconds 到期，发送 SIGKILL
+```mermaid
+sequenceDiagram
+accTitle: Pod 终止时控制面收敛与应用排空并行执行
+  participant API as 删除或滚动更新
+  participant Control as 控制面与流量组件
+  participant Kubelet as kubelet
+  participant App as 应用进程
+  API->>Control: t=0，Pod 进入 Terminating
+  API->>Kubelet: 开始终止宽限期
+  par 控制面异步收敛
+    Control->>Control: 移除 Endpoint，刷新转发与 upstream
+  and 节点执行 preStop
+    Kubelet->>App: preStop sleep 15s
+    Note over App: 继续处理收敛期间的旧流量
+    Kubelet->>App: t=15s，发送 SIGTERM
+    App->>App: 拒绝新请求，等待在途请求完成
+    Note over App: 排空预算 25s，目标在 t=40s 前退出
+  end
+  Note over Kubelet,App: t=45s 若仍未退出，宽限期结束发送 SIGKILL
 ```
 
 如果没有 `preStop` 延迟，kubelet 在 `t=0s` 就会发 `SIGTERM`，应用立刻关闭监听端口，而此时其他节点的 iptables 规则或 Ingress 代理还没同步完，后续 1 到 5 秒内的新请求仍会被转发过来并直接撞上连接拒绝。
@@ -98,7 +110,9 @@ spec:
 
 ### CFS 限流、OOMKilled 与 QoS 分级
 
-`requests` 决定调度器能把 Pod 放到哪台节点，也是 CPU CFS 份额权重和 HPA 计算利用率的基准；`limits` 则是内核 cgroup 施加的运行天花板。CPU 超限时内核按 CFS 周期（默认 100ms）节流，进程不会被杀但会出现明显长尾延迟，监控上表现为 `container_cpu_cfs_throttled_periods_total` 攀升。内存超限则没有缓冲余地，内核直接触发 OOM killer，容器退出码为 137，事件里记作 `OOMKilled`。
+`requests` 决定调度器能把 Pod 放到哪台节点，也是 CPU CFS 份额权重和 HPA 计算利用率的基准；`limits` 则是内核 cgroup 施加的运行天花板。CPU 超限时内核按 CFS 周期（默认 100ms）节流，进程不会被杀但会出现明显长尾延迟，监控上表现为 `container_cpu_cfs_throttled_periods_total` 攀升。
+
+内存超限则没有缓冲余地，内核直接触发 OOM killer，容器退出码为 137，事件里记作 `OOMKilled`。
 
 kubelet 按 Pod 中所有容器的 `requests` 与 `limits` 关系自动划分三个 QoS 等级，并在节点内存吃紧时决定驱逐顺序：
 
@@ -108,7 +122,9 @@ kubelet 按 Pod 中所有容器的 `requests` 与 `limits` 关系自动划分三
 | Burstable | 至少一个容器设置了 `requests` 或 `limits`，但不满足 Guaranteed | 中等，超出 requests 越多越先被驱逐 | 常规微服务、允许突发借用算力的应用 |
 | BestEffort | 所有容器均未设置任何 `requests` 与 `limits` | 最先被驱逐，OOM 分数最高 | 可随时重跑的离线批处理任务 |
 
-Java 应用要格外核对容器感知参数。JDK 10 引入并向后移植到 JDK 8u191 的 `-XX:+UseContainerSupport` 默认开启，让 JVM 按 cgroup 限额换算堆大小，但默认的 `MaxRAMPercentage` 只有 25%。如果容器内存 limit 为 1Gi 又未配置堆占比，最大堆只有约 256Mi；反之若沿用旧的 `-Xmx1g`，堆加上元空间、线程栈、Netty 堆外直接内存与 CodeCache 很快就会顶破 1Gi 触发 OOMKilled。
+Java 应用要格外核对容器感知参数。JDK 10 引入并向后移植到 JDK 8u191 的 `-XX:+UseContainerSupport` 默认开启，让 JVM 按 cgroup 限额换算堆大小，但默认的 `MaxRAMPercentage` 只有 25%。
+
+如果容器内存 limit 为 1Gi 又未配置堆占比，最大堆只有约 256Mi；反之若沿用旧的 `-Xmx1g`，堆加上元空间、线程栈、Netty 堆外直接内存与 CodeCache 很快就会顶破 1Gi 触发 OOMKilled。
 
 稳妥做法是把 `MaxRAMPercentage` 控制在 65% 到 70% 左右，给元空间、线程栈、Netty 直接内存和 GC 结构留足三成缓冲；如果显式传了 `-Xmx`，它会直接覆盖百分比配置。
 
@@ -155,7 +171,7 @@ spec:
 
 这里有一个很容易踩空的联动规则：一旦命名空间创建了包含 `requests.cpu`、`limits.memory` 等计算资源限制的 `ResourceQuota`，API Server 的准入控制器就会强制要求该命名空间内所有新建 Pod 必须携带对应的 `requests` 或 `limits`。
 
-如果没有配套的 `LimitRange` 自动补齐默认值，任何漏写资源字段的 Pod 都会在创建阶段直接被拒绝，ReplicaSet 事件里会持续报错 `failed quota: must specify limits.cpu, limits.memory`。配齐 `LimitRange` 既堵住了拒绝调度的漏洞，也能顺带兜底，避免业务漏写 CPU requests 导致 HPA 失效。
+缺少配套的 `LimitRange` 默认值时，漏写配额所要求资源字段的 Pod 会在创建阶段被拒绝，ReplicaSet 事件可出现 `failed quota: must specify limits.cpu, limits.memory`。配置 `LimitRange` 后还需核对实际生成的资源值，确认所需字段齐全，并避免缺少 CPU requests 导致 HPA 无法计算利用率。
 
 ## HPA 自定义指标、防抖与排查路径
 
@@ -250,13 +266,16 @@ Events:
 
 确认 requests 齐全后，先执行 `kubectl top pods -n order-prod` 检验 metrics-server 自身是否健康。如果基础资源指标正常但自定义指标依旧是 `<unknown>`，就转去检查适配器链路。
 
-此时先用 `kubectl get apiservice v1beta1.custom.metrics.k8s.io` 确认 Prometheus Adapter 的聚合 API 处于 `Available=True`，再执行 `kubectl get --raw "/apis/custom.metrics.k8s.io/v1beta1/namespaces/order-prod/pods/*/http_requests_per_second"` 拉取原始样本，核对指标名与标签是否对齐。
+此时先用 `kubectl get apiservice v1beta1.custom.metrics.k8s.io` 确认 Prometheus Adapter 的聚合 API 处于 `Available=True`，再执行 `kubectl get --raw "/apis/custom.metrics.k8s.io/v1beta1/namespaces/order-prod/pods/*/http_requests_per_second"` 拉取原始样本，
+核对指标名与标签是否对齐。
 
 评估弹性效果时，还必须把整条冷启动反应链路算清楚：metrics-server 默认采集周期约 60 秒，叠加 HPA 15 秒同步间隔、调度器分配、镜像拉取、JVM 启动以及 `readinessProbe` 连续通过时间，从流量突增到新副本真正接流往往需要 90 秒以上。秒杀或瞬时峰值不能指望 HPA 临时救火，仍需提前抬高 `minReplicas` 或配合定时预热。
 
 ## PDB 与集群节点缩容的联动边界
 
-HPA 只负责增减 Pod 副本，底层的节点扩容与回收要靠 Cluster Autoscaler。当运维执行 `kubectl drain` 升级节点，或者 Cluster Autoscaler 准备下线低负载节点时，如果没有 `PodDisruptionBudget`（PDB）约束，节点上所有副本可能同时被驱逐导致服务断档。在 K8s 1.21 起正式毕业的 `policy/v1` API 中（1.20 及更早集群使用 `policy/v1beta1`），可以给核心工作负载补上最小可用预算：
+HPA 只负责增减 Pod 副本，底层的节点扩容与回收要靠 Cluster Autoscaler。当运维执行 `kubectl drain` 升级节点，或者 Cluster Autoscaler 准备下线低负载节点时，如果没有 `PodDisruptionBudget`（PDB）约束，节点上所有副本可能同时被驱逐导致服务断档。
+
+在 K8s 1.21 起正式毕业的 `policy/v1` API 中（1.20 及更早集群使用 `policy/v1beta1`），可以给核心工作负载补上最小可用预算：
 
 ```yaml
 apiVersion: policy/v1
@@ -273,11 +292,11 @@ spec:
 
 配置 PDB 必须与 Deployment 副本数、HPA 的 `minReplicas` 联合校验，不能孤立设置。最隐蔽的运维故障出现在把 `minAvailable: 1`（或 `maxUnavailable: 0`）套在单副本应用或 `minReplicas: 1` 的服务上。
 
-在这种错配下，`kubectl get pdb` 里看到的 `ALLOWED DISRUPTIONS` 永远是 `0`。无论执行 `kubectl drain` 做内核升级，还是 Cluster Autoscaler 试图缩减空余节点，驱逐接口都会被 API Server 持续返回 `429 Too Many Requests`，整个节点卡死在 `SchedulingDisabled` 状态无法下线，节点池账单也会白白空转。
+在这种错配下，`kubectl get pdb` 的 `ALLOWED DISRUPTIONS` 会保持为 `0`。`kubectl drain` 或 Cluster Autoscaler 调用驱逐接口时，会收到 `429 Too Many Requests`，节点持续处于 `SchedulingDisabled`，无法按计划下线，仍产生节点费用。
 
 稳妥的实践是：单副本服务绝不配置 `minAvailable: 1` 或 `maxUnavailable: 0`；多副本核心服务保持 `HPA minReplicas >= 3` 并配合 `maxUnavailable: 1` 或 `minAvailable: "60%"`，保证任意时刻至少留出 1 个允许中断配额。
 
-探针、优雅停机、资源配额、HPA 防抖与 PDB 并不是彼此独立的孤立清单。把它们的超时预算、资源基准和副本下限作为一个整体对齐，集群在滚动发版、突发流量与节点维护三种高频变更里才能稳住服务可用性。
+探针、优雅停机、资源配额、HPA 与 PDB 需要共同核对超时预算、资源基准和副本下限。滚动发布检查新旧副本与排空时间，突发流量检查指标滞后与预热容量，节点维护检查可驱逐数量，分别确认服务可用性。
 
 ## 参考文档
 

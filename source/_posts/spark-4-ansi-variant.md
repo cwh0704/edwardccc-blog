@@ -12,7 +12,7 @@ cover: /img/covers/spark-4-ansi-variant.svg
 
 Spark 4.0.0 在 5 月发布后，从 3.5 升级过去的批处理作业，第一批报错大多集中在 `CAST_INVALID_INPUT`、`ARITHMETIC_OVERFLOW` 和 `DIVIDE_BY_ZERO`。根因在于 4.0 将 `spark.sql.ansi.enabled` 的默认值切成了 `true`，过去“转不回去就给 NULL”的宽松语义不再默认生效。
 
-同一版本引入的 `VARIANT` 类型，则针对半结构化 JSON 长期在“固定 Schema 改表贵”和“字符串反复解析慢”之间摇摆的老问题，给出了新的存储与查询路径。把这两项变化拆透，再配合运行环境与配套特性的核对，升级时的返工面能收敛很多。
+同一版本引入 `VARIANT`，为半结构化 JSON 提供新的存储与查询方式。固定 Schema 需要处理字段演进，字符串存储则可能重复解析；升级评估需要分别检查 ANSI 行为、VARIANT 使用边界和配套运行环境。
 
 <!-- more -->
 
@@ -63,7 +63,7 @@ FROM staging_orders
 WHERE try_cast(raw_order_id AS INT) IS NOT NULL;
 ```
 
-过去不少存量 ETL 隐含依赖了“转换失败返回 `NULL`，再用 `WHERE col IS NOT NULL` 筛掉脏行”的写法。升级时不要靠肉眼扫 SQL，把这类逻辑改成 `try_cast` 后再显式记录被丢弃的行数，既能保住作业稳定性，也能顺手把上游脏数据比例监控起来。
+存量 ETL 可能依赖“转换失败返回 `NULL`，再用 `WHERE col IS NOT NULL` 筛掉脏行”的写法。升级时应将这类逻辑改为 `try_cast`，并记录过滤行数与上游脏数据比例，再通过测试确认作业输出是否符合原有口径。
 
 ### 真实报错日志与影子对账迁移流程
 
@@ -94,7 +94,7 @@ SQLSTATE: 22007
 
 ## VARIANT 类型深度剖析
 
-半结构化数据在数据湖里一直很尴尬。埋点日志、第三方 Webhook 回调、风控特征报文经常今天多两个嵌套字段、明天某个键从整数变成字符串。此前在 Spark 里常见的三种存法各有硬伤，4.0 推出的 `VARIANT` 类型把“无固定 Schema 的灵活度”与“二进制随机访问的解析效率”折中到了一起。
+埋点日志、第三方 Webhook 回调和风控特征报文，可能新增嵌套字段或改变字段类型。固定结构、字符串与映射存储需要在 Schema 演进、解析成本和类型保真之间取舍。4.0 的 `VARIANT` 以二进制表示保存半结构化值，提供无固定 Schema 数据的存储与随机访问路径。
 
 ### 二进制编码与主流半结构化方案对比
 
@@ -176,26 +176,27 @@ exploded = parsed.lateralJoin(
 
 ### Parquet Shredding 机制与执行计划差异
 
-如果把整个 `VARIANT` 只存成一列 `(metadata, value)` 二进制结构体，查询只取 `$.event_type` 时 Parquet 仍然要把整条报文的全部字节读进内存，列裁剪和 RowGroup 级 Min/Max 统计过滤都派不上用场。Parquet 社区围绕 `VARIANT` 设计的 **Shredding（热点路径拆列）** 正是为了解决这个瓶颈：写入时将高频稳定路径拆成强类型的 `typed_value` 物理子列，其余长尾字段或类型冲突值则保留在 `value` 残余二进制列中。
+如果把整个 `VARIANT` 只存成一列 `(metadata, value)` 二进制结构体，查询只取 `$.event_type` 时 Parquet 仍然要把整条报文的全部字节读进内存，列裁剪和 RowGroup 级 Min/Max 统计过滤都派不上用场。
 
-```text
-未分片 (Unshredded Parquet 布局，Spark 4.0.0 默认)
-  payload: struct<
-    metadata : binary,         <-- 全量键名字典
-    value    : binary          <-- 整条 JSON 的二进制载荷（读单个字段也需全量 IO）
-  >
+Parquet 社区围绕 `VARIANT` 设计的 **Shredding（热点路径拆列）** 正是为了解决这个瓶颈：写入时将高频稳定路径拆成强类型的 `typed_value` 物理子列，其余长尾字段或类型冲突值则保留在 `value` 残余二进制列中。
 
-分片后 (Shredded Parquet 布局)
-  payload: struct<
-    metadata : binary,
-    value    : binary,         <-- 仅存长尾未拆列字段或类型冲突值
-    typed_value : struct<
-      event_type : struct<value: binary, typed_value: string>,   <-- 支持字典编码 + 过滤下推
-      user       : struct<typed_value: struct<
-                     id: struct<value: binary, typed_value: int64>
-                   >>
-    >
-  >
+```mermaid
+flowchart TD
+accTitle: VARIANT 未分片布局与热点路径拆列的差异
+  subgraph Unshredded["未分片：Spark 4.0.0 默认布局"]
+    U["payload struct"] --> UM["metadata binary：键名字典"]
+    U --> UV["value binary：完整 JSON 载荷"]
+    UV --> IO["读取单个 JSON 路径仍需读取完整载荷"]
+  end
+  subgraph Shredded["分片布局示意"]
+    S["payload struct"] --> SM["metadata binary"]
+    S --> SV["value binary：长尾字段与类型冲突值"]
+    S --> Typed["typed_value struct：热点路径拆列"]
+    Typed --> Event["event_type：binary 残余与 string 类型列"]
+    Typed --> User["user.id：binary 残余与 int64 类型列"]
+    Event --> Prune["类型列可用于裁剪与过滤下推"]
+    User --> Prune
+  end
 ```
 
 在本地 Spark 4.0.0 环境对默认建表写入的 `raw_webhook_events` 运行 `EXPLAIN FORMATTED`，可以看到默认仍走未分片读取，过滤条件并未下推到 Parquet Scan 层（本地示例执行计划摘录）：
@@ -211,7 +212,9 @@ exploded = parsed.lateralJoin(
          ReadSchema: struct<event_id:bigint,payload:struct<metadata:binary,value:binary>>
 ```
 
-对比强类型 `STRUCT` 列或未来完整启用 Shredding 后的执行计划，关键差别就在 `PushedFilters` 和 `ReadSchema`：强类型列会把 `EqualTo(event_type, pay_success)` 推入 `PushedFilters`，并在 `ReadSchema` 里只投影被用到的子字段；而未分片的 `VARIANT` 只能依靠分区字段 `PartitionFilters` 缩小扫描范围，`payload` 整列依然全量读出。因此在大表上直接拿 `VARIANT` 里的路径做高频点查，必须靠外层分区列或抽冗余普通列来兜底 I/O。
+对比强类型 `STRUCT` 列或未来完整启用 Shredding 后的执行计划，关键差别就在 `PushedFilters` 和 `ReadSchema`：强类型列会把 `EqualTo(event_type, pay_success)` 推入 `PushedFilters`，并在 `ReadSchema` 里只投影被用到的子字段；而未分片的 `VARIANT` 只能依靠分区字段 `PartitionFilters` 缩小扫描范围，`payload` 整列依然全量读出。
+
+因此在大表上直接拿 `VARIANT` 里的路径做高频点查，必须靠外层分区列或抽冗余普通列来兜底 I/O。
 
 ### 当前使用边界与选型判断
 
@@ -219,7 +222,7 @@ exploded = parsed.lateralJoin(
 
 跨引擎兼容性同样要谨慎评估。带 `VARIANT` 列的 Parquet 文件无法被 Spark 3.x 读取，Hive 原生表格式以及不少旧版下游连接器也不识别该类型。如果这张表要同时给 Trino、ClickHouse 或老版本 Spark 作业消费，直接把生产主表切成 `VARIANT` 会卡住下游。
 
-综合收益和边界来看，事件埋点原始层、第三方异构回调、探索性宽表这类字段频繁新增且查询只取少数路径的场景，用 `VARIANT` 能省下大量解析 CPU 与改表摩擦；而订单、账务、核心交易明细这类 Schema 稳定、高频聚合关联的事实表，坚持强类型列依然更稳、更快。
+事件埋点原始层、第三方异构回调和探索性宽表，字段频繁新增且查询只取少量路径时，可评估 `VARIANT` 对解析和表结构维护成本的影响。订单、账务和核心交易明细等 Schema 稳定、聚合关联频繁的事实表，宜继续使用强类型列，并对照执行计划确认扫描与计算成本。
 
 ## Spark 4.0 配套变化速览
 
@@ -235,13 +238,17 @@ Spark Connect 在 4.0 成为推荐的客户端接入形态，彻底将应用进�
 
 4.0 引入了符合 SQL/PSM 风格的 SQL Scripting，支持 `BEGIN ... END` 语句块、`DECLARE` 局部变量、`IF/ELSE` 分支和 `WHILE` 循环。以前需要在 Python 或 Shell 外壳里拼装多条 SQL 的轻量数据校验、条件补数脚本，现在可以直接写在纯 SQL 文件里执行，减少了胶水代码。但这套能力适合做轻量编排，不要把复杂的异常重试、跨系统回调塞进 SQL 过程块里，调试和单元测试成本会迅速抬升。
 
-Python Data Source API 则允许开发者只写 Python 类（继承 `DataSource`、`DataSourceReader`/`DataSourceWriter`）就能注册自定义的批处理或流式数据源，不必再去啃 Scala/Java 的 DataSource V2 接口。它很适合快速对接内部 HTTP 接口、小众配置库或中等吞吐的外部服务；对于每秒数百万行的高吞吐底层存储连接器，由于涉及 JVM 与 Python Worker 之间的 Arrow 跨进程数据拷贝，原生 JVM 连接器在吞吐和内存开销上仍然占优。
+Python Data Source API 则允许开发者只写 Python 类（继承 `DataSource`、`DataSourceReader`/`DataSourceWriter`）就能注册自定义的批处理或流式数据源，不必再去啃 Scala/Java 的 DataSource V2 接口。
+
+它很适合快速对接内部 HTTP 接口、小众配置库或中等吞吐的外部服务；对于每秒数百万行的高吞吐底层存储连接器，由于涉及 JVM 与 Python Worker 之间的 Arrow 跨进程数据拷贝，原生 JVM 连接器在吞吐和内存开销上仍然占优。
 
 ## 运行环境升级与上线核对
 
 4.0 对基础运行时的要求有硬性抬升：JDK 最低要求 Java 17（支持 Java 17 与 21），彻底移除 Java 8 和 11；Scala 固定为 2.13，不再提供 2.12 构建；Python 最低版本提高到 3.9。停留在 JDK 8 或 11 的老集群，升级顺序必须是先推进容器镜像和节点的 JDK 17 改造，再做 Spark 引擎切换。
 
-所有自定义 Java/Scala UDF、审计插件和第三方数据源连接器（如 Delta、Iceberg、Hudi、Kafka、JDBC 扩展包）都需要换成针对 Spark 4.0 和 Scala 2.13 重新编译的发行版，旧 JAR 包不保证二进制兼容。原有集群里散落的 `spark.sql.legacy.*` 配置也要拉清单逐项复核，确认哪些已经废弃或语义改变。上线节奏上，挑一两条非核心但覆盖 JSON 解析和密集类型转换的离线链路做灰度试点，把 ANSI 报错清零、对照 `EXPLAIN` 和任务耗时确认无明显退化，再分批推向核心任务。
+所有自定义 Java/Scala UDF、审计插件和第三方数据源连接器（如 Delta、Iceberg、Hudi、Kafka、JDBC 扩展包）都需要换成针对 Spark 4.0 和 Scala 2.13 重新编译的发行版，旧 JAR 包不保证二进制兼容。原有集群里散落的 `spark.sql.legacy.*` 配置也要拉清单逐项复核，确认哪些已经废弃或语义改变。
+
+上线节奏上，挑一两条非核心但覆盖 JSON 解析和密集类型转换的离线链路做灰度试点，把 ANSI 报错清零、对照 `EXPLAIN` 和任务耗时确认无明显退化，再分批推向核心任务。
 
 ## 参考文档
 

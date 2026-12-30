@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/kubernetes-storage-pv-pvc-statefulset.svg
 ---
 
-用 hostPath 挂本地盘跑数据库，Pod 调度到哪台节点数据就落在哪台机器上；节点维护后 Pod 被重建到另一台节点，库就空了。换成 PVC 之后数据不丢了，新的问题又来了：Pod 在另一台节点上一直 Pending，`kubectl describe` 里写着节点亲和性不匹配。存储问题多半出在调度、卷绑定、访问模式和底层存储能力没有对齐，YAML 写错反倒是少数。
+hostPath 数据与节点绑定，维护后 Pod 若在另一节点重建，原数据不会随之迁移。PVC 也受卷绑定与节点亲和性约束，新节点不符合条件时 Pod 仍可能 Pending，`kubectl describe` 会记录相应事件。排查需同时核对调度、卷绑定、访问模式和底层存储能力，不能仅凭 PVC 存在判断数据与挂载已恢复。
 
 <!-- more -->
 
@@ -56,20 +56,24 @@ spec:
 
 排障之前先把卷从申请到进容器的完整控制链路理清。在 Kubernetes 1.24 环境下，一块遵循 CSI 规范的云盘挂载要跨越控制面与节点面四个组件：
 
-```text
-PVC Created (WaitForFirstConsumer)
-  │
-  ├─1. 调度器选定目标 Node (例如 node-az1-02) 并为 PVC 写入 selected-node 注解
-  │
-  ├─2. external-provisioner 监听 PVC -> 调用 CSI CreateVolume -> 创建 PV 并置为 Bound
-  │
-  ├─3. kube-controller-manager (attachdetach-controller) 创建 VolumeAttachment 对象
-  │      └─ external-attacher 监听 VolumeAttachment -> 调用 CSI ControllerPublishVolume
-  │         把云盘挂载为宿主机块设备 (例如 /dev/nvme1n1)
-  │
-  └─4. 目标节点 kubelet 接管挂载:
-         ├─ CSI NodeStageVolume  : 格式化并挂载到节点全局目录 (/var/lib/kubelet/plugins/...)
-         └─ CSI NodePublishVolume: 通过 bind mount 映射到 Pod 容器路径 (/var/lib/mysql)
+```mermaid
+sequenceDiagram
+accTitle: WaitForFirstConsumer 下的 CSI 供给与挂载链路
+  participant Scheduler as 调度器
+  participant Provisioner as external-provisioner
+  participant Controller as attachdetach-controller
+  participant Attacher as external-attacher
+  participant Kubelet as 目标节点 kubelet
+  participant CSI as CSI 驱动
+  Scheduler->>Scheduler: 选定目标节点，PVC 写入 selected-node
+  Provisioner->>CSI: CreateVolume
+  CSI-->>Provisioner: 创建底层卷
+  Provisioner->>Provisioner: 创建 PV 并绑定 PVC
+  Controller->>Controller: 创建 VolumeAttachment
+  Attacher->>CSI: ControllerPublishVolume
+  CSI-->>Attacher: 附着为节点块设备
+  Kubelet->>CSI: NodeStageVolume：挂载到节点全局目录
+  Kubelet->>CSI: NodePublishVolume：映射到 Pod 路径
 ```
 
 ### 访问模式与挂载冲突复现
@@ -78,7 +82,7 @@ PVC Created (WaitForFirstConsumer)
 
 单 Pod 独享语义 `ReadWriteOncePod`（RWOP）在 Kubernetes 1.22 作为 alpha 引入，依赖 CSI 驱动与特性开关，在 1.24 集群中仍未达到稳定阶段，生产环境通常还是依靠 RWO 搭配 StatefulSet 约束。文件读写权限则与访问模式无关，由卷内目录属主与 Pod 安全上下文里的 `fsGroup` 共同决定。
 
-在本地测试集群中，把同一块 RWO PVC 同时挂给调度在两个节点上的 Pod，用 `kubectl describe` 与 `get volumeattachment` 就能看到典型的卡死现场：
+在本地测试集群中，将同一块 RWO PVC 同时挂给两个节点上的 Pod，用 `kubectl describe` 与 `get volumeattachment` 对照附着状态和挂载失败事件：
 
 ```bash
 $ kubectl get volumeattachment
@@ -172,13 +176,13 @@ spec:
 
 使用 StatefulSet 运行数据库或协调服务时，最容易令人意外的现象是：某台工作节点断电变成 `NotReady`，超过默认的 5 分钟驱逐宽限期后，Deployment 管理的无状态 Pod 很快就在健康节点拉起了新实例，而 StatefulSet 的 `mysql-0` 却永远停在 `Terminating` 状态，不会自动迁移重建。
 
-这是 StatefulSet 刻意遵守的“至多单实例（at-most-one）”安全约束。控制面发现节点失联时，根本无法区分这台节点究竟是彻底断电，还是仅仅与 apiserver 之间发生了网络分区。如果节点只是断网，宿主机上的 `mysql-0` 进程可能仍在运行并继续向存储写入，或仍持有分布式锁；此时若控制面贸然在另一台健康节点启动第二个 `mysql-0`，就会立刻触发双写覆盖与脑裂，直接毁坏数据一致性。
+StatefulSet 的“至多单实例（at-most-one）”约束用于避免同一序号同时运行。控制面无法区分节点断电与到 apiserver 的网络分区；失联节点上的 `mysql-0` 可能仍在写存储或持有分布式锁，此时在健康节点再启动一个 `mysql-0` 会产生双写与脑裂风险，破坏数据一致性。
 
 因为失联节点上的 kubelet 无法向 apiserver 上报容器已停止，StatefulSet 控制器会一直阻塞，直到旧节点恢复心跳完成优雅退出，或者由运维人员介入打破僵局。
 
 ### 确认节点离线后的安全强制恢复步骤
 
-人工恢复前绝不能上来就敲强制删除命令，必须先走完带外隔离确认：
+人工恢复必须先通过带外方式确认旧节点已隔离，确保旧进程不会继续写入，再执行强制删除：
 
 - 通过云厂商控制台、带外管理卡（IPMI）或物理机房确认失联节点已经彻底关机、重启或被网络隔离，确保旧进程不可能再向存储写入。
 - 检查对应云盘的挂载状态与集群里的 `VolumeAttachment`，确认底层存储已从故障节点解挂，避免新 Pod 起来后立刻报 `Multi-Attach` 阻塞。

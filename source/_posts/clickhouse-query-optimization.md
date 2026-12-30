@@ -10,119 +10,145 @@ tags:
 cover: /img/covers/clickhouse-query-optimization.svg
 ---
 
-在 ClickHouse 上按订单号查一条明细，有时要几秒甚至更久，而那个月的数据量并不夸张。看 `system.query_log` 里的 `read_rows` 会发现它接近整月行数：`order_no` 不在排序键里，查询只能把分区里的每个 granule 都扫一遍。ClickHouse 的主键索引是稀疏索引，和 MySQL 那种对任意列都能用的 B+Tree 不是一回事，优化思路也要换一套。
+按订单号返回一行，读取量却接近整月数据，通常需要检查排序键和实际扫描块。MergeTree 的主键索引按粒度记录位置，点查不会天然变成逐行定位。分区、稀疏索引、提前读取过滤列和预聚合分别改变不同阶段，优化前应先确认读取放大发生在哪里。
 
 <!-- more -->
 
-## 主键索引与分区裁剪
+## 分区与排序键各自裁剪
 
-ClickHouse 的 MergeTree 主键索引只在排序键上生效，而且每隔 `index_granularity` 行（默认 8192 行，同时受 `index_granularity_bytes` 限制）才记录一条 mark。查询过滤条件必须能匹配排序键的前缀，才能有效缩小要读的 granule 范围；只过滤排序键靠后的列、前面的列没有条件时，索引帮助有限。所以建表时 `ORDER BY` 的列顺序比索引本身更重要：把高频等值过滤列放前面，范围过滤列放后面。
+数据写入形成多个独立数据片段，每个片段按排序键组织。主键索引记录稀疏标记，默认每粒度最多八千一百九十二行，还受字节限制影响。命中索引通常缩小到若干粒度范围，仍然需要读取并过滤这些范围，返回一行不代表只读一行。
 
-分区裁剪看的是分区键表达式，和排序键索引是两套独立的剪枝。按月分区 `PARTITION BY toYYYYMM(event_date)` 时，最稳妥的写法是直接给分区列一个半开区间：
+排序键的前导等值条件通常最容易收紧范围，后续列的作用取决于前缀分布和条件表达式。缺少前导条件时，后列可能仍有部分剪枝，不能简单写成完全失效。把常见过滤组合与排序列对齐，比为每个偶发点查增加摘要索引更容易控制长期成本。
 
-```sql
-SELECT ...
-FROM events
-WHERE event_date >= '2021-04-01'
-  AND event_date < '2021-05-01'
-  AND shop_id = 1001;
-```
+### 月分区需要明确时间范围
 
-ClickHouse 能利用 `toYYYYMM` 的单调性把 `event_date` 范围映射到分区，也能识别与分区表达式完全一致的 `toYYYYMM(event_date) = 202104`。但如果分区键是 `event_date`，条件却写成 `toYYYYMM(event_time) = 202104` 或外面套了更复杂的函数，优化器不一定能推导出区间，只能扫描所有分区。另外，分区是按月还是按天要看单分区数据量，分区过多会让查询计划和文件句柄的开销变大。
+分区裁剪独立于主键索引，按月表达式分区时，直接比较日期半开区间更清楚。业务时间与写入时间是不同列，条件落错列会扫描无关分区，甚至算错结果。分区过细会增加目录、片段和合并管理开销，不宜按高基数订单号逐值分区。
 
-验证实际读取的数据量和 part 状态，靠 `system.parts` 和 `system.query_log` 最直接：
+排查应同时看活跃片段数量、分区行数与查询日志中的读取行数。日志需要等待刷新，检查时限定数据库、表和查询标识，避免同名表混淆。读取量大还可能来自排序或聚合前的宽投影，不能看到慢查询就立即修改索引粒度。
 
-```sql
-SELECT partition, count() AS parts, sum(rows) AS rows,
-       formatReadableSize(sum(bytes_on_disk)) AS disk_size
-FROM system.parts
-WHERE table = 'events' AND active
-GROUP BY partition
-ORDER BY partition;
+## 摘要索引与提前过滤
 
--- 刚跑完的查询还在日志缓冲区里，先刷一下
-SYSTEM FLUSH LOGS;
+跳数索引为若干粒度记录摘要，只在摘要能够排除匹配时跳过数据。最小最大值适合与排序相关的范围列，有限集合适合块内不同值较少的列，布隆过滤适合等值与集合查询。全局基数低不代表每个块都可排除，大多数块都含目标状态时，摘要索引可能没有收益。
 
-SELECT query_duration_ms, read_rows, result_rows,
-       formatReadableSize(read_bytes) AS read_size, query
-FROM system.query_log
-WHERE type = 'QueryFinish' AND event_date = today()
-ORDER BY query_duration_ms DESC
-LIMIT 5;
-```
+| 手段 | 减少的工作 | 明确边界 |
+| --- | --- | --- |
+| 分区裁剪 | 无关分区 | 条件必须对应分区表达式 |
+| 主键索引 | 无关粒度范围 | 稀疏标记不定位单行 |
+| 跳数索引 | 摘要排除的数据块 | 有误判或摘要饱和 |
+| PREWHERE | 后续宽列读取 | 不自动减少所有粒度 |
+| 物化视图 | 重复聚合输入 | 只处理触发写入的数据 |
 
-如果 `read_rows` 比 `result_rows` 大几个数量级，说明大部分时间在无效扫描，先考虑分区裁剪和排序键设计，再考虑加索引。调试时还可以开启 `force_index_by_date=1` 或 `force_primary_key=1`，条件无法用上对应索引时查询会直接抛异常；`EXPLAIN` 可以看查询计划里的读取步骤，条件写错导致索引或分区裁剪没生效时很容易暴露出来。
+有限集合超过容量后不能继续可靠地排除块，布隆过滤可能误判存在，但不会以允许的误判率漏掉真实匹配。索引粒度越粗，文件越小，剪枝也越粗。新加索引只自动覆盖后续写入，历史物化需要资源预算；元数据中出现索引定义，不代表所有旧片段已经具备索引。
 
-## 跳数索引（Data Skipping Index）
+提前过滤先读过滤所需的窄列，筛掉不匹配行后再读取其他列，适合宽表和强选择性条件。它与粒度剪枝不同，可能读取同样数量的粒度但减少字节。查询还应限制投影，避免把不需要的文本列一起取出；自动移动条件的结果需要结合实际读取量验证。
 
-排序键之外的列可以用跳数索引减少数据块扫描。它不给每一行建索引，而是每个索引块记录一份摘要；索引块大小由 `GRANULARITY` 个 granule 组成，比如 `GRANULARITY 4` 覆盖 `4 × 8192` 行。常见类型有：
+### 点查与宽表需要不同布局
 
-- `minmax`：记录块内最小值和最大值，适合范围过滤或有相关性的列；
-- `set(N)`：记录块内最多 N 个去重值，适合块内基数不高的枚举列；如果块内去重值超过 N，集合为空，索引就失效了；
-- `bloom_filter([fpr])`：适合等值、IN 过滤，如订单号、用户 ID，参数是误判率，默认 0.025；
-- `ngrambf_v1`：按 n-gram 建 Bloom Filter，适合 `LIKE '%keyword%'` 这类子串匹配；
-- `tokenbf_v1`：按非字母数字分隔出的 token 建 Bloom Filter，适合按整词检索，做不了词内子串匹配。
+订单号点查若持续扫描大量粒度，可以评估独立的按订单号排序表，而非不断收紧全表粒度。它会多保存一份数据，并增加写入和一致性维护。低频点查可能接受扫描，高频点查才值得承担第二份布局，不能用同一排序键同时满足所有分析与交易式访问。
+
+## 八行实验验证聚合与回填
+
+实验面向本地二十一点三版本，新建专用数据库，金额按整数分保存。先写四行历史数据，再创建视图并写四行新数据。查询同一个店铺日期，验证视图只收到新写入；使用固定历史编号回填后，再与明细聚合交叉校验。末尾只删除本次测试库。
 
 ```sql
-ALTER TABLE events
-  ADD INDEX idx_order_no order_no TYPE bloom_filter(0.01) GRANULARITY 4,
-  ADD INDEX idx_event_type event_type TYPE set(16) GRANULARITY 1;
-
--- 对已有历史数据物化索引；新写入的 part 会自动生成索引
-ALTER TABLE events MATERIALIZE INDEX idx_order_no;
+CREATE DATABASE lab_clickhouse_2021;
+CREATE TABLE lab_clickhouse_2021.events (
+  event_date Date, shop_id UInt32, order_no String,
+  amount UInt64, user_id UInt64,
+  INDEX idx_order_no order_no TYPE bloom_filter(0.01) GRANULARITY 1
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(event_date)
+ORDER BY (shop_id, event_date, order_no)
+SETTINGS index_granularity = 2, index_granularity_bytes = 0;
+INSERT INTO lab_clickhouse_2021.events VALUES
+  ('2021-04-01',1,'o1',1000,10),('2021-04-01',1,'o2',2000,11),
+  ('2021-04-02',2,'o3',3000,12),('2021-03-31',2,'o4',4000,12);
+CREATE TABLE lab_clickhouse_2021.gmv_by_shop_day (
+  event_date Date, shop_id UInt32,
+  gmv AggregateFunction(sum, UInt64),
+  buyers AggregateFunction(uniq, UInt64)
+) ENGINE = AggregatingMergeTree ORDER BY (event_date, shop_id);
+CREATE MATERIALIZED VIEW lab_clickhouse_2021.mv_gmv
+TO lab_clickhouse_2021.gmv_by_shop_day AS
+SELECT event_date, shop_id, sumState(amount) AS gmv, uniqState(user_id) AS buyers
+FROM lab_clickhouse_2021.events GROUP BY event_date, shop_id;
+INSERT INTO lab_clickhouse_2021.events VALUES
+  ('2021-04-01',1,'o5',5000,10),('2021-04-01',1,'o6',6000,13),
+  ('2021-04-02',2,'o7',7000,14),('2021-03-31',2,'o8',8000,12);
+SELECT sumMerge(gmv) AS gmv, uniqMerge(buyers) AS buyers
+FROM lab_clickhouse_2021.gmv_by_shop_day
+WHERE event_date = '2021-04-01' AND shop_id = 1;
+INSERT INTO lab_clickhouse_2021.gmv_by_shop_day
+SELECT event_date, shop_id, sumState(amount), uniqState(user_id)
+FROM lab_clickhouse_2021.events
+WHERE order_no IN ('o1','o2','o3','o4') GROUP BY event_date, shop_id;
+SELECT sumMerge(gmv) AS gmv, uniqMerge(buyers) AS buyers
+FROM lab_clickhouse_2021.gmv_by_shop_day
+WHERE event_date = '2021-04-01' AND shop_id = 1;
+SELECT count() AS orders, sum(amount) AS gmv, uniq(user_id) AS buyers
+FROM lab_clickhouse_2021.events
+PREWHERE shop_id = 1
+WHERE event_date >= '2021-04-01' AND event_date < '2021-04-02';
+DROP DATABASE lab_clickhouse_2021;
 ```
 
-跳数索引只能把扫描范围从整个分区缩小到若干 granule，不会变成真正的点查；高选择性的等值查询如果不在排序键中，加索引能起作用，但更值得考虑的是调整排序键，或者为点查单独建一张以该列为主键的表。`GRANULARITY` 越大，索引文件越小，但每次能跳过的范围越粗；索引本身也占磁盘和内存，写入与合并时还要额外计算，不要给低选择性列堆索引。另外，`ADD INDEX` 只影响之后新写入的数据，历史数据必须执行 `MATERIALIZE INDEX` 才会生效。
+本地测试环境预期输出为：
 
-## PREWHERE 与物化视图
-
-`PREWHERE` 是 ClickHouse 特有的过滤优化：先只读取过滤条件用到的列并筛掉不满足的行，再读取后续需要的列。对于过滤性强、过滤列占比小的查询，能明显减少读取量。`optimize_move_to_prewhere` 默认开启，优化器会自动把 WHERE 中合适的条件下推为 PREWHERE；带 `FINAL`、复杂表达式或特定版本下自动下推可能失效，可以手工写 PREWHERE 把高选择性、代价低的条件下移，但不要在 PREWHERE 和 WHERE 里重复写同一个条件。
-
-物化视图改变的是查询模式本身。ClickHouse 的物化视图不做定时刷新，它是个插入触发器：源表有新 block 写入时，对这批数据执行 MV 的 SELECT，并把结果写入目标表。配合 `AggregatingMergeTree` 和 `-State / -Merge` 组合器，可以把明细表的聚合结果实时维护出来：
-
-```sql
-CREATE TABLE gmv_by_shop_day (
-    event_date Date,
-    shop_id    UInt32,
-    gmv        AggregateFunction(sum, Decimal(12, 2)),
-    buyers     AggregateFunction(uniq, UInt64)
-) ENGINE = AggregatingMergeTree
-ORDER BY (event_date, shop_id);
-
-CREATE MATERIALIZED VIEW mv_gmv_by_shop_day TO gmv_by_shop_day AS
-SELECT event_date, shop_id,
-       sumState(amount) AS gmv,
-       uniqState(user_id) AS buyers
-FROM events
-GROUP BY event_date, shop_id;
-
--- 查询时用对应的 Merge 组合器合并中间状态
-SELECT event_date, shop_id,
-       sumMerge(gmv) AS gmv,
-       uniqMerge(buyers) AS buyers
-FROM gmv_by_shop_day
-WHERE event_date = '2021-04-23'
-GROUP BY event_date, shop_id;
+```text
+新写入的视图：gmv=11000，buyers=2
+回填后的视图：gmv=14000，buyers=3
+明细交叉校验：orders=4，gmv=14000，buyers=3
 ```
 
-使用时要注意几点：物化视图只对创建之后的新写入生效，历史数据需要单独跑一次 `INSERT SELECT` 回填；虽然 `CREATE MATERIALIZED VIEW ... POPULATE` 可以顺带导入存量数据，但导入期间的并发写入可能被漏掉，大表回填一般用独立的 `INSERT SELECT` 或直接写目标表。源表的更新或删除不会自动反映到物化视图，重算需要重建；带 JOIN 的物化视图只由主表（JOIN 左侧的表）的写入触发，维表更新不会联动，这和传统数仓里“定期刷新物化视图”的做法完全不同。此外，每个插入 block 都会同时写源表和 MV 目标表，物化视图多了会增加写入放大，只给确实高频的聚合建。
+实验没有连接 ClickHouse 服务，输出不包含未测量的读取量或耗时。关闭字节粒度限制、每两行一个标记仅用于小样本展示，不是生产配置。两个写入批次可能形成不同片段，后台合并也会改变布局，因此不能从八行结果推断真实索引扫描数量。
 
-## 慢查询的排查顺序
+## 用粒度模型检查剪枝假设
 
-1. 看 `system.query_log` 的 `read_rows / result_rows`、`read_bytes` 和耗时，确认是否是扫描放大；必要时先 `SYSTEM FLUSH LOGS`。
-2. 检查分区键条件是否出现在 WHERE 中，能否被优化器映射到分区范围；优先写成分区列上的直接范围比较。
-3. 检查过滤条件是否命中排序键前缀；用 `force_index_by_date`、`force_primary_key` 或 `EXPLAIN` 验证，确认不是条件漏写或套了多余函数。
-4. 避免 `SELECT *`，只选需要的列；大 ORDER BY、高基数 GROUP BY 可能触发内存限制，必要时调 `max_bytes_before_external_group_by`、`max_bytes_before_external_sort` 让中间结果落盘，并把排序尽量对齐排序键以利用 `optimize_read_in_order`。
-5. 对高基数去重，考虑 `uniqCombined` 这类近似算法，在内存和精度之间取平衡；确需精确去重时尽量先过滤再聚合。
-6. 检查小 part 数量：`system.parts` 里 active part 过多时，合并压力和查询开销都会上升，排查写入方式是否过于零碎。
-7. 分布式场景下确认过滤条件能下推到各分片，跨分片聚合和去重尽量放在预聚合表里做，避免 `uniqExact` 这类操作在发起节点汇总海量中间结果。
+可以把四月六行记录排序后每两行分组，检查店铺过滤理想情况下覆盖多少行。模型假设只有一个片段、固定粒度、没有自适应字节限制，不实现真正的主键区间算法。它只帮助区分分区行数与候选粒度覆盖量，不能作为数据库性能证据。
 
-优化的顺序和读取路径一致：先让查询只读必要的分区和列，再让过滤尽早生效，跳数索引和物化视图放在后面，专门补足特定查询模式。
+```python
+rows = [
+    ("202104", 1, "o1"), ("202104", 1, "o2"),
+    ("202104", 2, "o3"), ("202103", 2, "o4"),
+    ("202104", 1, "o5"), ("202104", 1, "o6"),
+    ("202104", 2, "o7"), ("202103", 2, "o8"),
+]
+partition = sorted(row for row in rows if row[0] == "202104")
+granules = [partition[i:i + 2] for i in range(0, len(partition), 2)]
+selected = [group for group in granules if any(row[1] == 1 for row in group)]
+covered = sum(map(len, selected))
+assert (len(partition), len(selected), covered) == (6, 2, 4)
+print("model partition_rows", len(partition), "granules", len(selected), "covered_rows", covered)
+```
+
+本地模型实际输出为：
+
+```text
+model partition_rows 6 granules 2 covered_rows 4
+```
+
+真实片段边界可能让目标店铺与其他店铺共享粒度，候选范围还会包含不匹配行。验证优化时需要固定查询条件，比较读取行数、读取字节和片段状态，结果数量必须一致。高基数聚合与排序还要关注中间状态内存，不能把剪枝成功当成整个查询已经便宜。
+
+## 物化视图的维护与回退
+
+物化视图对插入块执行转换，将聚合状态写入目标表。目标表中的多个状态需要用对应合并函数读取，后台合并不应成为查询正确性的前提。源表历史更新或删除不会自动撤销已写状态，重复回填会重复累计金额，去重买家与金额累计也有不同的重复敏感性。
+
+### 回填边界应按写入批次定义
+
+实验用固定编号区分历史批次，真实系统需要稳定的写入水位、暂停窗口或可靠的增量衔接。仅按业务日期划分，迟到数据可能落入已回填区间，造成重复或遗漏。回填前记录来源与范围，完成后对照明细；发现错误时，按受影响范围重建目标区间，避免无边界地追加修正。
+
+带连接的视图还要区分触发表和维度表。维度更新不会自动重算此前已经输出的聚合，迟到维度也可能让同一业务事件在不同写入批次得到不同结果。需要稳定历史口径时，可以保存事件时的维度快照，或安排明确范围的重建，不能依赖查询时连接来修复所有旧状态。
+
+金额累计需要定义退款、撤销和重复事件的处理。聚合状态只能合并已输入的数据，不会自动理解业务冲正；重复金额会累计，去重买家却可能不变，因此买家数正确不能证明金额正确。验收应同时检查事件唯一性、金额总和与日期归属，出现偏差时保留明细作为重算来源。
+
+重建目标表时应限制历史扫描和写入并发，避免与正常合并争抢磁盘。新表完成后再切换查询，旧表保留到增量追平且口径验收通过；删除旧目标无法撤销已经产生的查询结果，回退还需要确认新写入仍可从明细重新计算。
+
+新增视图会增加写入转换与目标表维护，失败可能影响写入链路，不能只评估查询收益。使用新目标表灰度，保留原查询作为回退路径；切换失败时恢复读取旧表，停止新视图前确认增量不会丢失。排序键改变需要重写数据，摘要索引和视图也应分阶段验收，避免一次改动引入多种资源压力。
 
 ## 参考文档
 
-- [ClickHouse Documentation — A Practical Introduction to Primary Indexes](https://clickhouse.com/docs/guides/clickhouse/data-modelling/sparse-primary-indexes)
-- [ClickHouse Documentation — Understanding Data Skipping Indexes](https://clickhouse.com/docs/concepts/features/performance/skip-indexes/skipping-indexes)
-- [ClickHouse Documentation — Materialized Views](https://clickhouse.com/docs/concepts/features/materialized-views)
+- [ClickHouse 21.3 — MergeTree 与稀疏索引](https://raw.githubusercontent.com/ClickHouse/ClickHouse/v21.3.3.14-lts/docs/en/engines/table-engines/mergetree-family/mergetree.md)
+- [ClickHouse 21.3 — CREATE VIEW](https://raw.githubusercontent.com/ClickHouse/ClickHouse/v21.3.3.14-lts/docs/en/sql-reference/statements/create/view.md)
+- [ClickHouse 21.3 — AggregatingMergeTree](https://raw.githubusercontent.com/ClickHouse/ClickHouse/v21.3.3.14-lts/docs/en/engines/table-engines/mergetree-family/aggregatingmergetree.md)
 - [ClickHouse Primary Keys (Altinity Blog)](https://altinity.com/blog/2017-11-27-clickhouse-primary-keys)
 - [ClickHouse Materialized Views Illuminated, Part 1 (Altinity Blog)](https://altinity.com/blog/clickhouse-materialized-views-illuminated-part-1)

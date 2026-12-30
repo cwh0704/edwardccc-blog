@@ -7,6 +7,9 @@
     "clean": "hexo clean",
     "deploy": "hexo deploy",
     "lint:posts": "python3 tools/lint-posts.py",
+    "lint:quality": "python3 tools/lint-posts.py --strict-quality",
+    "test:quality-tools": "node --test tools/test-diagram-fences.cjs && python3 tools/test-reflow-posts.py && python3 tools/test-lint-posts.py && python3 tools/test-style-proposals.py && python3 tools/test-online-content.py && python3 tools/check-post-examples.py",
+    "test:diagrams": "node tools/check-diagrams.cjs",
     "server": "hexo server"
   },
   "hexo": {
@@ -29,10 +32,12 @@
     "hexo-renderer-stylus": "^3.0.1",
     "hexo-server": "^3.0.0",
     "hexo-theme-icarus": "^7.0.1",
-    "hexo-theme-landscape": "^1.0.0"
+    "hexo-theme-landscape": "^1.0.0",
+    "mermaid": "11.17.2"
   },
   "devDependencies": {
     "@fortawesome/fontawesome-free": "^6.0.0",
+    "playwright": "1.66.1",
     "wrangler": "^4.173.1"
   },
   "description": "edwardccc - personal tech blog (Hexo + Icarus Cyberpunk + Pages CMS)",

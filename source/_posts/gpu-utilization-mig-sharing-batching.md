@@ -10,75 +10,123 @@ tags:
 cover: /img/covers/gpu-utilization-mig-sharing-batching.svg
 ---
 
-监控面板上某推理服务的 GPU 利用率长期只有个位数到二十几，第一反应是请求太少。但点开细节，显存已经占了七八成，显存带宽接近饱和。利用率这个指标本身就有歧义：常见导出值 `DCGM_FI_DEV_GPU_UTIL` 只是采样周期内 GPU 有 kernel 在运行的时间比例，不代表算力被有效使用。做 GPU 成本优化，第一步是把瓶颈定位在算力、显存、带宽、调度还是批处理策略上。
+GPU 活跃度低、显存占用高可以同时出现。权重常驻显存，解码阶段每轮处理少量 token，CPU 预处理或排队又可能留下空档。单个利用率指标无法判断是哪种瓶颈，更不能直接推导“多开几个副本就能降低成本”。优化需要同时约束有效工作、等待时间与隔离范围。
 
 <!-- more -->
 
-## 先换指标，再看优化
+## 先分清指标与业务账本
 
-DCGM 里几组指标口径不同，混着看很容易误判。`DCGM_FI_DEV_GPU_UTIL` 类似引擎活跃时间占比；`DCGM_FI_DEV_MEM_COPY_UTIL` 反映的是拷贝引擎的利用率，不一定覆盖所有显存读写，在 MIG 实例上还可能拿不到值。判断显存带宽更可靠的是 profiling 指标 `DCGM_FI_PROF_DRAM_ACTIVE`，它表示显存接口在收发数据的时间比例；显存分配则看 `DCGM_FI_DEV_FB_USED` 和 `DCGM_FI_DEV_FB_FREE`。要看算力是否用满，可以补充 `DCGM_FI_PROF_SM_ACTIVE`、`DCGM_FI_PROF_SM_OCCUPANCY` 和 `DCGM_FI_PROF_PIPE_TENSOR_ACTIVE`。这些 `DCGM_FI_PROF_*` 字段在 dcgm-exporter 默认采集表里常是注释掉的，需要显式开启，部分卡型和 MIG 组合也不支持 profiling 字段，上线前要在目标机器验证。
+`DCGM_FI_DEV_GPU_UTIL` 描述采样周期内设备执行工作的活跃程度，不能当成有效 FLOPs 利用率。`DCGM_FI_DEV_FB_USED` 和 `DCGM_FI_DEV_FB_FREE` 描述显存分配；profiling 字段里的 DRAM、SM 和 Tensor 管线活跃度回答不同问题，也不能互相替代。
 
-一个每次只跑极小 kernel 但一直占着显存的进程，可能让利用率看起来很高而有效吞吐很低；反过来，解码阶段做 memory-bound 的小矩阵乘时，SM 利用率不高但显存带宽已经满了。所以更该看业务指标：每卡每秒生成 token 数、单位成本 token、TTFT/TPOT、排队等待、有效请求占比，再结合显存占用、DRAM 活跃度、Tensor Core 利用率和批大小判断瓶颈。批大小长期是一且 DRAM 活跃度高，优化方向是增加并发和拼批；显存接近上限且频繁触发抢占或重算，方向是量化、缩短上下文或加副本；SM 和 DRAM 都低，要查调度空档、CPU 预处理或请求队列。
+采集字段是否可用受卡型、驱动、MIG 模式和配置影响。缺失值应标成不可观测，不能填零后解释成设备空闲。多进程共享同卡时，设备遥测不能可靠分解到每个 Pod，按 Pod 求和还可能把同一物理设备算多次。
 
-## MIG：用硬件切分换取隔离
+### 用请求指标约束优化方向
 
-MIG（Multi-Instance GPU）把一张卡切成若干独立实例，每个实例有隔离的 SM、L2 切片、显存和显存带宽，故障域也分开。大卡通常能切出从 1g 到 7g 不等的规格，具体组合和显存容量取决于卡型，例如 A100 有 1g.5gb 到 7g.40gb，H100 有 1g.10gb 到 7g.80gb。它主要出现在数据中心 GPU 上，消费级显卡一般不支持；同一张卡最多切出 7 个计算切片，切片规格创建后不能动态调整，要改只能驱逐重配。
+业务账本记录排队等待、TTFT、TPOT、成功请求数和有效输出 token。重试、取消后丢弃的输出单独计数，避免把无用计算当吞吐。成本按物理卡时和节点开销核算，再除以符合质量与延迟要求的请求或 token。
 
-Kubernetes 里通过 NVIDIA device plugin 的 MIG 策略把实例暴露为资源。`mixed` 策略把 MIG 设备暴露为 `nvidia.com/mig-1g.10gb` 这类资源，同时把未启用 MIG 的整卡暴露为 `nvidia.com/gpu`；`single` 策略则把每个 MIG 设备都当成 `nvidia.com/gpu` 暴露，要求节点上所有 GPU 都启用 MIG 且 profile 一致。设备插件配置只负责暴露方式，MIG 模式本身还要由 GPU Operator 的 MIG Manager 或 `nvidia-smi mig` 预先配置好。
+显存紧张优先查权重、KV、激活与碎片；DRAM 活跃且批次小，检查是否能在延迟预算内增加并发；SM 与 DRAM 都低，查 CPU 预处理、数据搬运和调度间隙。任何方向都需对照真实请求长度分布，不能由一张平均曲线直接决定配置。
 
-```yaml
-# device plugin 配置：mixed 策略同时暴露整卡和 MIG 实例
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: device-plugin-config
-data:
-  config.yaml: |
-    version: v1
-    flags:
-      migStrategy: mixed
-```
+监控按设备聚合已用和空闲显存，分子分母必须来自同一组设备。MIG profile 分别看容量，不把小切片空闲显存当成整卡连续空间。业务指标只用低基数的版本、路由和结果维度，输入内容与租户标识留在受控审计中。
 
-MIG 适合小模型推理、多团队隔离、开发和测试环境，以及希望有稳定性能边界的在线服务，调度时 Pod 直接申请对应 profile 的资源名。它的限制也很明显：小切片跑不了大模型，跨切片做张量并行也不合适；切分固定后弹性变差，突发流量只能靠多副本或额外整卡吸收。因此它更适合“小模型多实例”，而不是“把大模型拆到多片上跑”。
+## MIG 用固定切片换取资源边界
 
-## 时间片共享与 MPS 的隔离代价
+MIG 将支持的 GPU 划分成独立实例，为实例提供计算、显存和相关硬件资源隔离。以 A100、H100 为例，profile 的可选组合与显存容量依卡型而异。不能把某张卡的 `1g.10gb` 名称套到所有设备上，配置前先确认型号与支持的布局。
 
-时间片共享通过 device plugin 把一张卡虚拟成多个可调度副本，多个容器轮流使用 GPU。它的配置最简单，能提高开发测试和低优先级任务的利用率，但显存、计算没有隔离，所有副本还在同一个故障域里，一个容器爆显存或崩溃可能影响同卡其他容器。硬件层面各进程按时间片大致均分执行时间，Pod 申请两个共享副本并不代表能拿到双倍算力。
+Kubernetes 的 `mixed` 策略以 profile 名称呈现实例，`single` 策略要求满足统一 MIG 布局约束。设备插件呈现资源，不负责创建实例。布局由 MIG Manager 等组件维护，切分完成后应检查实际资源登记和应用内设备可见性。
+
+小实例适合能放进对应容量的模型或任务。碎片也会从整卡转移到 profile：空着几个小切片，不代表一个大请求能获得足够连续显存。把模型权重、最长请求的 KV 和运行时余量一起校验，不能仅凭权重大小选切片。
+
+重配要求停止目标 GPU 上的用户工作负载，部分环境还需重启。保存旧布局、停止新请求并迁移已有请求后再修改；回退也是同样的排空重配流程。MIG 隔离不覆盖宿主机、网络、卷和控制面权限，仍要管理租户信任域。
+
+## 时间片、MPS 与批处理不能混为一谈
+
+时间片让多个进程分享同一设备，逻辑副本没有增加显存，也没有显存与故障隔离。进程数量和行为会影响执行机会，申请两个副本不承诺双倍算力。共享资源采用独立名称，并限制单次申请，能减少把共享当独占使用的误解。
 
 ```yaml
-# 时间片共享示例：每张卡对外暴露 4 个共享副本
 version: v1
 sharing:
   timeSlicing:
-    renameByDefault: true            # 暴露为 nvidia.com/gpu.shared，避免和独占资源混用
-    failRequestsGreaterThanOne: true # 拒绝一次申请多个共享 GPU 的 Pod
+    renameByDefault: true
+    failRequestsGreaterThanOne: true
     resources:
       - name: nvidia.com/gpu
         replicas: 4
 ```
 
-时间片和 MPS 互斥，而且同一节点上所有 GPU 只能采用同一种共享方式，不能按卡单独配置。对延迟敏感的在线推理不建议用时间片超卖，它更适合 Notebook、CI、离线评测这类能容忍抖动的负载，并用节点选择器把共享节点和独占节点分开。
+此配置定义 device plugin 的共享策略，还需被 Operator 配置引用并核对登记结果。MPS 通过服务进程协调多个客户端，并提供相关资源限制手段；客户端、插件与框架的兼容性需要专项验证，不能把进程配额等同于 MIG 的硬件隔离。
 
-MPS（Multi-Process Service）允许多个进程并发执行 kernel，由 MPS 控制守护进程按客户端划分显存和算力上限，减少时间片轮转和上下文切换开销。和纯时间片相比，它在资源配额上更可控，但故障隔离仍不如 MIG。设备插件里的 MPS 支持目前仍标记为实验特性，只支持整卡资源，不能和 MIG 同时启用，配置和排障成本也更高。需要可预期的 P99 或强隔离时，还是回到 MIG 或独立卡；MPS 更适合允许互相干扰的批处理，或同一团队共享同一张卡的多个小服务。
+| 手段 | 主要控制对象 | 适合条件 | 不能承诺 |
+| --- | --- | --- | --- |
+| MIG | 固定硬件实例 | 小模型、明确容量与隔离需求 | 在线无损改变切片 |
+| 时间片 | 共享设备的进程执行机会 | 可信团队、容忍抖动的任务 | 显存隔离、固定延迟 |
+| MPS | 多进程并发及相关配额 | 已验证兼容的小任务 | 跨信任域硬隔离 |
+| 连续批处理 | 同一推理服务的请求调度 | 有并发请求且 KV 充足 | 自动提升所有负载的吞吐 |
 
-## 连续批处理与调度参数
+共享方式属于节点资源策略，连续批处理属于服务内部策略。两层可能叠加干扰：服务增加并发，邻居进程又争抢同卡资源，尾延迟难以解释。需要稳定服务指标时先在独占设备上找批处理参数，再评估共享方案。
 
-很多“GPU 利用率低”的问题出在批处理没开好。推理引擎的 continuous batching 会把到达时间相近的请求动态拼批，区分预填充和解码阶段，配合分块预填充避免长 prompt 阻塞短请求。需要调的典型参数包括最大并发序列数、最大 batched token 数、KV Cache 显存占比和最大上下文长度，例如 vLLM 里对应 `--max-num-seqs`、`--max-num-batched-tokens`、`--gpu-memory-utilization` 和 `--max-model-len`。批越大吞吐越高，但单请求 TTFT 和 TPOT 会上升，生产上要按 SLO 找拐点，别一味拉高 batch。
+## 连续批处理的 token 与等待预算
 
-```promql
-# 显存占用比例：接近 1 时考虑量化、缩短上下文或加副本
-sum by (namespace, pod) (DCGM_FI_DEV_FB_USED{job="dcgm-exporter"})
-/
-(
-  sum by (namespace, pod) (DCGM_FI_DEV_FB_USED{job="dcgm-exporter"})
-  + sum by (namespace, pod) (DCGM_FI_DEV_FB_FREE{job="dcgm-exporter"})
-)
+固定批次常需要等最慢序列结束才换下一批，已完成序列的槽位继续空占。连续批处理在迭代间移走完成请求并引入新请求，减少槽位浪费。真实实现还受 KV 分配、预填充、解码和抢占影响，不能由槽位减少推断等比例加速。
 
-# DRAM 活跃度长期接近 1，说明解码阶段受显存带宽限制
-avg by (namespace, pod) (DCGM_FI_PROF_DRAM_ACTIVE{job="dcgm-exporter"})
+vLLM 的 `--max-num-seqs` 约束并发序列，`--max-num-batched-tokens` 约束调度 token，`--gpu-memory-utilization` 控制引擎显存预算，`--max-model-len` 限制序列长度。提高批次上限可能增加预填充峰值和等待，参数应由容量与 SLO 一起决定。
+
+长输入可能占据预填充预算，让短请求等待。分块预填充可以限制单轮工作量，但仍需检查公平性和请求截止时间。队列有最大长度与等待期限，过期请求及时取消并释放 KV，重试请求重新计算预算，不能悄悄叠加并发。
+
+准入时按输入长度加允许的最大输出预留 token 预算，不能只按当前已生成长度判断。请求之间可能共享前缀，但没有实际命中证据时仍按不共享估算。批内长短序列混合产生的块碎片和预填充峰值单独留余量，避免理论容量全部用于新请求。
+
+测试区分冷启动、预热和稳定阶段，保存请求到达顺序与长度分布。增加批次后，吞吐改善和排队增长可能同时出现；将所有阶段混成平均值会隐藏初始化成本。服务端接受请求的数量与按期成功完成的数量分别统计，取消后的计算不能算收益。
+
+### 离线比较槽位浪费
+
+保存为 `batch_slots.py`，执行 `python3 -I batch_slots.py`。三个合成请求的输出长度为二、五、三，每个活跃序列每轮消耗一个槽位。这里没有 GPU、模型或时间单位，只比较固定批次与可替换槽位的调度记账。
+
+```python
+from collections import deque
+
+lengths = [2, 5, 3]
+fixed_slots = len(lengths) * max(lengths)
+queue = deque(lengths)
+active = []
+used_slots = 0
+rounds = 0
+while queue or active:
+    while queue and len(active) < 2:
+        active.append(queue.popleft())
+    used_slots += len(active)
+    active = [remaining - 1 for remaining in active if remaining > 1]
+    rounds += 1
+assert fixed_slots == 15
+assert used_slots == sum(lengths) == 10
+assert rounds == 5
+print("useful_tokens=" + str(sum(lengths)))
+print("fixed_slots=" + str(fixed_slots) + " wasted=" + str(fixed_slots - sum(lengths)))
+print("continuous_slots=" + str(used_slots) + " rounds=" + str(rounds))
+kv_budget_tokens = 12
+reserved = [6, 5, 4]
+print("kv_budget=" + str(kv_budget_tokens) + " demand=" + str(sum(reserved)))
+assert sum(reserved) > kv_budget_tokens
+print("admit_all=False")
 ```
 
-如果多个请求共享很长的系统提示词，开启前缀缓存能显著减少重复预填充，不过不同引擎和版本的默认值不一样，需要显式确认配置。显存带宽受限时，在支持的硬件上使用 FP8/INT8 量化或权重压缩能降低带宽压力并容纳更大 batch，前提是跑过任务准确率评测。调度层面可以做 binpack：把小副本集中到少数卡上，把整卡留给大模型；对延迟不敏感的离线任务用可抢占的 spot 节点，并配置优先级和检查点。不要只看单卡利用率，集群级的碎片率、Pending Pod 数量、SLO 达成率和单请求成本才是最终账本；把利用率从 30% 拉到 80% 却让 P95 延迟翻倍，通常不是划算的优化。
+本地离散调度夹具实测输出：
+
+```text
+useful_tokens=10
+fixed_slots=15 wasted=5
+continuous_slots=10 rounds=5
+kv_budget=12 demand=15
+admit_all=False
+```
+
+实验建立了这个简化模型中的槽位浪费与 KV 超额准入关系。五轮不是五毫秒，固定批次和连续批处理使用的并发上限也不同，不能拿它们做速度对比。真实引擎需要测量预填充、解码、调度和释放内存的开销。
+
+## 优化发布与回退门槛
+
+每次只改变一组参数，固定输入输出长度分布、质量评测集和设备条件。先检查请求成功率、尾延迟与显存峰值，再看有效吞吐。量化可以减轻权重或 KV 压力，但没有业务准确率对照时不能记作无代价优化。
+
+租户队列分别设置并发和 token 配额，批内数据不能跨请求回传。共享前缀需要确认数据本来允许共享，缓存命中不能越过授权。受限输出和异常日志也需脱敏，设备共享策略不会替服务完成数据隔离。
+
+灰度保留旧参数的服务池，出现 OOM、质量回退或 SLO 恶化时停止新流量，排空当前请求后恢复配置。切换 MIG 另走节点排空流程，不能与应用批次参数一同热改。GPU 性能与成本收益应以目标设备上的请求实测结果评估。
 
 ## 参考文档
 

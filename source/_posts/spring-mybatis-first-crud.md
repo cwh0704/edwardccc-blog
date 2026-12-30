@@ -11,7 +11,7 @@ tags:
 cover: /img/covers/spring-mybatis-first-crud.svg
 ---
 
-不用 Spring Boot，纯靠 XML 把 Spring、MyBatis 和 MySQL 搭成一个能跑的 CRUD 工程，业务代码本身不复杂，容易卡住人的通常是两个报错：调用 Mapper 时抛出 `Invalid bound statement (not found)`；数据已经插进去，方法抛了异常却没有回滚。配置里的几处顺序和引用关系决定了这两个问题会不会出现，沿启动链路逐段看更清楚。
+使用 XML 装配 Spring、MyBatis 和 MySQL 时，常见排查入口是 Mapper 调用抛出 `Invalid bound statement (not found)`，以及插入后抛异常却未回滚。映射文件是否加载、Bean 初始化顺序和数据源引用关系，分别影响语句注册与事务参与，需要沿启动和调用链检查。
 
 <!-- more -->
 
@@ -81,7 +81,7 @@ src/main/resources/
 
 ### 数据源连接串与连接池超时
 
-纯 XML 工程里的 `jdbc.properties` 除了账号密码，最好把编码与时区参数显式写全，例如在 MySQL 5.1 驱动连接串上附带 `useUnicode=true&characterEncoding=utf8&useSSL=false`，避免中文插入变成问号或启动日志刷屏 SSL 警告。
+纯 XML 工程的 `jdbc.properties` 需显式核对编码、时区和传输安全。MySQL 5.1 驱动示例中的 `useUnicode=true&characterEncoding=utf8&useSSL=false` 仅用于隔离的本地测试；编码参数不能替代 TLS，跨主机或生产连接应单独配置加密与证书校验，不通过关闭 SSL 消除告警。
 
 连接池层面，`HikariDataSource` 的 `maxLifetime` 应当比 MySQL 服务端的 `wait_timeout`（默认 8 小时）略短几分钟。若池内空闲连接存活时间超过了服务端主动断开的阈值，业务线程借出失效连接执行第一条 SQL 时就会抛出 `Communications link failure`。
 
@@ -178,7 +178,7 @@ public interface UserMapper {
 
 ### Invalid bound statement 排查顺序
 
-遇到 `Invalid bound statement (not found)` 时，按固定顺序核对五处即可定位：接口方法名与 XML 语句 `id` 是否大小写完全一致；`namespace` 是否等于接口全限定名；`mapperLocations` 通配路径是否覆盖了实际文件；接口包是否在 `MapperScannerConfigurer` 的 `basePackage` 下。
+遇到 `Invalid bound statement (not found)` 时，可从方法与映射对应关系、资源路径和扫描范围检查：接口方法名与 XML 语句 `id` 是否大小写一致；`namespace` 是否等于接口全限定名；`mapperLocations` 是否覆盖实际文件；Mapper 包是否在 `MapperScannerConfigurer` 的 `basePackage` 中。打包遗漏还需检查最终产物中的映射资源。
 
 还有一种隐蔽情况是把 XML 放在 `src/main/java` 目录里。Maven 默认打包只复制 `src/main/resources` 下的静态文件，不会把 Java 源码目录中的 XML 拷贝到 `target/classes`，这类工程要么把映射文件挪回 `resources`，要么在 `pom.xml` 的 `<resources>` 里显式放行 `**/*.xml`。
 
@@ -203,24 +203,31 @@ XML 本身存在标签闭合错误或 DTD 解析失败时，MyBatis 同样不会
 
 进入带 `@Transactional` 的 Service 方法后，Spring AOP 代理先通过 `DataSourceTransactionManager` 取出连接、关闭自动提交并注册到当前线程的 `ThreadLocal`。随后方法内多次调用 Mapper，都会沿同一条链路拿到已经绑定的 `SqlSession` 和 JDBC `Connection`。
 
-```text
-UserService (AOP Proxy, @Transactional)
-  │
-  ├─1. 开启事务: DataSourceTransactionManager.doBegin()
-  │    └─ 从 dataSource 取 Connection, setAutoCommit(false)
-  │    └─ TransactionSynchronizationManager.bindResource(dataSource, ConnectionHolder)
-  │
-  ├─2. 执行 Mapper: UserMapper (JDK Dynamic Proxy -> MapperProxy)
-  │    └─ SqlSessionTemplate
-  │         └─ SqlSessionInterceptor.invoke()
-  │              └─ SqlSessionUtils.getSqlSession(sessionFactory, executorType, exTranslator)
-  │                   ├─ 查 TransactionSynchronizationManager.getResource(sessionFactory)
-  │                   ├─ 首次命中为空 -> 新建 SqlSession 并注册事务同步器
-  │                   │    └─ SpringManagedTransaction 通过 DataSourceUtils.getConnection()
-  │                   │       复用到第 1 步绑定的同一条 JDBC Connection
-  │                   └─ 后续调用命中缓存 -> 直接复用当前事务内的 SqlSession
-  │
-  └─3. 退出方法: 正常结束 -> commit 并释放连接；命中回滚规则 -> rollback 并释放连接
+```mermaid
+sequenceDiagram
+accTitle: Spring 事务与 MyBatis 会话的连接复用
+  participant Proxy as UserService AOP 代理
+  participant Tx as DataSourceTransactionManager
+  participant Thread as TransactionSynchronizationManager
+  participant Mapper as Mapper 与 SqlSessionTemplate
+  participant Session as SqlSessionUtils
+  participant DB as JDBC Connection
+  Proxy->>Tx: 开启事务
+  Tx->>DB: 从数据源取连接，关闭自动提交
+  Tx->>Thread: bindResource：绑定 ConnectionHolder
+  Proxy->>Mapper: 执行 Mapper 方法
+  Mapper->>Session: getSqlSession
+  Session->>Thread: 按 SqlSessionFactory 查找已绑定会话
+  alt 首次调用
+    Session->>Session: 创建 SqlSession，注册事务同步
+    Session->>Thread: 通过 DataSourceUtils 取得已绑定连接
+  else 后续调用
+    Thread-->>Session: 返回当前事务内同一 SqlSession
+  end
+  Session->>DB: 使用同一 JDBC Connection 执行 SQL
+  Mapper-->>Proxy: 返回结果
+  Proxy->>Tx: 正常提交或按回滚规则回滚
+  Tx->>DB: commit / rollback，释放连接
 ```
 
 ### 本地 DEBUG 日志印证连接复用
@@ -298,7 +305,7 @@ MyBatis 默认开启基于 `SqlSession` 作用域的一级缓存。没有开启 
 
 Web 工程使用 `ContextLoaderListener` 配合 `DispatcherServlet` 时，如果父子容器把同一个 Service 包扫描了两遍，子容器里的未代理 Bean 可能覆盖掉父容器带事务代理的 Bean，表现是不报任何错但回滚不生效。
 
-遇到事务失灵，先在断点里检查注入的 Service 对象是不是 `$Proxy` 或 `$$EnhancerBySpringCGLIB` 代理实例，再对照 DEBUG 日志核对连接地址与 `manual commit` 状态，比反复试改 XML 快得多。
+遇到事务未按预期回滚时，应检查注入的 Service 是否为 `$Proxy` 或 `$$EnhancerBySpringCGLIB` 代理，再结合 DEBUG 日志确认连接是否复用、`manual commit` 状态是否与事务边界一致。修改 XML 后还需重跑提交与回滚用例，验证对应链路。
 
 ## 参考文档
 

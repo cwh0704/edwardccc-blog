@@ -12,42 +12,35 @@ cover: /img/covers/ebpf-observability-pixie.svg
 
 排查线上跨服务超时，最棘手的状况往往是链路里夹着几套没有接入链路追踪的老服务。把 OpenTelemetry SDK 逐个埋进去、回归再发版，短期排期根本来不及；给全集群 Pod 批量注入 Sidecar 代理又涉及重建和额外资源消耗。
 
-Pixie 这类基于 eBPF 的无侵入可观测工具，可以在不改应用代码、不重启业务容器的前提下还原服务依赖、HTTP 慢接口和底层慢 SQL。它能迅速兜住应急排障窗口，但内存留存时长、加密协议覆盖和敏感数据治理上也有清晰的工程边界。
+Pixie 这类基于 eBPF 的无侵入可观测工具，可以在不改应用代码、不重启业务容器的前提下还原服务依赖、HTTP 慢接口和底层慢 SQL。用于缺少应用埋点时的短期排障，使用前需核对内存留存时长、加密协议覆盖与敏感数据治理要求。
 
 <!-- more -->
 
 ## Pixie 的采集与边缘存储架构
 
-Pixie 在每个 Kubernetes 集群里部署一套名为 Vizier 的数据面，把采集、协议还原和短期存储都留在集群内部，只在发起查询或配置导出插件时汇总结果。这套设计绕开了“把全量原始明文流量一股脑推向中心存储”的高昂带宽和存储账单。
+Pixie 在每个 Kubernetes 集群里部署一套名为 Vizier 的数据面，把采集、协议还原和短期存储都留在集群内部，只在发起查询或配置导出插件时汇总结果。采集和短期存储在集群内部完成，查询结果与配置的导出数据再发送到汇总端，可减少持续传输原始流事件的开销。
 
 ### PEM 与 Vizier 数据流
 
-每个节点上以 DaemonSet 运行的 PEM（Pixie Edge Module）承担了最重的工作：在内核态通过 kprobes 挂载网络系统调用（如 `connect`、`send`、`recv`）抓取原始连接与字节流，在用户态通过 uprobes 挂载 OpenSSL、BoringSSL、Go `crypto/tls` 等加密库的加解密入口，在明文进入加密层之前完成拦截。字节流进入 PEM 内的协议解析器后，还原成 HTTP/1.1、HTTP/2、gRPC、DNS、MySQL、PostgreSQL、Redis、Kafka 等结构化事件，直接写入节点本地内存环形缓冲表。
+每个节点上以 DaemonSet 运行的 PEM（Pixie Edge Module）承担了最重的工作：在内核态通过 kprobes 挂载网络系统调用（如 `connect`、`send`、`recv`）抓取原始连接与字节流，在用户态通过 uprobes 挂载 OpenSSL、BoringSSL、Go `crypto/tls` 等加密库的加解密入口，在明文进入加密层之前完成拦截。
 
-```text
-+-------------------------------------------------------------------+
-| Kubernetes Worker Node (DaemonSet: PEM)                           |
-|                                                                   |
-|  [App Process] --(TLS/Socket)--> [uprobes / kprobes (eBPF)]       |
-|                                          |                        |
-|                                          v                        |
-|  [Protocol Parsers: HTTP/gRPC/MySQL/Redis/DNS]                    |
-|                                          |                        |
-|                                          v                        |
-|  [In-Memory Ring Buffer Tables: http_events, mysql_events, ...]   |
-+----------------------------+--------------------------------------+
-                             |  (PxL 算子下推执行，仅回传聚合/过滤结果)
-                             v
-+-------------------------------------------------------------------+
-| Vizier Control Plane (Cluster Internal)                           |
-|  [Query Broker] <---> [Metadata Service (Pod/Service/NS 映射)]    |
-|        |                                                          |
-|        v                                                          |
-|  [Kelvin (跨节点聚合、Join 与定时 OTel 导出)]                     |
-+----------------+----------------------------------+---------------+
-                 |                                  |
-                 v                                  v
-     [px CLI / Live UI / API]            [OTel Collector -> Prometheus/Tempo]
+字节流进入 PEM 内的协议解析器后，还原成 HTTP/1.1、HTTP/2、gRPC、DNS、MySQL、PostgreSQL、Redis、Kafka 等结构化事件，直接写入节点本地内存环形缓冲表。
+
+```mermaid
+flowchart TB
+accTitle: Pixie 节点采集与集群查询路径
+  subgraph Worker["Kubernetes Worker Node：PEM DaemonSet"]
+    App["应用进程：TLS / Socket"] --> Probes["eBPF uprobes / kprobes"]
+    Probes --> Parse["HTTP、gRPC、MySQL、Redis、DNS 协议解析"]
+    Parse --> Tables["内存事件表：http_events、mysql_events 等"]
+  end
+  subgraph Vizier["Vizier 集群内控制面"]
+    Broker["Query Broker"] <--> Metadata["Metadata Service：Pod / Service / Namespace"]
+    Broker --> Kelvin["Kelvin：跨节点聚合、Join 与定时导出"]
+  end
+  Tables -->|PxL 下推，仅返回聚合或过滤结果| Broker
+  Kelvin --> UI["px CLI / Live UI / API"]
+  Kelvin --> Collector["OTel Collector"] --> Backends["Prometheus / Tempo"]
 ```
 
 当运维或研发通过 `px` 命令行或 Live UI 发起查询时，Query Broker 将 PxL 脚本编译成分布式执行计划，过滤和本地聚合尽量下推到各个节点的 PEM 并行算完，只有跨节点 Join 和全局排序才会送到 Kelvin 汇总。因为所有服务调用都必经 Socket，PEM 天然能结合 Metadata 服务拼出实时服务依赖图，给出每条边的吞吐、延迟和错误率。
@@ -74,7 +67,7 @@ Pixie 对底层节点环境有明确门槛。集群需要 Kubernetes 1.21 以上
 
 ## 跨服务慢请求排查实战：HTTP 与 MySQL 关联
 
-Pixie 的所有界面和命令行底层执行的都是同一种类 Python 数据帧语言 PxL。排障时通常先从自动拓扑图里圈定 P99 异常的服务，再用 PxL 把同一 Pod 在同一时间窗口里的 HTTP 慢请求和下游数据库慢查询拼到一起验证因果。
+Pixie 的所有界面和命令行底层执行的都是同一种类 Python 数据帧语言 PxL。排障时通常先从自动拓扑图里圈定 P99 异常的服务，再用 PxL 把同一 Pod 在同一时间窗口里的 HTTP 慢请求与下游数据库慢查询关联，检查时间上的共现。
 
 ### 联合 http_events 与 mysql_events 定位慢 SQL
 
@@ -141,7 +134,7 @@ TIME_BUCKET            POD                        REQ_PATH                 HTTP_
 2025-08-05T10:14:30Z   order-api-6d8f9b7c-v3x8n   /api/v1/orders/export    6          945.4        10.24.8.15     Query    803.2       SELECT COUNT(*) FROM orders WHERE status = 'PENDING' AND updated_at < '2025-08-01'
 ```
 
-看到这张表，排查路径一下就缩窄了：`/api/v1/orders/history` 在 10 秒窗内出现 24 次慢请求，峰值耗时 1630.1 ms，同期同一 Pod 发往 `10.24.8.15` 的 `SELECT ... WHERE merchant_id = ... AND created_at >= ...` 耗时达到 1412.8 ms，两者差值仅 200 ms 左右，基本可以锁定问题出在数据库查询计划或联合索引缺失上，省去了在应用侧加日志重新发版的等待时间。
+示例中，`/api/v1/orders/history` 在 10 秒窗内有 24 次慢请求，峰值耗时 1630.1 ms；同期同一 Pod 发往 `10.24.8.15` 的 `SELECT ... WHERE merchant_id = ... AND created_at >= ...` 耗时达到 1412.8 ms。约 200 ms 的最大值差异不能证明两者属于同一调用。可继续核对请求级关联、数据库执行计划与等待事件，不直接认定联合索引缺失。
 
 ## 生产部署配置与合规治理
 
@@ -242,7 +235,7 @@ px.export(
 )
 ```
 
-导出脚本在插件配置里绑定集群内的 `otel-collector.monitoring.svc.cluster.local:4317` 端点后，即可把短生命周期的内存观测转化为可告警、可回溯的长期 Prometheus 时序指标。导出粒度建议只保留聚合指标和极少量采样慢 Span，切忌直接导出未聚合的原始事件流，否则会把远端监控存储迅速打满。
+导出脚本在插件配置里绑定集群内的 `otel-collector.monitoring.svc.cluster.local:4317` 端点后，即可把短生命周期的内存观测转化为可告警、可回溯的长期 Prometheus 时序指标。导出粒度只保留聚合指标与少量采样慢 Span；未聚合的原始事件流会增加远端监控存储的写入量与容量需求。
 
 ## 与 Sidecar、SDK 方案的协同与覆盖盲区
 

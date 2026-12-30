@@ -10,90 +10,127 @@ tags:
 cover: /img/covers/postgresql-pgvector-production.svg
 ---
 
-业务已经在用 PostgreSQL，向量检索的需求又来得急，多数团队的第一反应是先评估 pgvector，把引入独立向量库往后放。在百万级向量、单机 16 核加 64GB 内存这类常见规格下，配合 HNSW 索引支撑在线检索没有问题；麻烦的是索引参数、过滤条件和内存配置只要有一项没配对，延迟和召回率就会互相打架，得不出稳定结论。
+关系数据与向量放在同一数据库，可以复用事务、权限和备份，但近似索引会引入新的验收口径。返回数量不足可能来自过滤后候选减少，距离有序也不代表召回完整。上线前应建立精确查询基线，再比较近似查询的结果数量、召回与资源预算，不能凭机器规格给出承载承诺。
 
 <!-- more -->
 
-## 类型、距离与索引选择
+## 距离、维度与索引选择
 
-pgvector 提供 `vector`、`halfvec`、`sparsevec` 和 `bit` 四种类型。常用距离是 L2 `<->`、余弦 `<=>` 和内积 `<#>`，0.7 之后加入了 L1 距离，以及 `bit` 类型的 Hamming、Jaccard 距离。索引主要有两种。IVFFlat 构建快、占空间小，但要求表里先有数据，按 `lists` 聚类，查询时探测 `probes` 个桶，召回率随数据分布波动；HNSW 不需要训练，可以边写边建，查询快、召回稳定，代价是构建慢、内存占用高。
+距离运算和索引操作类必须一致。欧氏距离、余弦距离和负内积有不同排序含义，内积运算返回负值是为了适配升序索引扫描。维度相同也不代表向量可以混用，不同模型、归一化方式或切分策略产生的数据，应有独立版本标识和评测口径。
 
-维度上限跟类型绑定：HNSW 和 IVFFlat 对 `vector` 最多支持 2000 维，`halfvec` 可到 4000 维，`bit` 可到 64000 维，`sparsevec` 最多 1000 个非零元素。`halfvec` 用 16 位浮点存一半空间，常见做法是用 `bit` 或 `halfvec` 做粗召回，再用全精度向量重排，换取内存和延迟的平衡。维度由 embedding 模型决定，换模型基本意味着新列或新表、重算全量向量、重建索引，这条迁移路径最好在设计阶段就留出来。
+近似索引支持的维度与存储类型相关，普通向量索引上限为二千维，半精度类型可支持更多维度。量化可以减少存储，但会改变距离和排序；粗召回再用原向量重排，需要同时保存两份表示并验证端到端召回。维度超过索引限制时，不应通过静默截断绕过校验。
+
+| 索引 | 构建前提 | 查询代价 | 主要维护边界 |
+| --- | --- | --- | --- |
+| HNSW | 不要求训练样本 | 图搜索与候选列表 | 构建内存与更新膨胀 |
+| IVFFlat | 需要代表性数据聚类 | 探测列表与列表内计算 | 分布变化与重建 |
+| 精确扫描 | 无近似结构要求 | 过滤后逐条计算距离 | 候选数量与排序内存 |
+
+### 索引参数必须通过基线验收
+
+图索引的连接数默认十六，构建候选默认六十四，查询候选默认四十。提高参数可能改善搜索质量，也会增加构建或查询资源，不能预先保证某个召回数字。聚类索引需要代表性样本，空表或单一批次构建的中心可能无法覆盖后续分布，新增数据后应重新评估。
+
+精确扫描适合建立评测基线，也适合过滤后候选很少的查询。评价近似结果需要固定查询向量、租户条件与数据快照，记录相同数量目标下的交集比例。真实评测还要覆盖重复距离、空值和更新，不能只挑最容易检索的样本验证。
+
+## 过滤后的候选不足
+
+近似索引先找到一批候选，执行器再应用关系过滤时，候选可能被大量排除。限制返回十条并不保证能找到十条满足租户和状态的记录。提高查询候选数可以缓解，但过滤越严格，浪费越大；权限过滤必须保持正确，不能为凑满结果而放宽条件。
+
+零点八提供迭代扫描，可以在初始候选不足时继续探索。严格模式保持距离顺序，宽松模式允许一定乱序；扫描上限和内存倍数限制继续探索的工作量。上限是搜索预算，不能保证达到目标召回；最大访问元组参数还具有近似性质，不是所有阶段的绝对计数硬上限。
+
+### 补排序只改变已有候选的顺序
+
+宽松模式需要严格展示排序时，可以在物化结果外再次排序，但重排不会找回未进入候选的文档。过滤后规模很小时，普通索引过滤加精确计算可能更合适。部分索引适合固定条件，分区适合稳定隔离维度，两者都需要评估索引数量与维护成本。
+
+租户条件还应进入精确基线，不能拿全表最近邻作为过滤查询的正确答案。向量索引不替代权限校验，应用和数据库的租户约束需要一致。若使用行级安全或多层查询，应核对实际执行计划与最终结果，避免把召回问题和权限遗漏混为一谈。
+
+## 六条向量验证精确与近似结果
+
+实验面向 PostgreSQL 十六与 pgvector 零点八点零。只使用三维合成向量，新建专用 schema，事务内调参，完成后删除测试对象；已有扩展不会被卸载。两个其他租户向量和一条停用记录用来验证过滤，距离使用欧氏运算，避免零向量的余弦边界干扰。
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
-
-CREATE TABLE knowledge_chunk (
-  id          BIGSERIAL PRIMARY KEY,
-  tenant_id   BIGINT NOT NULL,
-  doc_id      BIGINT NOT NULL,
-  status      SMALLINT NOT NULL DEFAULT 1,
-  embedding   vector(1024) NOT NULL,
-  content     TEXT NOT NULL,
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX idx_chunk_embedding ON knowledge_chunk
-  USING hnsw (embedding vector_cosine_ops)
-  WITH (m = 16, ef_construction = 100);
-```
-
-HNSW 的 `m` 默认 16、`ef_construction` 默认 64，查询候选列表 `hnsw.ef_search` 默认 40。前两个参数越大，召回越好，索引构建时间和内存占用也跟着涨；`ef_search` 是查询级参数，可以按请求临时调高。上线初期先用默认值把链路跑通，再拿评测集逐项调，比一上来把参数拉满更可控。
-
-## 过滤查询与迭代扫描
-
-纯向量查询容易写，难的是带上条件：只在某个租户、某种状态、某个时间范围内检索。HNSW 是近似最近邻索引，PostgreSQL 执行器在很多计划里会先按索引取一批候选，再对候选应用 `WHERE` 过滤。过滤条件一严，返回的行数可能少于 `LIMIT`，甚至只剩几条；执行计划看着正常，召回率已经悄悄掉下去了。
-
-0.8 之后提供了迭代扫描，能在初始候选不够时继续向后扫索引，直到凑够结果或触达上限。查询级可以设置 `hnsw.ef_search`、`hnsw.iterative_scan`（`off`、`relaxed_order`、`strict_order`），以及 `hnsw.max_scan_tuples`（默认 20000）和 `hnsw.scan_mem_multiplier`（默认 1，按 `work_mem` 倍数控制扫描内存）。`relaxed_order` 召回更好，结果却可能略偏离距离顺序；需要严格排序时，可以把查询包进物化 CTE 再排序：
-
-```sql
 BEGIN;
-SET LOCAL hnsw.ef_search = 100;
-SET LOCAL hnsw.iterative_scan = relaxed_order;
-SET LOCAL work_mem = '64MB';
-
-SELECT id, doc_id, 1 - (embedding <=> $1) AS score
-FROM knowledge_chunk
-WHERE tenant_id = $2
-  AND status = 1
-ORDER BY embedding <=> $1
-LIMIT 10;
+CREATE SCHEMA lab_vector_2026;
+SET LOCAL search_path = lab_vector_2026, public;
+SET LOCAL maintenance_work_mem = '32MB';
+CREATE TABLE knowledge_chunk (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  status SMALLINT NOT NULL,
+  embedding vector(3) NOT NULL,
+  content TEXT NOT NULL
+);
+INSERT INTO knowledge_chunk VALUES
+  (1,1,1,'[0,0,0]','a'),(2,2,1,'[0.01,0,0]','b'),
+  (3,1,1,'[0.1,0,0]','c'),(4,1,0,'[0.2,0,0]','d'),
+  (5,1,1,'[0.3,0,0]','e'),(6,2,1,'[0.4,0,0]','f');
+CREATE INDEX idx_chunk_embedding ON knowledge_chunk
+USING hnsw (embedding vector_l2_ops) WITH (m = 16, ef_construction = 64);
+ANALYZE knowledge_chunk;
+SET LOCAL enable_indexscan = off;
+SET LOCAL enable_bitmapscan = off;
+CREATE TEMP TABLE exact_result ON COMMIT DROP AS
+SELECT id, embedding <-> '[0,0,0]' AS distance
+FROM knowledge_chunk WHERE tenant_id = 1 AND status = 1
+ORDER BY embedding <-> '[0,0,0]' LIMIT 2;
+SET LOCAL enable_indexscan = on;
+SET LOCAL enable_seqscan = off;
+SET LOCAL hnsw.ef_search = 40;
+SET LOCAL hnsw.iterative_scan = strict_order;
+CREATE TEMP TABLE ann_result ON COMMIT DROP AS
+SELECT id, embedding <-> '[0,0,0]' AS distance
+FROM knowledge_chunk WHERE tenant_id = 1 AND status = 1
+ORDER BY embedding <-> '[0,0,0]' LIMIT 2;
+SELECT id, round(distance::numeric, 3) AS distance FROM exact_result ORDER BY id;
+SELECT id, round(distance::numeric, 3) AS distance FROM ann_result ORDER BY id;
+SELECT (SELECT count(*) FROM ann_result) AS returned,
+       round((SELECT count(*) FROM exact_result JOIN ann_result USING (id))::numeric
+         / NULLIF((SELECT count(*) FROM exact_result), 0), 3) AS recall_at_2;
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM knowledge_chunk WHERE tenant_id = 1 AND status = 1
+ORDER BY embedding <-> '[0,0,0]' LIMIT 2;
 COMMIT;
+DROP SCHEMA lab_vector_2026 CASCADE;
 ```
 
-其他手段要跟着数据形态选。过滤维度一般建组合 B-tree，有时 planner 会先走普通索引再排序；按租户或时间做分区表，可以把每个 HNSW 索引的规模压小；条件固定的查询建部分索引，例如 `... USING hnsw (embedding vector_cosine_ops) WHERE status = 1`，查询谓词必须和索引条件对得上，写完用 `EXPLAIN (ANALYZE, BUFFERS)` 确认索引真的被选中；过滤后候选集本来只有几百行时，顺序扫描精确算距离反而更快。混合检索也可以留在 SQL 里：先用 `tsvector` 全文检索取候选，再按向量距离重排，或者用 RRF 把两路排名融合，不必为此再引入一套搜索系统。
+本地测试环境实际输出的确定性结果与计划摘录为：
 
-## 内存、构建与维护
-
-HNSW 图在构建时主要放在内存里，能不能塞进 `maintenance_work_mem` 对构建速度影响很大。这个参数默认只有 64MB，图放不下时会打印 `NOTICE: hnsw graph no longer fits into maintenance_work_mem`，之后转为边落盘边构建，耗时明显变长。但也不要把服务器级的 `maintenance_work_mem` 随手调大：autovacuum 的每个 worker 也可能占用同样的额度，并发维护命令撞在一起会把内存吃光。更稳的做法是在建索引的会话里临时设置：
-
-```sql
--- 在同一个会话中设置，只影响本次构建
-SET maintenance_work_mem = '8GB';
-SET max_parallel_maintenance_workers = 4; -- 默认 2，另需确认 max_parallel_workers
-CREATE INDEX CONCURRENTLY idx_chunk_embedding ON knowledge_chunk
-  USING hnsw (embedding vector_cosine_ops)
-  WITH (m = 16, ef_construction = 100);
-
--- 观察构建阶段与进度
-SELECT phase, round(100.0 * blocks_done / nullif(blocks_total, 0), 1) AS pct
-FROM pg_stat_progress_create_index;
+```text
+精确结果：id=1，distance=0.000；id=3，distance=0.100
+近似结果：id=1，distance=0.000；id=3，distance=0.100
+returned  recall_at_2
+2         1.000
+Index Scan using idx_chunk_embedding
+Rows Removed by Filter: 1
 ```
 
-并行构建 HNSW 会申请一块大约等于 `maintenance_work_mem` 的动态共享内存。容器里 `/dev/shm` 默认可能只有 64MB，大索引构建会因此失败或退回单进程，需要提前调大。生产上建议用 `CREATE INDEX CONCURRENTLY` 避免阻塞写入；它不能放在事务里、耗时更长，中途失败还可能留下 `indisvalid = false` 的索引，要用 `DROP INDEX CONCURRENTLY` 清掉。
+本次计划使用图索引，关系过滤保留并排除了一条候选。强制关闭顺序扫描只用于小样本验证索引路径，不能作为正式调优配置。六条向量不足以制造严苛过滤下的候选耗尽，也不能证明百万级数据的召回与延迟；本次计划和计数仅验证小样本，无法替代服务级评测。
 
-参数生效方式也要分清：`shared_buffers` 只能在服务启动时生效，`ALTER SYSTEM SET` 之后执行 `pg_reload_conf()` 没有作用，必须安排重启；`max_parallel_maintenance_workers` 可以重载生效，但仍受 `max_parallel_workers` 总池限制。频繁更新和删除向量会让 HNSW 图产生碎片和膨胀，平时监控索引大小与 autovacuum 状态，必要时用 `REINDEX INDEX CONCURRENTLY` 后接 `VACUUM`。连接池也要给搜索请求单独限流，向量计算对 CPU 争抢很敏感。
+## 构建内存与维护失败
 
-## 备份、升级与拆分时机
+构建图需要维护工作内存，图超过预算后可能转为更慢的构建路径。默认维护内存为六十四兆字节，调高应限制在构建会话，并与其他维护任务共同计算峰值。查询工作内存按算子与并发叠加，也不能把单个配置值当成整个服务的内存上限。
 
-逻辑备份 `pg_dump` 会导出表、数据和索引定义，恢复时重新构建 HNSW，数据量大时既慢又阻塞写入。更现实的是物理备份加 WAL 归档，做到时间点恢复；副本用于读扩展和故障切换。如果不得不用逻辑导出，可以只导数据，再单独并行建索引。扩展升级用 `ALTER EXTENSION vector UPDATE`，不同大版本的索引格式可能变化，升级前先在副本上验证是否需要重建索引，并确认查询结果没有回退。
+容器共享内存、系统内存与维护预算是不同约束，并行构建需要同时满足。提高并行度可能加快构建，也可能争抢 CPU 与磁盘。应观察构建进度、临时资源和在线查询，避免把索引构建当成与业务读写无关的后台任务。
 
-什么时候该拆到独立向量库，边界比较清楚：向量规模到了数亿、更新删除非常频繁导致图难以维护、需要多租户强隔离的分片、单机内存放不下索引，或者需要大规模跨节点并行检索和专用过滤能力。数据量和过滤模式仍在单机可控范围时，继续留在 PostgreSQL 的收益很实在：事务、权限、join、备份本来就是一套系统，少一个组件就少一份一致性和同步负担。判断可以落到两点：单机索引与 `work_mem` 能否在可接受延迟内稳定支撑召回目标，以及写入更新模式是否会让图长期处于高膨胀状态。
+### 并发构建失败可能留下无效索引
+
+正式环境可以评估并发构建，降低阻塞写入的范围，但它不能放在普通事务中，失败可能留下无效索引。应检查索引有效性、清理失败对象并确认旧索引仍可用，再重试；只看到索引名存在不足以判断查询已经使用它。
+
+频繁更新和删除会增加图维护与清理成本，索引大小、死元组和清理任务需要持续监控。重建与清理也有磁盘峰值和并发限制，不能等磁盘已经耗尽再处理。使用新索引或新表灰度时，保留旧查询路径，出现回归先恢复读取，再安排重建或参数调整。
+
+## 备份、模型升级与拆分条件
+
+逻辑恢复需要重新构建索引，恢复耗时与构建内存应纳入演练。物理备份和日志归档保留另一条恢复路径，但扩展文件与数据库版本必须匹配。恢复成功还应检查扩展版本、索引有效性、关键向量数量和抽样查询，不仅确认数据库能够启动。
+
+模型更换会改变维度或距离分布，需要新列或新表、重新计算和独立评测。双写期间应保存模型版本，避免新旧向量混合检索；切换后仍保留旧表示与检查点，回滚时确认增量数据在旧链路中完整。扩展升级也需要验证索引格式和查询结果，不能仅执行升级语句。
+
+过滤模式、更新频率、峰值内存和恢复预算比单一向量总量更适合决定是否拆分。需要跨节点扩展或强隔离时，可评估专用系统，同时承担同步与删除一致性成本。在单机边界内，关系查询与向量共存能够减少组件，但仍要以精确基线和失败预算为验收条件。
 
 ## 参考文档
 
-- [pgvector README — HNSW 与 IVFFlat 索引参数](https://github.com/pgvector/pgvector/blob/master/README.md)
-- [PostgreSQL Documentation — Index Types](https://www.postgresql.org/docs/current/indexes-types.html)
-- [PostgreSQL Documentation — Resource Consumption](https://www.postgresql.org/docs/current/runtime-config-resource.html)
+- [pgvector 0.8.0 README — HNSW 与 IVFFlat 索引参数](https://github.com/pgvector/pgvector/blob/v0.8.0/README.md)
+- [PostgreSQL 16 Documentation — Index Types](https://www.postgresql.org/docs/16/indexes-types.html)
+- [PostgreSQL 16 Documentation — Resource Consumption](https://www.postgresql.org/docs/16/runtime-config-resource.html)
 - [Crunchy Data Blog — HNSW Indexes with Postgres and pgvector](https://www.crunchydata.com/blog/hnsw-indexes-with-postgres-and-pgvector)
 - [AWS Database Blog — Optimize generative AI applications with pgvector indexing](https://aws.amazon.com/blogs/database/optimize-generative-ai-applications-with-pgvector-indexing-a-deep-dive-into-ivfflat-and-hnsw-techniques/)

@@ -10,88 +10,121 @@ tags:
 cover: /img/covers/mysql-index-basics.svg
 ---
 
-测试库里只有几百行数据时，几乎所有查询都是毫秒返回；数据涨到几万行以后，一个按状态筛选再按创建时间排序的列表查询就可能开始扫全表。慢查询日志里只有这一条 SQL，字段也明明加了索引。问题往往出在索引结构和查询写法没有对上，先从 InnoDB 怎么组织索引看起，再用 EXPLAIN 核对执行计划。
+状态过滤和时间排序都写在一条列表查询里，字段也建了索引，数据增加后仍可能变慢。索引是否存在只能回答结构问题，访问范围、回表次数和排序方式才决定读取成本。用 MySQL 五点七的小样本把这些路径拆开，可以避免把所有慢查询都归为“索引失效”。
 
 <!-- more -->
 
-## InnoDB 的 B+ 树索引结构
+## 页、主键与回表成本
 
-InnoDB 以页为单位在磁盘和内存之间读写，默认页大小 16KB。B+ 树的非叶子节点只存键值和子节点指针，一个页能容纳很多键，千万行数据的树高通常也只有三四层；叶子节点按键有序排列并用双向链表串联，范围扫描和排序不需要回到根节点。相比二叉查找树，同样数据量下 B+ 树更矮，一次查询需要的随机 I/O 更少，这也是它适合磁盘存储的原因。
+InnoDB 默认以十六千字节的页组织数据。非叶子页保存键和子页指针，叶子页有序排列，范围查询定位起点后沿叶子页读取。树高受键宽、页填充和数据量影响，不能仅按行数给出固定层数。缓存命中时访问页不一定产生磁盘读取，逻辑访问量与物理读应分开看。
 
-InnoDB 的表本身就是按主键组织的一棵 B+ 树，称为聚簇索引，叶子节点直接存放完整行数据。二级索引同样是 B+ 树，但叶子节点存的是索引列和主键值。通过二级索引查到主键后再回聚簇索引取整行，这一步叫回表；如果 SELECT 的列全部包含在二级索引中，就不需要回表，EXPLAIN 的 Extra 会显示 `Using index`，也就是覆盖索引。主键选择也不能随意：用很长的字符串或随机 UUID 当主键，所有二级索引都会跟着变大，随机插入还容易造成页分裂和碎片；一般用自增整型主键，业务编号另建唯一索引。没有显式主键时，InnoDB 会生成 6 字节的隐藏行 ID 作为聚簇索引键。
+聚簇索引的叶子页保存整行，二级索引保存索引列与主键。二级索引找到主键后，再访问聚簇索引取得缺失列，称为回表。覆盖查询直接从二级索引返回结果，可以减少这条路径，但较宽的覆盖索引会占用更多页，也增加每次写入维护的成本。
 
-## 用 EXPLAIN 看懂执行计划
+### 主键会进入每个二级索引
 
-建一张简化订单表，分析一个典型的分页列表查询：
+主键越长，二级索引叶子记录越宽，缓存里能放下的记录越少。自增整型主键有利于连续插入，业务编号可以单独设唯一索引。随机编号并非必然不可用，需要评估插入位置和页分裂。没有显式主键时，会优先选择合适的非空唯一索引；两者都没有才使用隐藏行编号。
+
+读多写少的列表可以考虑覆盖，频繁修改的大文本不宜塞入索引。一次查询只取几个字段，比为所有字段补索引更直接。增加索引前还应检查现有前缀是否已经满足查询，避免重复结构长期消耗写入和备份空间。
+
+## 联合索引的定位与排序
+
+联合索引按列顺序比较。对状态做等值过滤后，状态与时间索引中的剩余记录按时间有序，可以反向扫描满足降序查询。仅按时间过滤时，缺少前导状态条件，五点七不能通过跳过状态直接形成同样的连续查找区间；仍可能全索引扫描，不能笼统说完全不读索引。
+
+范围条件通常限制后续列继续缩小查找区间，后续索引列仍可能用于索引条件下推或覆盖读取。定位、过滤、排序是不同能力，看到索引名并不代表三者都已满足。排序方向与多个列组合不匹配时，还要执行额外排序，小结果也可能适合直接排序。
+
+| EXPLAIN 信息 | 能确认的路径 | 不能据此确认的结论 |
+| --- | --- | --- |
+| `ref` / `range` | 等值或范围访问 | 实际只扫描估算行数 |
+| `Using index` | 所需列由索引覆盖 | 查询必然很快 |
+| `Using index condition` | 引擎检查索引条件 | 已经完全避免回表 |
+| `Using filesort` | 额外排序 | 一定发生磁盘排序 |
+| `ALL` / `index` | 全表或全索引扫描 | 优化器必然选错 |
+
+索引长度可以帮助推断参与定位的前缀，却不能证明所有过滤条件都被用于查找。可空列、字符编码和变长字段会改变长度，判断前缀时应对照完整定义。额外条件即使没有缩小查找范围，仍可能在索引或回表之后执行，不能遗漏结果正确性的检查。
+
+编号字符串中的前导零和非数字字符，使数字比较还可能改变业务语义。多个不同字符串转成同一数字时，错误写法可能返回多行，而非仅仅变慢。修正参数类型后应同时比较命中编号集合，避免把计划改善当成唯一验收条件。
+
+在索引列外套日期函数，通常无法利用普通时间索引定位，半开区间更清楚。字符串列与数字常量比较会发生转换，多个不同字符串可能转成同一数字。比较常量应与字段类型一致，联合查询还要检查字符集与排序规则，不能靠碰巧返回相同结果判断安全。
+
+## 千行样本验证访问路径
+
+实验仅在空白的本地 MySQL 五点七实例执行。新建专用库，若同名库已存在应停止，不覆盖已有数据。三位数字交叉生成一千行，其中五十行状态为一。所有时间固定在文章日期之前，手机号是合成字符串；末尾删除的只有这次创建的测试库。
 
 ```sql
+CREATE DATABASE lab_index_2017;
+USE lab_index_2017;
+CREATE TABLE digits (n INT PRIMARY KEY);
+INSERT INTO digits VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9);
 CREATE TABLE t_order (
-  id BIGINT NOT NULL AUTO_INCREMENT,
+  id BIGINT PRIMARY KEY,
   user_id BIGINT NOT NULL,
   status TINYINT NOT NULL,
   created_at DATETIME NOT NULL,
-  remark VARCHAR(255) DEFAULT NULL,
-  PRIMARY KEY (id),
-  KEY idx_status_created (status, created_at)
+  phone VARCHAR(11) NOT NULL,
+  remark VARCHAR(255) NOT NULL,
+  KEY idx_status_created (status, created_at),
+  KEY idx_created (created_at),
+  KEY idx_phone (phone)
 ) ENGINE=InnoDB;
-
-EXPLAIN SELECT id, user_id, status, created_at
-FROM t_order
-WHERE status = 1
-ORDER BY created_at DESC
-LIMIT 20;
+INSERT INTO t_order
+SELECT n + 1, MOD(n, 10), IF(MOD(n, 20) = 0, 1, 0),
+       DATE_ADD('2017-10-01 00:00:00', INTERVAL n MINUTE),
+       CONCAT('130', LPAD(n, 8, '0')), REPEAT('x', 40)
+FROM (
+  SELECT a.n + 10*b.n + 100*c.n AS n
+  FROM digits a CROSS JOIN digits b CROSS JOIN digits c
+) s;
+ANALYZE TABLE t_order;
+SELECT COUNT(*) AS total, SUM(status = 1) AS selected FROM t_order;
+EXPLAIN SELECT id, status, created_at FROM t_order
+WHERE status = 1 ORDER BY created_at DESC LIMIT 3;
+SELECT id, status, created_at FROM t_order
+WHERE status = 1 ORDER BY created_at DESC LIMIT 3;
+EXPLAIN SELECT remark FROM t_order WHERE phone = 13000000001;
+EXPLAIN SELECT remark FROM t_order WHERE phone = '13000000001';
+SELECT id FROM t_order WHERE phone = '13000000001';
+DROP DATABASE lab_index_2017;
 ```
 
-看执行计划时重点关注这几列。`type` 是访问方式，从好到差大致是 `system`、`const`、`eq_ref`、`ref`、`range`、`index`、`ALL`，出现 `ALL` 基本就是全表扫描。`possible_keys` 是优化器考虑过的索引，`key` 是真正选用的索引，`key_len` 可以推断复合索引用到了前几个列（可空列会多占一个字节）。`rows` 是预估扫描行数，不是精确值。`Extra` 信息量最大：`Using index` 说明走覆盖索引；`Using where` 表示存储引擎取回数据后还要由 Server 层过滤；`Using filesort` 表示没有利用索引顺序而做了额外排序；`Using temporary` 常见于 GROUP BY 或 DISTINCT 需要临时表；`Using index condition` 是索引条件下推，5.6 之后支持，能把 WHERE 中只涉及索引列的条件下推到存储引擎，减少回表次数。
+本地测试环境预期输出中的确定性查询结果为：
 
-上面这个查询的索引是 `(status, created_at)`，状态等值过滤后刚好按创建时间有序，排序时可以直接倒序扫描索引，不需要 filesort；但查询选了 `user_id`，索引里没有这一列，仍然需要回表取整行。如果只需要 `id`、`status`、`created_at`，就能在 Extra 里看到 `Using index`，因为 InnoDB 二级索引的叶子节点本身就带主键值。
-
-## 索引用不上的常见原因
-
-最左前缀是常被忽略的规则。复合索引 `(status, created_at)` 也能支持只用 `status` 的查询，但只按 `created_at` 查询就用不上。中间列使用范围条件时也会截断后续列：例如索引是 `(user_id, status, created_at)`，查询 `WHERE user_id = 1 AND status > 1 AND created_at = '...'`，`status` 的范围查找之后无法再对 `created_at` 做精确定位，只能借助索引条件下推过滤（5.6 之前则要回表后再过滤），同时 `ORDER BY created_at` 也无法直接利用索引顺序。MySQL 5.7 的优化器不会自动跳过前导列，组合索引列顺序要按等值条件、范围或排序条件来安排。
-
-隐式类型转换会直接让索引失效。手机号字段是 `VARCHAR(11)` 时，写成 `WHERE phone = 13800138000`，MySQL 会把每一行的字符串列转成数字再比较，无法使用索引；反过来，整型列用字符串比较通常没问题，因为比较规则是把字符串常量转成数字。表之间字符集或排序规则不一致时，关联列也可能发生转换，例如一张表用 utf8、另一张用 utf8mb4，JOIN 条件就未必能走索引。
-
-在索引列上套函数同样如此。`WHERE DATE(created_at) = '2017-10-01'` 无法使用 `created_at` 上的普通索引，应改写成半开区间。前导模糊查询 `LIKE '%abc'`、对不同列用 `OR` 连接、用 `NOT IN` 或 `<>` 过滤大范围数据，也容易让优化器放弃索引；`SELECT *` 会把本来能走覆盖索引的查询变成大量回表，查询列多时影响很明显。
-
-```sql
--- 等值列放前面，范围/排序列放后面
-ALTER TABLE t_order ADD INDEX idx_user_status_created (user_id, status, created_at);
-
--- 查看索引定义与基数，评估区分度
-SHOW INDEX FROM t_order;
-
--- 函数写法改成范围条件，才能利用 created_at 索引
-SELECT COUNT(*) FROM t_order
-WHERE created_at >= '2017-10-01 00:00:00'
-  AND created_at <  '2017-10-02 00:00:00';
+```text
+total  selected
+1000   50
+id   status  created_at
+981  1       2017-10-01 16:20:00
+961  1       2017-10-01 16:00:00
+941  1       2017-10-01 15:40:00
+id
+2
 ```
 
-## 线上排查顺序与深分页
+本次五点七服务执行未完成，预期计数与前三条排序结果按合成数据独立核对，访问计划保持未验证。实际复现时应检查状态查询是否使用联合索引且没有额外排序，以及数字比较是否退化为扫描。估算行数与访问方式受统计信息影响，完整计划及线上耗时仍未验证。
 
-线上排查先看慢查询日志，把 `long_query_time` 设到合理阈值，再用 `pt-query-digest` 按总耗时聚合同类 SQL，优先处理调用量大、单次又慢的语句。对可疑 SQL 执行 EXPLAIN，如果优化器选错了索引，可以先 `ANALYZE TABLE` 更新统计信息再比较，或者用 `FORCE INDEX` 验证假设，但不要长期用强制索引掩盖数据分布问题。`EXPLAIN EXTENDED` 后接 `SHOW WARNINGS` 能看到优化器改写后的 SQL，有时能直接看出隐式转换发生在哪一侧；`EXPLAIN FORMAT=JSON` 也能看到更细的代价信息。MySQL 5.6 起还有 `optimizer_trace`，打开后可以追踪优化器为什么放弃某个索引，但它输出很长，只适合排查单条 SQL。
+## 从慢查询回到数据分布
 
-索引并不是越多越好。每个二级索引都要占空间，写入和更新时同步维护，写多读少的表加一堆索引会拖慢插入；区分度很低的字段单独建索引意义不大，例如只有几个取值的状态列，和范围查询列或排序列组成复合索引才更有价值。数据量很小的表全表扫描本来就可能比回表更快，优化器选择 ALL 不一定是错。深分页 `LIMIT 100000, 20` 的瓶颈在于要丢弃前面大量记录并逐行回表，常见做法是记录上一页最大主键做游标查询，或者先用覆盖索引拿到这一页的主键再延迟关联取详情：
+排查要保留原始参数、返回行数与慢日志中的扫描行数。相同 SQL 模板的不同状态值可能具有完全不同的选择性，不能只挑最稀少的值验证。传统执行计划中的行数是估算值，更新统计信息后仍需观察实际请求，五点七没有本篇可用的执行分析计时输出。
 
-```sql
--- 延迟关联：子查询只访问覆盖索引，只对最终 20 行回表
-SELECT o.id, o.user_id, o.status, o.created_at
-FROM t_order o
-JOIN (
-  SELECT id FROM t_order
-  WHERE status = 1
-  ORDER BY created_at DESC, id DESC
-  LIMIT 100000, 20
-) page ON o.id = page.id
-ORDER BY o.created_at DESC, o.id DESC;
-```
+索引条件下推减少无效回表，覆盖索引避免取整行，两者不能混用概念。一个状态命中大半张表时，回表读取可能比顺序扫描更贵；为了让计划出现索引名而强制索引，可能把合理的全表扫描改成大量随机访问。索引提示只用于验证假设，保留去除提示的退路。
 
-排序字段如果可能重复，需要补一个唯一列（通常是主键）作为第二排序键，否则翻页边界和游标都可能不稳定。任何索引方案最终都要基于真实的数据分布和查询模式判断，本地几万行样本模拟出来的执行计划，放到线上数据倾斜的场景里未必相同。
+### 统计与结构变更分别验收
+
+刷新统计信息会影响计划选择，新增索引会增加存储和写入维护，两类改动应分开进行。比较同一组参数的访问路径、排序和写入延迟，才能定位回归来源。小表快速建索引不能证明大表变更无风险，元数据锁等待与剩余磁盘空间也属于上线条件。
+
+线上变更不应复制实验中的删除库语句。新增索引前保存原定义，查询改写前保留旧语句与参数口径。出现写入放大或计划回归时，优先恢复查询，再评估是否删除新增索引；删除原索引后的重建成本更高，不宜同时更换多个结构。
+
+## 深分页与一致性边界
+
+偏移分页需要读取并丢弃前面的记录，索引能避免排序，却不能让偏移成本消失。延迟关联先从覆盖索引取得页内主键，再取详情，可减少回表次数，但仍要扫描到偏移位置。连续浏览可以使用时间与主键的组合游标，跳到任意页则要接受额外代价。
+
+时间可能重复，排序必须补充唯一主键；游标条件与排序方向要完全对应。分页期间发生插入、删除和时间修改时，即使排序唯一，也可能出现跨页遗漏或重复。需要稳定导出的任务应固定事务快照或业务截止条件，列表体验与一致性导出不能共用含糊的口径。
+
+索引优化的验收应同时覆盖查询结果、扫描范围和写入代价。结果数量减少可能来自条件错误，查询变快也可能来自缓存变热。将样本造数规则、执行计划和回滚路径一起保留，才能区分结构改善与偶然现象，并给后续数据增长留下重新评估的依据。
 
 ## 参考文档
 
-- [MySQL 5.7 Reference Manual — How MySQL Uses Indexes](https://dev.mysql.com/doc/refman/5.7/en/mysql-indexes.html)
-- [MySQL 5.7 Reference Manual — EXPLAIN Output Format](https://dev.mysql.com/doc/refman/5.7/en/explain-output.html)
-- [MySQL 5.7 Reference Manual — Index Condition Pushdown Optimization](https://dev.mysql.com/doc/refman/5.7/en/index-condition-pushdown-optimization.html)
+- [MySQL 5.7.19 — 索引访问与查询优化实现](https://github.com/mysql/mysql-server/blob/mysql-5.7.19/sql/sql_optimizer.cc)
+- [MySQL 5.7.19 — EXPLAIN 输出实现](https://github.com/mysql/mysql-server/blob/mysql-5.7.19/sql/opt_explain.cc)
+- [MySQL 5.7.19 — InnoDB 行读取与索引条件检查](https://github.com/mysql/mysql-server/blob/mysql-5.7.19/storage/innobase/row/row0sel.cc)
 - [Use The Index, Luke — The right column order in multi-column indexes](https://use-the-index-luke.com/sql/where-clause/the-equals-operator/concatenated-keys)
 - [Use The Index, Luke — Anatomy of an SQL Index](https://use-the-index-luke.com/sql/anatomy)

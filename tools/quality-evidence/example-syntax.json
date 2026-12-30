@@ -1,0 +1,9 @@
+{
+  "scope": "syntax only; no service or performance claims",
+  "counts": {
+    "python_ast": 80,
+    "shell_syntax": 110,
+    "shell_transcripts_skipped": 1
+  },
+  "failures": []
+}

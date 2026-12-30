@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/kuberay-distributed-inference-autoscaling.svg
 ---
 
-把大语言模型推理服务迁上 Kubernetes 后，经常碰到两类看似矛盾的现象：白天高峰期客户端请求持续排队，监控面板上的 GPU 利用率却始终徘徊在中等区间；夜间为了省钱缩容过狠，清晨第一波流量打进来时，首 token 延迟直接飙升到几十秒。
+推理服务迁到 Kubernetes 后，高峰请求排队可能与中等 GPU 活跃度同时出现；夜间缩容过多，也可能使清晨首 token 延迟增加到几十秒。排队、GPU 指标与冷启动需要分别观察，避免只按设备利用率或节点数调整副本。
 
 KubeRay 负责在 Kubernetes 上编排 Ray 集群与 Ray Serve 应用，但想把推理扩缩容做稳，必须拆清 Serve 副本、Ray Worker 与 GPU 节点池这三层之间的级联延迟与控制边界，同时把探针周期、优雅停机时间和冷启动耗时算成一套彼此对齐的数字。
 
@@ -22,32 +22,21 @@ KubeRay Operator 围绕三类核心自定义资源运转：`RayCluster` 管一�
 
 Ray Serve 里的每个 Deployment 副本对应的是一个 Ray Actor，并非直接等价于 Kubernetes Pod。流量突增时，整个弹性扩容链路要依次穿过三层控制器，每一层有不同的观测信号和响应量级：
 
-```text
-Client Traffic Spike
-        |
-        v
-+----------------------------------------------------------------------+
-| Layer 1: Ray Serve 副本层 (响应量级: 5s - 30s)                        |
-|   观测信号: 每副本 ongoing_requests / 请求队列深度                     |
-|   触发动作: 调大 Deployment 副本数 -> 向 Ray 申请新的 GPU Actor        |
-+----------------------------------------------------------------------+
-        |  集群内空闲 GPU 不足，出现 Pending Actors
-        v
-+----------------------------------------------------------------------+
-| Layer 2: RayCluster Worker 层 (响应量级: 10s - 30s)                   |
-|   观测信号: Ray Autoscaler 感知 Pending Resource Demands (GPU: 1.0)   |
-|   触发动作: 调大对应 workerGroup.replicas -> 创建新的 GPU Worker Pod   |
-+----------------------------------------------------------------------+
-        |  K8s 现有节点无空闲 GPU，Worker Pod 进入 Pending
-        v
-+----------------------------------------------------------------------+
-| Layer 3: Kubernetes 节点池层 (响应量级: 2min - 6min)                  |
-|   观测信号: Karpenter / Cluster Autoscaler 监测 Unschedulable Pod     |
-|   触发动作: 拉起 GPU 云主机 -> 拉取推理镜像 -> 加载模型权重 -> 就绪     |
-+----------------------------------------------------------------------+
+```mermaid
+flowchart TD
+accTitle: Ray Serve、Worker 与节点池的三级扩容
+  Traffic["客户端流量上升"] --> Serve["Ray Serve：观测副本 ongoing_requests 与队列深度"]
+  Serve --> Actors["增加 Deployment 副本，申请 GPU Actor"]
+  Actors -->|空闲 GPU 不足，Actor Pending| Workers["Ray Autoscaler：观测 Pending Resource Demands"]
+  Workers --> Pods["增加 workerGroup.replicas，创建 GPU Worker Pod"]
+  Pods -->|节点无空闲 GPU，Pod Pending| Nodes["Karpenter / Cluster Autoscaler：观测不可调度 Pod"]
+  Nodes --> Ready["新 GPU 节点：镜像拉取、模型加载与就绪"]
+  Ready --> Pods
+  Pods -->|资源可用| Actors
+  Actors -->|副本就绪| Capacity["承接新增流量"]
 ```
 
-三层之间属于严格的上下游接力关系，任何一层出现权限重叠或配额断层都会让弹性失效。最常见的配置错误有两种：一是 Serve 的 `max_replicas` 高于对应 `workerGroup` 的 `maxReplicas`，Serve 拼命申请新 Actor 却永远拿不到物理 GPU；二是同时在 `workerGroup` 上启用了 `enableInTreeAutoscaling: true` 又外挂了一个 HPA，两套控制器互相覆写副本数导致集群震荡。
+三层控制器需要对齐资源上限和副本管理权。常见配置问题包括：Serve 的 `max_replicas` 高于对应 `workerGroup` 的 `maxReplicas`，新 Actor 因 GPU 资源不足持续等待；同一个 `workerGroup` 同时启用 `enableInTreeAutoscaling: true` 和 HPA，两套控制器覆写副本数并引起震荡。
 
 ### RayService 核心声明与副本对齐
 
@@ -158,7 +147,7 @@ class ChatDeployment:
 
 ## 探针周期、优雅停机对齐与冷启动优化
 
-GPU 推理节点扩容最慢的环节往往集中在数十 GB 模型权重的拉取加载、显存分配与 CUDA Graph 编译预热，Kubernetes 调度本身只占几秒。如果探针与停机宽限期没有按真实耗时严丝合缝地对齐，扩缩容过程会不断出现启动循环重启或流式回答被拦腰截断。
+GPU 推理节点扩容的主要耗时来自数十 GB 权重的拉取加载、显存分配与 CUDA Graph 编译预热，Kubernetes 调度本身只占几秒。探针窗口与停机宽限期需对照这些耗时设置，避免初始化尚未完成就触发重启，或排空前终止在途流式响应。
 
 ### 探针与停机宽限期的计算公式
 
@@ -193,7 +182,9 @@ spec:
 
 停机排空窗口要满足 `terminationGracePeriodSeconds >= graceful_shutdown_wait_loop_s + graceful_shutdown_timeout_s + 20s 缓冲`。缩容时 Serve Proxy 先摘除路由并等 `graceful_shutdown_wait_loop_s`（5 秒），再等最长 90 秒排空在途 SSE 流；若 Pod 沿用默认 30 秒，kubelet 会直接发 `SIGKILL` 打断流式响应。
 
-探针路径的分工不能混用。Ray Serve 在 `8000` 端口暴露的 `/-/healthz` 与 `/-/routes` 共用同一套流量就绪与排空检查逻辑：模型尚未就绪、节点上暂未调度副本，或 Proxy 进入优雅排空阶段时都会返回 503，因此只适合放到 `startupProbe` 与 `readinessProbe` 里控制流量接入与摘除。`livenessProbe` 则应指向 `52365` 端口的本地 raylet 健康检查 `/api/local_raylet_healthz`，只判断 Ray Worker 节点进程是否存活，避免缩容排空或无副本时因 503 导致 kubelet 误杀重启。
+探针路径的分工不能混用。Ray Serve 在 `8000` 端口暴露的 `/-/healthz` 与 `/-/routes` 共用同一套流量就绪与排空检查逻辑：模型尚未就绪、节点上暂未调度副本，或 Proxy 进入优雅排空阶段时都会返回 503，因此只适合放到 `startupProbe` 与 `readinessProbe` 里控制流量接入与摘除。
+
+`livenessProbe` 则应指向 `52365` 端口的本地 raylet 健康检查 `/api/local_raylet_healthz`，只判断 Ray Worker 节点进程是否存活，避免缩容排空或无副本时因 503 导致 kubelet 误杀重启。
 
 冷启动提速要从镜像与权重解耦下手：基础镜像只保留固定版本的 CUDA、Ray 与推理引擎，模型文件放到节点本地 NVMe 缓存盘、高速只读共享卷或通过带哈希校验的 initContainer 从同可用区对象存储并发拉取；节点池侧则保留少量低配或预热镜像的缓冲 GPU 节点，能把三层扩容总耗时从五六分钟压到一分钟以内。
 
@@ -260,7 +251,7 @@ Events:
 
 如果底层已经接入 Gateway API 且开启特性门控，还可以使用 `NewClusterWithIncrementalUpgrade` 按权重灰度切流。无论采用全量切换还是灰度放量，GPU 节点池都要提前预留出应对双倍临时副本的配额余量，并在发布前核对镜像内置 Ray 版本与 CRD 声明完全一致。
 
-监控大盘不能只盯节点数和 GPU 利用率，必须把 Serve 队列等待时长、TTFT P95、单副本进行中请求数、Ray Worker 驱逐次数以及缩容中断率一并纳入告警。针对 head 节点单点故障，镜像和业务代码一律通过 Operator 生成的 Service 域名寻址，关键业务则在多集群网关层做好主备流量切换。先把基础常驻副本守住日常底盘，再用排队指标逐层联动扩缩容并压短冷启动耗时，才是推理服务在延迟 SLO 与 GPU 账单之间最稳健的平衡点。
+监控必须同时覆盖 Serve 队列等待、TTFT P95、单副本进行中请求数、Ray Worker 驱逐次数和缩容中断率。针对 head 单点故障，镜像与业务代码通过 Operator 生成的 Service 域名寻址，关键业务在多集群网关层保留主备切换。常驻副本承接基础流量，排队指标驱动逐层扩缩容，参数调整同时对照延迟 SLO 与 GPU 成本。
 
 ## 参考文档
 

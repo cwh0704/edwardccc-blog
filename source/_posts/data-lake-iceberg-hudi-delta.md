@@ -28,7 +28,7 @@ Hive 表在存储上只是一组目录配合 Metastore 里的分区映射。写�
 
 ## 三种表格式的架构对比
 
-三者都支持 ACID 事务、时间旅行和 Schema 演进，但元数据组织方式、并发控制机制和行级更新路径差异很大。按 2021 年底主流版本（Iceberg 0.12、Hudi 0.9、Delta Lake 1.0）横向对照，能更清晰地看清各自边界：
+三者都支持 ACID 事务、时间旅行和 Schema 演进，但元数据组织方式、并发控制机制和行级更新路径差异很大。以 2021 年底主流版本（Iceberg 0.12、Hudi 0.9、Delta Lake 1.0）为范围，对照元数据组织、并发控制、更新路径和后台维护：
 
 | 对比维度 | Apache Iceberg 0.12 | Apache Hudi 0.9 | Delta Lake 1.0 |
 | :--- | :--- | :--- | :--- |
@@ -42,16 +42,17 @@ Hive 表在存储上只是一组目录配合 Metastore 里的分区映射。写�
 
 Iceberg 彻底抛开了目录列举，把整张表在任意时刻的文件集合固定在一棵不可变的元数据树上。每次提交只生成新的 `metadata.json` 并由 Catalog 原子更新当前指针，查询引擎按树逐层裁剪不需要扫描的文件：
 
-```text
-Catalog (Hive Metastore / Hadoop / JDBC)
-  └─ 原子指向最新表元数据指针: v12.metadata.json
-       ├─ schema、partition spec (支持隐藏分区演进)、snapshots 列表
-       └─ 当前快照 -> snap-849201.avro (Manifest List)
-            ├─ 记录各 Manifest 路径与分区值上下界 (规划期先做分区裁剪)
-            └─ manifest-a10f.avro (Manifest File)
-                 ├─ 记录单个数据文件的路径、行数、各列 min/max 与 null 计数
-                 ├─ Data Files   : 00001-a10f.parquet, 00002-a10f.parquet
-                 └─ Delete Files : pos-del-01.parquet / eq-del-01.parquet (Format v2)
+```mermaid
+flowchart TD
+accTitle: Iceberg 元数据树与文件裁剪
+  Catalog["Catalog 原子切换表元数据指针"] --> Metadata["v12.metadata.json"]
+  Metadata --> Schema["Schema、分区规则与快照列表"]
+  Metadata --> Snapshot["当前快照：Manifest List"]
+  Snapshot --> Stats["Manifest 路径与分区上下界"]
+  Snapshot --> Manifest["Manifest File"]
+  Manifest --> FileStats["文件路径、行数、列 min/max 与 null 计数"]
+  Manifest --> Data["数据文件：Parquet"]
+  Manifest --> Delete["Format v2：位置删除或等值删除文件"]
 ```
 
 基于这层元数据，Iceberg 实现了隐藏分区：建表声明 `PARTITIONED BY (days(ts))`，业务查询直接写 `WHERE ts >= TIMESTAMP '2021-11-01 00:00:00'`，引擎会自动把时间条件转换成天级分区裁剪，不再要求把 `dt` 分区列硬编码到每条 SQL 里。
@@ -64,14 +65,16 @@ Equality Delete 则直接记录主键值或相等条件，流式写入端无需�
 
 Hudi 的设计重心落在增量更新和近实时 CDC 入湖。每张表由若干 File Group 组成，每个 File Group 包含基础列存文件（Base File，通常为 Parquet）和增量行存日志（Log File，Avro 格式）。所有操作都按时间戳顺序登记在 `.hoodie/` 下的 Timeline 中，每个操作（Instant）严格走三态流转：
 
-```text
-[操作开始]                      [写入落盘中]                     [原子可见]
-t1.requested  ──────────────>  t1.inflight  ──────────────>  t1.commit (COW)
-                                                             t1.deltacommit (MOR)
-                                                                  │
-  后台异步维护任务:                                                ▼
-  t2.compaction.requested -> t2.compaction.inflight -> t2.commit (Log 合并进新 Base File)
-  t3.clean.requested      -> t3.clean.inflight      -> t3.clean  (按保留策略删旧版本文件)
+```mermaid
+flowchart LR
+accTitle: Hudi 写入与后台维护的 Timeline
+  Requested["写入 requested"] --> Inflight["写入 inflight"]
+  Inflight --> COW["COW commit：对读者可见"]
+  Inflight --> MOR["MOR deltacommit：对读者可见"]
+  MOR --> CR["compaction requested"] --> CI["compaction inflight"]
+  CI --> CC["compaction commit：Log 合并进新 Base File"]
+  COW --> CleanR["clean requested"]
+  CC --> CleanR --> CleanI["clean inflight"] --> CleanC["clean 完成：按保留策略删除旧文件"]
 ```
 
 流转过程中如果任务崩溃，状态停留在 `.inflight`，下次写入会自动回滚未完成的脏文件，读者则永远只看已达到 `.commit` 或 `.deltacommit` 的 Instant。
@@ -213,9 +216,9 @@ spark.read
 
 ## 选型维度与日常运维边界
 
-表格式选型要先看写入特征和消费引擎矩阵。如果链路以每日批量追加、偶发整批重跑为主，三者都能胜任，优先选择与现有计算引擎衔接最紧密的方案。面对来自业务库 CDC 或消息队列的持续低延迟 upsert，Hudi 的 MOR 表配合 Index 与增量拉取机制最为成熟。
+表格式选型要先看写入特征和消费引擎矩阵。如果链路以每日批量追加、偶发整批重跑为主，三者都能胜任，优先选择与现有计算引擎衔接最紧密的方案。来自业务库 CDC 或消息队列的持续低延迟 upsert，需要重点评估 Hudi MOR 的更新路径、Index 和增量拉取机制。
 
-当同一份数据需要同时被 Spark、Flink、Trino 和 Hive 读取，且业务高度依赖隐藏分区演进和列级统计裁剪时，Iceberg 的开放表规范更有长期优势。团队如果重度围绕 Spark 及配套商业工具构建数仓，Delta Lake 的上手与迁移成本最低。
+同一份数据需要被 Spark、Flink、Trino 和 Hive 读取，且依赖隐藏分区演进与列级统计裁剪时，可重点评估 Iceberg 的表规范与引擎适配。团队围绕 Spark 及配套商业工具构建数仓时，可检查 Delta Lake 与现有建表、更新和历史审计流程的衔接。
 
 ### 避不开的后台维护任务
 
@@ -225,7 +228,7 @@ spark.read
 - 历史版本清理：时间旅行依赖保留历史快照与旧数据文件，存储成本会持续累加，Iceberg 需定时执行快照过期与孤儿文件清理，Hudi 依赖 Clean 策略，Delta 则需规划 `VACUUM` 保留窗口。
 - 对象存储并发提交：HDFS 的 `rename` 具备原子性，S3、OSS 等对象存储却不具备目录级原子重命名，多作业并发写同一张表时必须核实 Catalog 或外部锁服务（如 Hive Metastore 锁、DynamoDB/ZooKeeper 锁）是否启用，防止两个提交互相覆盖元数据。
 
-数据湖并不是替代传统数仓的万能方案。对于每天只追加一次、下游全为固定 T+1 报表的离线表，普通 Hive 分区表加调度重跑依然简单稳定；只有当行级更新、迟到补数、多引擎共享和审计回溯成为刚需时，引入这些表格式才划算。
+每天只追加一次、下游全为固定 T+1 报表的离线表，可继续采用 Hive 分区表与调度重跑。行级更新、迟到补数、多引擎共享和审计回溯需求出现后，再评估表格式引入的事务能力与后台维护成本。
 
 ## 参考文档
 

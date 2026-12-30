@@ -10,107 +10,124 @@ tags:
 cover: /img/covers/redis-data-structures-cache.svg
 ---
 
-把整个商品对象序列化成 JSON 存进一个 String，字段少、读多写少时最省事；一旦需要频繁修改库存、浏览量这类单个字段，每次都要取出整段 JSON、反序列化、改字段、再序列化写回，多一次序列化开销，并发更新也容易互相覆盖。换成 Hash 后用 `HINCRBY` 就能原子地只更新一个字段。Redis 的五种基础结构各有对应的底层编码和适用场景，选对结构往往比单纯加内存更有效。
+商品库存放在整段 JSON 中，每次修改都要读回、解析和覆盖，两个并发请求容易丢失更新。改成 Hash 可以原子增加字段，但过期仍作用于整个键。选数据结构时，应把修改粒度、读取范围与过期边界一起考虑，不能只比较单条命令是否方便。
 
 <!-- more -->
 
-## 五种结构的底层编码与适用场景
+## 数据结构与内部编码
 
-| 结构 | Redis 4.0 中的常见编码 | 典型场景 | 注意点 |
+字符串适合完整对象、计数和令牌，整数形式可以使用紧凑编码，较短字符串与对象一起分配，更长字符串使用独立存储。哈希适合局部字段修改，小对象使用紧凑列表，字段或值超过阈值后转为哈希表。紧凑编码减少内存，却可能增加查找和移动元素的成本。
+
+列表由快速列表组织多个紧凑节点，适合两端操作；集合对少量整数使用整数集合，其他情况使用哈希表；有序集合的小对象使用紧凑列表，较大对象结合跳表与字典，分别支持有序范围和成员定位。业务结构不变时，内部编码仍可能因数据增长发生转换。
+
+| 结构 | Redis 4.0 常见编码 | 访问粒度 | 失败边界 |
 | --- | --- | --- | --- |
-| String | int / embstr / raw（SDS） | 缓存 JSON、计数器、验证码、简单锁 | 大 value 序列化开销高，计数用 INCR 原子操作 |
-| Hash | ziplist / hashtable | 对象字段、购物车 | 无法给单个 field 设过期时间 |
-| List | quicklist | 简单队列、时间线 | 缺少消费确认；3.2 起由 quicklist 统一实现 |
-| Set | intset / hashtable | 去重、标签、共同关注 | 大集合做交并差计算会阻塞 |
-| ZSet | ziplist / skiplist + dict | 排行榜、范围查询 | 跳表和字典分别支持按 rank 和按 score 查找 |
+| String | int / embstr / raw | 整个值 | 覆盖写丢失并发修改 |
+| Hash | ziplist / hashtable | 单字段 | 字段不能独立过期 |
+| List | quicklist | 两端与范围 | 取出不等于消费确认 |
+| Set | intset / hashtable | 成员与集合运算 | 大集合计算占用主线程 |
+| ZSet | ziplist / skiplist | 分数与排名范围 | 同分成员需明确排序 |
 
-底层编码的选择原则是省内存。元素少且短的时候，Hash、Set、ZSet 会用紧凑的 ziplist 或 intset 连续存储，超过阈值才转成 hashtable 或 skiplist 加 dict：Hash 对应 `hash-max-ziplist-entries`（默认 512）和 `hash-max-ziplist-value`（默认 64 字节），ZSet 对应 `zset-max-ziplist-entries`（默认 128）和 `zset-max-ziplist-value`（默认 64 字节），Set 全是整数且数量不超过 `set-max-intset-entries`（默认 512）时用 intset。List 在 3.2 之后统一为 quicklist，也就是由多个 ziplist 节点组成的双向链表，默认 `list-max-ziplist-size -2` 表示单个节点约 8KB，`list-compress-depth` 控制中间节点的压缩。String 的值用 SDS 表示，长度不超过 44 字节时使用 embstr 把对象和字符串放在同一块内存里，更长的用 raw。编码转换一般不可逆，可以用 `OBJECT ENCODING key` 查看当前编码；知道这些阈值有用，比如商品字段名很长时，Hash 可能很早就不满足 ziplist 条件，内存占用会明显上升。
+### 编码阈值只解释内存变化
+
+默认哈希的紧凑编码上限是五百一十二个字段，每个值最多六十四字节；有序集合的对应元素上限是一百二十八。集合全是整数且数量不超过五百一十二时可用整数集合。超过阈值发生转换后，删除元素通常不会自动缩回原编码，不能据此假定内存立刻减少。
+
+内部编码应通过实际对象检查，不能拿对象个数估算全部内存。字段名、值长度和分配器碎片都会影响占用。结构选择也不能只围绕省空间：一个包含很多字段的哈希，整对象读取会放大网络传输；分页读取可以减小单次工作量，却不提供一致快照。
+
+## 隔离实例验证结构和过期
+
+实验使用 Redis 四点零点八，仅启动本地 Unix 套接字，不监听网络端口。字符串、哈希、队列、集合和排名都使用合成值。临时目录与实例由脚本创建，退出时关闭实例并删除该目录，不扫描或清空已有服务。需要已安装匹配版本的服务端与客户端。
 
 ```bash
-# String：计数器与带过期时间的缓存
-SET product:1001:stock 50
-INCRBY product:1001:view 1
-SET captcha:13800138000 834921 EX 300 NX
-OBJECT ENCODING product:1001:stock    # int
-
-# Hash：只更新变化字段
-HSET product:1001 stock 49 views 128
-HINCRBY product:1001 views 1
-OBJECT ENCODING product:1001          # ziplist 或 hashtable
-
-# List：简单队列，阻塞消费
-LPUSH queue:order 1002
-BRPOP queue:order 5
-
-# Set：标签去重与交集
-SADD tag:java 1001 1002
-SINTER tag:java tag:redis
-
-# ZSet：排行榜
-ZADD rank:product 3200 1001
-ZREVRANGE rank:product 0 9 WITHSCORES
-```
-
-除了这五种，还有基于基础结构扩展的能力：Bitmap 用 `SETBIT`/`GETBIT` 做签到和状态统计，非常省内存；HyperLogLog 用 `PFADD`/`PFCOUNT` 做基数统计，固定只占约 12KB，标准误差约 0.81%；GEO 底层用 ZSet 存经纬度编码，支持 `GEOADD`、`GEODIST` 和范围查询。
-
-## 缓存读写模式与异常处理
-
-最常见的模式是旁路缓存：读请求先查 Redis，未命中再查数据库，然后把结果写入缓存并设置过期时间；写请求先更新数据库，再删除缓存。不直接更新缓存，原因在并发写：两个请求的更新顺序与写缓存顺序可能相反，旧值覆盖新值；删除操作更容易保持一致，下次读时再回填。如果先删缓存再更新数据库，读请求恰好在这两步之间把旧值读出来并回填，也会留下脏数据，常见补救是更新数据库后延迟再删一次，或者订阅 binlog 异步删除，一致性要求很高时还需要接受短暂不一致并做好补偿。
-
-缓存穿透指查询根本不存在的 key，每次请求都落到数据库，应对办法是校验参数、把空结果用较短 TTL 缓存，或者在入口加布隆过滤器。布隆过滤器判断不存在一定准确，判断存在有误判率，且删除元素麻烦，适合 id 空间固定的场景。缓存击穿是单个热点 key 恰好过期，大量并发同时重建，可以用互斥锁只放一个请求查库，也可以在 value 里带逻辑过期时间，发现过期后异步刷新、读请求先返回旧值。缓存雪崩是大量 key 同时失效或 Redis 整体不可用，常见处理是给 TTL 加随机抖动、做好主从加 Sentinel 高可用，同时对数据库访问做限流降级和熔断。
-
-```java
-private static final String UNLOCK_LUA =
-        "if redis.call('get', KEYS[1]) == ARGV[1] then " +
-        "return redis.call('del', KEYS[1]) else return 0 end";
-
-// 简化示例：旁路缓存 + 空值缓存 + 互斥重建
-public Product getProduct(long id) {
-    String key = "product:" + id;
-    String json = jedis.get(key);
-    if (json != null) {
-        return json.isEmpty() ? null : JSON.parseObject(json, Product.class);
-    }
-    String lockKey = "lock:" + key;
-    String token = UUID.randomUUID().toString();
-    for (int i = 0; i < 3; i++) {
-        if ("OK".equals(jedis.set(lockKey, token, "NX", "PX", 3000))) {
-            try {
-                json = jedis.get(key);              // 拿锁后双重检查
-                if (json != null) {
-                    return json.isEmpty() ? null : JSON.parseObject(json, Product.class);
-                }
-                Product p = productDao.findById(id);
-                if (p == null) {
-                    jedis.setex(key, 60, "");       // 空值短缓存，防穿透
-                    return null;
-                }
-                int ttl = 600 + ThreadLocalRandom.current().nextInt(120);
-                jedis.setex(key, ttl, JSON.toJSONString(p));
-                return p;
-            } finally {
-                jedis.eval(UNLOCK_LUA, Collections.singletonList(lockKey),
-                        Collections.singletonList(token));
-            }
-        }
-        try {
-            Thread.sleep(50);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("等待缓存重建被中断", e);
-        }
-    }
-    return productDao.findById(id);              // 重试仍拿不到锁，直接查库降级
+set -eu
+work=$(mktemp -d /tmp/redis-types-lab.XXXXXX)
+cleanup() {
+  redis-cli -s "$work/redis.sock" shutdown nosave >/dev/null 2>&1 || true
+  rm -rf "$work"
 }
+trap cleanup EXIT
+redis-server --port 0 --unixsocket "$work/redis.sock" --unixsocketperm 700 \
+  --save "" --appendonly no --dir "$work" --daemonize yes \
+  --pidfile "$work/redis.pid" --logfile "$work/redis.log"
+r() { redis-cli --raw -s "$work/redis.sock" "$@"; }
+for attempt in $(seq 1 50); do
+  if r PING >/dev/null 2>&1; then break; fi
+  sleep 0.05
+done
+r PING >/dev/null
+r SET lab:counter 50 >/dev/null
+r INCRBY lab:counter 1 >/dev/null
+printf 'counter=%s encoding=%s\n' "$(r GET lab:counter)" "$(r OBJECT ENCODING lab:counter)"
+r HSET lab:profile stock 50 views 128 >/dev/null
+r HINCRBY lab:profile stock -1 >/dev/null
+printf 'stock=%s encoding=%s\n' "$(r HGET lab:profile stock)" "$(r OBJECT ENCODING lab:profile)"
+r RPUSH lab:queue job1 job2 >/dev/null
+printf 'pop=%s remaining=%s\n' "$(r LPOP lab:queue)" "$(r LLEN lab:queue)"
+r SADD lab:java 1 2 >/dev/null
+r SADD lab:redis 2 3 >/dev/null
+printf 'intersection=%s\n' "$(r SINTER lab:java lab:redis)"
+r ZADD lab:rank 10 alice 20 bob >/dev/null
+printf 'top=%s\n' "$(r ZREVRANGE lab:rank 0 0)"
+r SET lab:cache v1 EX 60 >/dev/null
+if [ "$(r PTTL lab:cache)" -gt 0 ]; then printf 'initial_ttl=positive\n'; fi
+r SET lab:cache v2 >/dev/null
+printf 'overwrite_ttl=%s\n' "$(r PTTL lab:cache)"
+r EXPIRE lab:profile 60 >/dev/null
+r HINCRBY lab:profile views 1 >/dev/null
+if [ "$(r PTTL lab:profile)" -gt 0 ]; then printf 'hash_ttl=preserved\n'; fi
+r SET lab:lock token-b NX PX 60000 >/dev/null
+printf 'wrong_owner_unlock=%s\n' "$(r EVAL \
+  "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end" \
+  1 lab:lock token-a)"
+printf 'lock_owner=%s\n' "$(r GET lab:lock)"
 ```
 
-这里的锁在 Jedis 2.9 中通过 `jedis.set(key, value, "NX", "PX", 3000)` 对应 Redis 的 `SET key value NX PX` 命令，一次原子地完成加锁和设置过期时间。老写法先 `SETNX` 再 `EXPIRE`，两步之间进程崩溃就会留下永不过期的锁。释放锁时直接 `DEL` 也有隐患：业务执行超过锁租期后，其他线程可能已经拿到新锁，原线程执行完会把别人的锁删掉，所以 value 要放唯一随机串，释放时用 Lua 脚本比较并删除。锁的租期要结合业务耗时评估，不能太长也不能短到频繁被抢占。
+本地测试环境实际输出，不固定会随调度变化的剩余毫秒数：
 
-## 过期回收、内存淘汰与单线程模型
+```text
+counter=51 encoding=int
+stock=49 encoding=ziplist
+pop=job1 remaining=1
+intersection=2
+top=bob
+initial_ttl=positive
+overwrite_ttl=-1
+hash_ttl=preserved
+wrong_owner_unlock=0
+lock_owner=token-b
+```
 
-给 key 设置过期用 `EXPIRE`、`PEXPIRE`、`SET ... EX/PX` 等命令，到期的 key 通过访问时惰性删除加后台定期抽样删除，不需要扫描全库。如果没有显式设置过期，内存又达到 `maxmemory`，就会按 `maxmemory-policy` 淘汰：默认 `noeviction` 直接返回错误；`allkeys-lru` 在所有 key 里近似 LRU；`volatile-lru`、`volatile-ttl`、`volatile-random` 只淘汰设置了过期时间的 key；Redis 4.0 新增了 `allkeys-lfu` 和 `volatile-lfu`，用访问频率计数决定淘汰对象，对偶发批量扫描更不敏感，另外还有 `allkeys-random`。近似 LRU 通过采样 `maxmemory-samples`（默认 5）个 key 选择淘汰对象，并不维护完整链表。如果只配置 `volatile-*` 策略却忘了给缓存设置 TTL，表现就是内存满了但什么都淘汰不掉，写入开始报错。另外 `maxmemory` 的检查基于 Redis 自身统计的内存，持久化 fork 产生的写时复制、内存碎片等不会完全体现在这个数字里，容量规划仍要留余量。
+覆盖字符串后过期消失，修改哈希字段却保留键的过期，这是缓存实现容易忽略的区别。错误持有者无法释放锁，验证了比较与删除必须原子完成。实验没有并发线程，也没有模拟故障切换，不能由这些结果推导分布式锁在主从切换时仍保证互斥。
 
-Redis 的命令执行主体是单线程，好处是模型简单、没有锁竞争，代价是一条慢命令会阻塞所有客户端。所以生产上禁止用 `KEYS *` 搜索 key，改用 `SCAN` 游标分批遍历；`SCAN` 在全量遍历期间可能返回重复元素，遍历过程中增删的 key 也可能出现遗漏或额外返回，需要按业务去重。遍历大 Hash 用 `HSCAN`，删除大 key 在 4.0 可以用 `UNLINK` 交给后台线程释放，之前只能尽量拆小或避免使用大 key。批量读写用 `MGET` 或 pipeline 减少网络往返，但一次 pipeline 也不要塞太多命令。把 Redis 当可靠消息队列也要慎重，`LPUSH` 加 `BRPOP` 取走即丢，消费者崩溃就丢消息；至少用 `RPOPLPUSH` 转到处理中列表，处理完再确认，核心业务消息还是交给带持久化和重投机制的专用消息队列更合适。
+## 旁路缓存与更新竞态
+
+旁路读取先检查缓存，未命中再查数据库并回填。写入通常先提交数据库，再删除缓存，避免两个写请求按相反顺序覆盖缓存。删除失败必须记录并重试，不能只捕获异常返回成功。缓存键还需要有过期兜底，否则一次失败可能让旧值长期存活。
+
+这种顺序仍有竞态：读请求在数据库提交前取得旧值，随后在删除缓存之后回填，可能再次留下旧数据。延迟补删或提交事件驱动的失效可以缩短窗口，但需要定义事件重试与顺序。要求严格一致的库存和扣款，不应仅依赖缓存中的对象状态作决定。
+
+### 缓存重建需要独立预算
+
+互斥重建应使用原子的带租期设置命令，释放时比较随机令牌。先加锁再设置过期，中间崩溃会留下永久锁；释放时直接删除，可能删掉租期结束后其他请求获得的新锁。持有者执行超时后继续回填，也可能写入旧数据，锁只是降低重复工作，不自动解决版本顺序。
+
+未取得锁的请求应有限等待、返回允许的旧值或受限降级，不能全部直接回源。刷新任务失败时保留旧值需要业务明确允许，空值缓存则要用较短期限。重建锁的租期、查询超时和请求预算应一起设计，避免锁还有效时大量请求已经超时重试。
+
+## 穿透、击穿与淘汰策略
+
+查询不存在的数据会反复未命中，可用参数校验和短期空值缓存拦截。空值不能与合法空对象混淆，新数据创建后也要失效相关空值。布隆过滤适合稳定编号集合，误判会多一次查库，构建不完整或更新失败却可能错误拒绝合法请求，不能只讨论理论误判率。
+
+单个热点到期会引发集中重建，大量键同一时刻到期则放大回源。期限加入抖动、热点提前刷新和数据库入口限流分别解决不同问题。缓存不可用时也要遵守回源预算，客户端无限重试会让请求数增加，数据库和缓存同时承受压力，恢复过程反而更慢。
+
+过期回收结合访问时删除与后台抽样；内存不足时按淘汰策略处理。默认不淘汰会拒绝需要额外内存的写入，仅针对有期限键的策略又可能找不到候选。缓存用途通常需要所有键可被淘汰，但计数器或会话若无法重建，应与可丢弃缓存分开设计。
+
+近似最近使用与最近频繁使用都依赖有限采样，并非完整精确排序。淘汰影响命中率，持久化和复制也不能代替数据库的源数据。内存上限之外还有碎片与写时复制空间，不能把进程占用刚好压到配置上限，容量不足时应优先减少对象范围和并发重建。
+
+## 队列、扫描与结构回退
+
+列表弹出后元素立即离开队列，消费者崩溃没有自动确认和重投。转移到处理中列表后再确认，可以缩小丢失窗口，却还需要超时回收与重复处理控制。重要消息应使用具备确认机制的队列，不能因为单条弹出是原子的就认为消费可靠。
+
+大集合的交并差、全对象读取和批量命令会占用命令执行线程，影响其他客户端。游标扫描允许分批，但遍历期间可能重复返回元素，且不能形成稳定快照。流水线减少往返，不减少服务器工作量，批次仍应限制命令数和响应体积，防止客户端也积压内存。
+
+结构迁移应使用新键前缀，比较完整对象与字段读取的结果后切换。双写时期需要定义版本和旧键失效方式，出现回归时恢复旧读取路径；直接把原字符串改成哈希会让旧客户端得到类型错误。保留短期兼容窗口与明确清理时间，比一次性替换所有键更容易回退。
 
 ## 参考文档
 

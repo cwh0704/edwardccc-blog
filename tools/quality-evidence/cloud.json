@@ -1,0 +1,177 @@
+{
+  "scope": "Only the 11 assigned source/_posts articles and this evidence file were edited by this thread. No commits, pushes, delegated agents, shared configuration, linter, or standards edits.",
+  "checked_at": "2026-12-29",
+  "checks": {
+    "strict_lint": {"posts": 11, "errors": 0, "warnings": 0, "duplicate_blocks": 0},
+    "front_matter": "All 11 original front-matter byte hashes match, including titles, dates, descriptions, tags, categories and covers.",
+    "pure_chinese_characters": {"minimum": 1900, "maximum": 2093, "excludes": "Front matter, fenced code, comparison tables, headings and references"},
+    "structure": "Every post has 5 non-reference H2 sections, meaningful H3 sections, paragraphs no longer than 220 characters, and a comparison table or Mermaid diagram.",
+    "ascii_diagrams": "No architecture or flow diagrams in non-Mermaid fences; no new inline source images.",
+    "shell_syntax": "All fenced bash/sh examples passed bash -n after extraction.",
+    "offline_models": "Both Python examples were extracted from their articles and executed successfully using python3 -I.",
+    "api_documents": "Context7 was consulted for Cilium/Gateway API, Altinity ClickHouse Operator and OpenResty. Its version notes served newer or unconfirmed snapshots, so API facts were checked against dated primary source tags v1.16.0, release-0.25.4 and v0.10.18. controller-runtime options were checked in v0.15.2 source; online signing and CI interfaces were checked in dated Action/release sources.",
+    "go": "Complete controller source passed gofmt -e parsing in an isolated golang:1.20.10-alpine container with network disabled. Dependencies were not downloaded; compilation, envtest and live controller reconciliation were not run.",
+    "references": "55 unique current reference URLs were opened and returned HTTP 200 with non-homepage paths. Temporary connection errors were checked again; four replaced paths were opened after correction.",
+    "cleanup": "All named blog-cloud-* experiment containers were absent after cleanup. The blog-cloud-demo:v1 image and the five image tags downloaded by this thread were removed after checking that no container referenced them. The failed Cosign download was removed. No unrelated containers or shared build cache were removed."
+  },
+  "reference_and_version_corrections": [
+    "Cilium documentation links use the v1.16.0 source tag rather than a v1.16 branch that now serves later patches; the Hubble guide was corrected to Documentation/gettingstarted/hubble_setup.rst.",
+    "Gateway API matching points to the v1.1.0 HTTPRoute type specification because the previous matching page path does not exist.",
+    "Rancher 2.6 guide links that redirect to the documentation homepage now point to the archived version-2.6 guide files.",
+    "controller-runtime v0.15.3 was released on 2023-10-23, after the article date; the example uses v0.15.2, released on 2023-08-23.",
+    "The Operator 0.25.4 schema does not contain the newer zookeeper.keeper name-reference syntax. The reproducible ClickHouse example uses a one-shard, one-replica MergeTree installation; replicated deployments and Keeper are explicitly outside the experiment.",
+    "SPDX v2.3.1 was released on 2026-10-05, after the supply-chain article date. Its reference was replaced by the SPDX v2.3 package-information chapter. CycloneDX references the v1.5 JSON specification.",
+    "The supply-chain workflow avoids a later Trivy Action tag, uses Trivy 0.58.1 in Docker, installs Syft 1.18.1 and Cosign 2.4.3 through dated pinned Actions, and obtains its image digest from the actual push result."
+  ],
+  "posts": {
+    "cilium-service-mesh": {
+      "file": "/root/blog/source/_posts/cilium-service-mesh.md",
+      "hanzi": 1951,
+      "substantive_changes": "Separated eBPF forwarding, identity policy and node Envoy L7 parsing; completed isolated kind/Cilium installation and workload/probe manifests; added identity, TLS visibility, shared-node resource, policy propagation and rollback boundaries.",
+      "commands": [
+        {"command": "bash -n /tmp/blog-cloud-ob3lpafk/extracted/cilium-service-mesh/1.sh", "status": "passed"},
+        {"command": "bash -n /tmp/blog-cloud-ob3lpafk/extracted/cilium-service-mesh/3.sh", "status": "passed"},
+        {"command": "kind create cluster --name mesh-lab; Helm Cilium 1.16.0 install; kubectl apply mesh-policy.yaml; GET/POST policy and rollback checks", "status": "not_run", "kind": "live Kubernetes/mesh"}
+      ],
+      "expected_outputs": ["ready=1", "GET=200", "POST=403", "Cilium: OK", "Hubble: Ok", "rollback_POST=200"],
+      "limitations": ["No live cluster, eBPF, Hubble or mesh evidence was produced.", "Expected cluster output is explicitly marked 本地测试环境预期输出; a deleted policy may remain effective until all relevant agents converge."],
+      "references_verified": 5
+    },
+    "cloud-native-data-stack-clickhouse-operator": {
+      "file": "/root/blog/source/_posts/cloud-native-data-stack-clickhouse-operator.md",
+      "hanzi": 1944,
+      "substantive_changes": "Completed versioned CRD/RBAC/controller installation, namespace and storage prerequisites, startup/readiness/liveness probes, explicit Retain template, local-only database user and bounded Pod-replacement verification. Distinguished shards, replicas, distributed queues, Keeper quorum, database upgrades and backups.",
+      "commands": [
+        {"command": "bash -n extracted ClickHouse setup and verification scripts", "status": "passed"},
+        {"command": "kind ch-lab; Operator 0.25.4 bundle; CHI apply; insert three rows; delete one database Pod; verify new UID, same PVC and retained count", "status": "not_run", "kind": "live Kubernetes/database"}
+      ],
+      "expected_outputs": ["rows\n3", "same_pvc=yes", "rows\n3", "status=Completed", "pvc=Bound"],
+      "limitations": ["No ClickHouse server or Kubernetes workload was run.", "The example intentionally does not test replication, Keeper majority, ON CLUSTER DDL, backup recovery or cross-node storage durability.", "Pod readiness and CHI Completed are separate asynchronous observations; Retain does not protect namespace or entire-cluster deletion."],
+      "references_verified": 6
+    },
+    "docker-images-containers-dockerfile": {
+      "file": "/root/blog/source/_posts/docker-images-containers-dockerfile.md",
+      "hanzi": 2010,
+      "substantive_changes": "Replaced the incomplete JVM-only demonstration with a complete dated Alpine multi-stage artifact and signal-handling program. Added layer persistence, capability, daemon-access, input-secret, volume, JVM budget and deployment rollback boundaries.",
+      "commands": [
+        {"command": "docker build --pull=false -t blog-cloud-demo:v1 /tmp/blog-cloud-ob3lpafk/docker-lab", "status": "returned_error_after_export", "details": "BuildKit returned context deadline exceeded after exporting and naming the image. No successful build-duration or cache benchmark is claimed."},
+        {"command": "docker image inspect blog-cloud-demo:v1; docker run -d --name blog-cloud-lifecycle -m 64m --cpus 0.5 --read-only --cap-drop ALL --security-opt no-new-privileges blog-cloud-demo:v1", "status": "passed"},
+        {"command": "docker inspect; docker exec id -u; attempt rootfs write; docker stop --timeout 3; docker logs; inspect ExitCode/OOMKilled; docker rm", "status": "passed"},
+        {"command": "bash -n extracted Docker shell examples", "status": "passed"}
+      ],
+      "actual_outputs": [
+        "image entrypoint=[\"/bin/sh\",\"/app/run.sh\"]",
+        "memory=67108864 cpu=500000000 readonly=true",
+        "100",
+        "write_denied=yes",
+        "version=v1 uid=100",
+        "stopped=term",
+        "exit=0 oom=false"
+      ],
+      "limitations": ["The current host Docker engine is 29.4.0, while the article describes Docker 19.03-era APIs and Alpine 3.10.2; this is not a historical engine benchmark.", "An initial discarded BusyBox HTTP experiment failed because the historical Alpine BusyBox did not include the httpd applet. The final article does not use that applet.", "JVM workload, OOM behavior under load, published networking, storage backups and cache performance were not tested."],
+      "references_verified": 5
+    },
+    "kubernetes-gateway-api-intro": {
+      "file": "/root/blog/source/_posts/kubernetes-gateway-api-intro.md",
+      "hanzi": 1923,
+      "substantive_changes": "Replaced the fictional controller with complete Gateway API 1.1 CRD and Cilium 1.16 installation, host-network listener, two real test backends, namespace attachment labels and named ReferenceGrant targets. Added matching precedence, incomplete-weight rollback, status watermarks and permission boundaries.",
+      "commands": [
+        {"command": "bash -n extracted Gateway setup and verification scripts", "status": "passed"},
+        {"command": "kind gateway-lab; Gateway API CRDs and Cilium controller install; forced-header and path-boundary requests; ReferenceGrant revoke and restore", "status": "not_run", "kind": "live Kubernetes/Gateway"}
+      ],
+      "expected_outputs": ["Accepted=True", "ResolvedRefs=True", "v2", "boundary=404", "revoked=False", "v2"],
+      "limitations": ["No live controller programming, host-network traffic, certificate behavior or reference authorization was tested.", "Relative weights are not an exact small-sample percentage or a sticky-user guarantee.", "Readiness, Gateway Programmed and each Route parent condition must be checked separately."],
+      "references_verified": 5
+    },
+    "kubernetes-network-cni-service-ingress": {
+      "file": "/root/blog/source/_posts/kubernetes-network-cni-service-ingress.md",
+      "hanzi": 1952,
+      "substantive_changes": "Replaced the ASCII request path with original Mermaid; completed isolated Kubernetes 1.24.3, Calico 3.23.3 and ingress-nginx 1.3.0 prerequisites and controller installation; supplied service/probe/policy manifests and selector-only failure/rollback. Distinguished DNS, direct Pod, virtual Service and direct-ingress paths.",
+      "commands": [
+        {"command": "bash -n extracted network setup and verification scripts", "status": "passed"},
+        {"command": "kind net-lab; Calico and ingress-nginx installation; namespace workload apply; DNS/Service/Ingress checks; selector mismatch and restore", "status": "not_run", "kind": "live Kubernetes/network"}
+      ],
+      "expected_outputs": ["true", "true", "dns=ok service=ok", "ingress=200", "ready=2", "Available=True", "Progressing=True", "rollback_ingress=200"],
+      "limitations": ["No CNI, DNS, iptables/IPVS, conntrack, MTU, packet capture or ingress traffic was actually tested.", "The sandbox failure changes only a Service selector and does not modify host networking.", "EndpointSlice and proxy updates are asynchronous; restore checks must wait for ready endpoints."],
+      "references_verified": 5
+    },
+    "kubernetes-operator-go-controller": {
+      "file": "/root/blog/source/_posts/kubernetes-operator-go-controller.md",
+      "hanzi": 2003,
+      "substantive_changes": "Added a complete standalone Go controller, structural CRD with status subresource, namespace ServiceAccount/RBAC and bounded verification. Preserved defaulted fields and unrelated containers, rejected foreign ownership, checked child observedGeneration, and made CR-spec restoration the durable rollback source. Removed undefined external cleanup calls and explained finalizer/predicate traps.",
+      "commands": [
+        {"command": "bash -n extracted operator setup and verification script", "status": "passed"},
+        {"command": "docker run --rm --network none -m 256m --cpus 1 -v extracted-controller:/src:ro golang:1.20.10-alpine gofmt -e /src/main.go", "status": "passed", "kind": "Go syntax parsing only"},
+        {"command": "go mod init; go get controller-runtime@v0.15.2; go build; install CRD/RBAC; local controller with short-lived ServiceAccount token; create, scale, restore and delete DemoApp", "status": "not_run", "kind": "dependency compilation/live controller"}
+      ],
+      "actual_outputs": ["go_syntax=passed"],
+      "expected_outputs": ["yes", "no", "ready=true replicas=1 observed=1", "Available=True", "Progressing=True", "deployment.apps/demo condition met"],
+      "limitations": ["Go AST/syntax success does not prove API type checking, dependency compilation, API defaulting or cache behavior.", "No envtest, Kubernetes control plane, ServiceAccount token, reconciliation, leader election or finalizer integration was run.", "The example manages only one namespaced Deployment and uses owner garbage collection; it does not manage external resources or a Service."],
+      "references_verified": 5
+    },
+    "kubernetes-pod-deployment-service": {
+      "file": "/root/blog/source/_posts/kubernetes-pod-deployment-service.md",
+      "hanzi": 1954,
+      "substantive_changes": "Completed Kubernetes 1.17 namespace, nginx Deployment/Service, valid separate probes, resource budget and one-shot client. Added deterministic readiness-path failure, progress-deadline observation and manual rollback, and distinguished ready/available/updated counts, restart versus rebuild, revision versus data restoration.",
+      "commands": [
+        {"command": "bash -n extracted Pod/Deployment verification script", "status": "passed"},
+        {"command": "apply pod-lab; service request; change readiness path to /not-ready; observe deadline; rollout undo; verify three ready replicas", "status": "not_run", "kind": "live Kubernetes"}
+      ],
+      "expected_outputs": ["ready=3", "Available=True", "Progressing=True", "service_http=ok", "rollout_blocked=yes", "Available=True:MinimumReplicasAvailable", "Progressing=False:ProgressDeadlineExceeded", "rollback_ready=3"],
+      "limitations": ["No cluster, scheduling, probe, endpoint, OOM or rollout behavior was actually tested.", "The progress deadline marks failure but is not automatic rollback.", "The example intentionally uses 1.17-era Endpoints and does not depend on later startup or EndpointSlice APIs."],
+      "references_verified": 6
+    },
+    "rancher-multi-cluster-management": {
+      "file": "/root/blog/source/_posts/rancher-multi-cluster-management.md",
+      "hanzi": 2016,
+      "substantive_changes": "Separated Rancher proxy and direct downstream access, Agent types, project organization and native authorization. Added isolated native RBAC/LimitRange/ResourceQuota verification, explicit context guard and permission revoke/restore, plus additive grants, monitoring costs, management versus downstream backup and GitOps ownership boundaries.",
+      "commands": [
+        {"command": "bash -n extracted Rancher/native-RBAC verification script", "status": "passed"},
+        {"command": "kind rancher-lab; apply viewer Role and quota; auth can-i positive/negative/cross-namespace; over-quota Pod rejection; revoke and restore RoleBinding", "status": "not_run", "kind": "native Kubernetes only"}
+      ],
+      "expected_outputs": ["yes", "view_delete=no", "cross_namespace=no", "quota_rejected=yes", "cpu_budget=500m", "binding_revoked=yes", "yes"],
+      "limitations": ["Rancher Server and Agent registration are not part of the test and were not run.", "Even a successful native RBAC sandbox would not prove Rancher identity mapping, project-role synchronization or token revocation.", "No management backup, downstream snapshot, monitoring or multi-cluster upgrade was performed."],
+      "references_verified": 5
+    },
+    "software-supply-chain-sbom-signing": {
+      "file": "/root/blog/source/_posts/software-supply-chain-sbom-signing.md",
+      "hanzi": 1900,
+      "substantive_changes": "Completed a pinned, dated CI tool chain using one pushed digest for SBOM, scan, signature, attestation and exact identity verification. Distinguished source inventory, runtime inventory, provenance level, deployment enforcement, transparency-log privacy, vulnerability exceptions and validated-digest rollback.",
+      "commands": [
+        {"command": "python3 -I /tmp/blog-cloud-ob3lpafk/extracted/software-supply-chain-sbom-signing/2.py", "status": "passed", "kind": "deterministic offline policy model"},
+        {"command": "download pinned cosign-linux-amd64 v2.4.3 with expected SHA-256 verification", "status": "download_timed_out", "kind": "tool acquisition attempt"},
+        {"command": "GitHub Actions workflow; GHCR push; Syft/Trivy; Cosign OIDC/Fulcio/Rekor; verify signature and attestation", "status": "not_run", "kind": "online supply-chain workflow"}
+      ],
+      "actual_outputs": ["{\"digest_match\": true, \"tampered_rejected\": true, \"wrong_identity_rejected\": true}"],
+      "limitations": ["The offline model uses manually entered components and predeclared identity strings; it does not generate a real SBOM or verify any digital signature.", "No vulnerability database, real registry authentication, OIDC certificate, Rekor inclusion proof or admission policy was exercised.", "No defensive test was bypassed, and no malicious security techniques were added."],
+      "references_verified": 5
+    },
+    "openresty-etcd-blue-green-gray": {
+      "file": "/root/blog/source/_posts/openresty-etcd-blue-green-gray.md",
+      "hanzi": 2093,
+      "substantive_changes": "Replaced undefined sync modules with a complete deterministic offline model and explicit limitations. Deepened single-key/CAS and business-revision separation, one shared JSON value, worker snapshots, watch/relist/compaction, credential/address permissions, new-revision rollback and connection/data compatibility.",
+      "commands": [
+        {"command": "python3 -I /tmp/blog-cloud-ob3lpafk/extracted/openresty-etcd-blue-green-gray/3.py", "status": "passed", "kind": "deterministic offline model"},
+        {"command": "etcd 3.5 transaction/watch integration; OpenResty shared-dictionary and actual request routing", "status": "not_run", "kind": "live configuration/data plane"}
+      ],
+      "actual_outputs": ["{\"concurrent_rejected\": true, \"first_publish\": true, \"invalid_kept\": true, \"outage_kept\": true, \"rollback_pool\": \"v1\", \"snapshot_pool\": \"v1\"}"],
+      "limitations": ["The in-memory CAS model is not Raft, real etcd, concurrent worker shared memory or a network partition test.", "Snapshot file replacement was tested locally, not machine-crash persistence.", "The downloaded etcd image was not started; no live etcd or routing evidence is claimed."],
+      "references_verified": 5
+    },
+    "openresty-lua-gray-release": {
+      "file": "/root/blog/source/_posts/openresty-lua-gray-release.md",
+      "hanzi": 2024,
+      "substantive_changes": "Completed a dependency-free standalone OpenResty configuration with fixed local backends, stable cohorts, atomic rule replacement, bounded management body, one-instance update lock, method/body-preserving proxying, explicit rollback and reload guards. Compared capture, internal redirect and balancer boundaries.",
+      "commands": [
+        {"command": "docker run --rm -v final-nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro openresty/openresty:1.17.8.2-alpine openresty -t", "status": "passed"},
+        {"command": "early isolated OpenResty container; tester GET and POST; invalid percentage; publish revision 2 with zero percentage and no whitelist; HUP reload; GET old version", "status": "passed", "kind": "earlier equivalent core routing logic"},
+        {"command": "final complete script including initial safe-default rule publication and stale-revision check", "status": "failed_before_functional_test", "details": "Host Docker userland proxy timed out creating the 127.0.0.1:18088 mapping. Final-script output in the article is explicitly 本地测试环境预期输出."},
+        {"command": "bash -n extracted final verification script", "status": "passed"}
+      ],
+      "actual_outputs": ["nginx configuration syntax is ok; test is successful", "v2|GET|/api/order/7|a=1|", "v2|POST|/api/order/7|a=1|qty=2", "invalid=400", "applied=2", "v1|GET|/api/order/7|a=1|", "v1|GET|/api/order/7|a=1| after reload"],
+      "expected_outputs": ["applied=2", "v2|GET|/api/order/7|a=1|", "v2|POST|/api/order/7|a=1|qty=2", "invalid=400", "stale=409", "applied=3", "v1|GET|/api/order/7|a=1|"],
+      "limitations": ["The final configuration was syntax-checked, but its full exact command sequence did not complete.", "The earlier successful experiment does not prove the added stale-revision check or cross-machine publication.", "No production identity, concurrency capacity, streaming workload, long-connection drain or configuration-center integration was tested."] ,
+      "references_verified": 5
+    }
+  }
+}

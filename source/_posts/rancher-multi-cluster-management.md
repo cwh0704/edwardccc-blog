@@ -10,79 +10,204 @@ tags:
 cover: /img/covers/rancher-multi-cluster-management.svg
 ---
 
-环境从一套 Kubernetes 变成几套（开发、测试、预发、生产，或者边缘节点）之后，麻烦往往先出在 kubeconfig 里躺着的一堆 context：每次改配置前都要确认当前连接的是哪套集群，稍不注意就会在错误的集群执行删除命令，服务器数量反倒不是主要问题。Rancher 这类多集群管理平台处理的是统一入口、权限隔离和集群生命周期，它不替代 kubectl 和 CI/CD，但能把"人记住自己在哪套集群"变成"入口和权限把环境分开"。
+集群增多后，最常见的操作风险是连错环境、权限过宽和配置只留在界面。Rancher 2.6 可以提供统一入口与项目授权，但下游 Kubernetes 仍有独立控制面、网络和数据。管理入口不可用时能否继续操作，取决于凭据的实际路径；项目看起来隔离，也需要核对原生 RBAC 与配额。
 
 <!-- more -->
 
-## 纳管方式：Rancher Server 与下游集群
+## 管理入口与业务数据面分开恢复
 
-Rancher Server 自身跑在管理集群或单机环境里，下游集群通过 Agent 注册。不同类型下游集群的 Agent 形态有明显差别：所有下游集群都会部署 `cattle-cluster-agent`（Deployment），主动向 Rancher Server 的 cluster controller 建立隧道；其中 RKE1 集群还会在各节点以 DaemonSet 运行 `cattle-node-agent`，负责升级、快照恢复等节点操作，并在 cluster agent 不可用时充当回退通道；RKE2 和 K3s 集群不再使用 `cattle-node-agent`，改为在宿主机上运行主机级的 `rancher-system-agent` 服务来执行节点配置与升级；导入的已有集群和云托管集群通常只运行 `cattle-cluster-agent`。这些 Agent 都是主动连接 Rancher 的，下游集群因此不需要暴露公网入口，放在 NAT 或防火墙后面也能纳管。
+### Agent 通道的故障不等于业务故障
 
-这种架构决定了它的故障边界：Rancher Server 挂掉时，下游集群的业务和直接使用 kubeconfig 的操作不受影响，受影响的只是 UI、Rancher API、应用商店和经由 Rancher 下发的变更。因此不要把它当成业务数据面，也别把 CI/CD 的唯一凭据绑在 Rancher 上。Rancher 2.6 可以纳管和创建多种集群（RKE、RKE2、K3s 以及云托管集群），但版本兼容矩阵要提前核对：Rancher 对下游 Kubernetes 版本有支持上限，升级前先看矩阵，别拿生产环境试兼容性。Rancher Server 自身的管理数据也要备份，2.6 提供的 `rancher-backup` operator 用 Backup/Restore/ResourceSet 这些 CRD 打包恢复 Rancher 应用数据，和下游集群的 etcd 快照是两套独立机制。
+下游的 cluster agent 主动连接 Rancher Server，建立管理通道。RKE1 还有节点 agent，RKE2 与 K3s 的节点配置可由主机上的 system agent 执行。导入已有集群、云托管集群和由 Rancher 创建的集群，生命周期能力不同，不能把某种节点操作脚本直接套给全部集群。
 
-## 项目、命名空间与 RBAC
+管理集群失效时，下游原有工作负载通常继续运行，新的界面操作、授权检查和经管理通道执行的请求会受影响。直接连接下游 API 的凭据可以独立工作，但下载的 kubeconfig 也可能指向 Rancher 代理地址。仅保存一份 kubeconfig，不能证明已经有独立的应急访问路径。
 
-Rancher 在原生 Namespace 上包了一层 Project：一个项目包含多个命名空间，ResourceQuota、LimitRange、NetworkPolicy 可以在项目层统一施加，权限也主要在项目级别授予，常见角色有集群所有者和成员、项目所有者和成员、只读用户等。相比为每个命名空间手写 RoleBinding，这种方式省事不少；代价是多了一层映射，排障时要能看清最终落到原生 RBAC 上的对象，比如用 `kubectl describe rolebinding` 或 Rancher 的角色模板确认权限来源。
+应急凭据需要明确 API 地址、证书链、授权范围和失效时间，并在管理入口不可用时演练。不能把长期管理员令牌放进普通 CI，便利的统一入口不应成为全部发布任务的单点。注册令牌和管理凭据按环境隔离，注销集群后检查遗留 Agent 与授权对象。
 
-实践上尽量按外部身份源（LDAP、OIDC）里的组来授权，少逐人配置。组改名、成员变动时策略自动跟随；逐人授权在人员流动后很容易留下没人认领的账号。项目级配额可以按环境给，示例值取自原生 ResourceQuota：
+```mermaid
+flowchart LR
+  U[统一管理入口] --> R[Rancher Server]
+  A[下游 Agent] --> R
+  R --> K[下游 Kubernetes API]
+  E[独立应急凭据] --> K
+  K --> W[已有工作负载]
+  C[业务客户端] --> W
+```
+
+Rancher Server 与下游版本需要分别核对兼容矩阵。界面能够显示集群，不代表所有升级与恢复功能均受支持。先在测试环境检查注册、重新连接、证书信任和节点维护，再允许生产接入；下游到管理端的网络故障不应通过开放全部公网入口来处理。
+
+## 项目组织不能代替原生权限
+
+### 权限与配额都要看最终对象
+
+Project 把多个命名空间组织到同一管理范围，角色模板最终影响原生授权。命名空间仍是工作负载权限边界，网络是否跨项目隔离取决于 CNI 与策略。项目名称不同，不代表流量天然被拒绝，也不代表成员不能访问共享的集群级资源。
+
+授权优先绑定身份源中的组，减少逐人维护。组映射、缓存与已有令牌都有生命周期，成员变更后需要核对权限是否真正撤销，不能假设更改身份源名称就立即同步全部访问。自定义角色应分别验证读取、修改、删除和跨命名空间行为。
+
+| 层次 | 适合授予的能力 | 需要额外控制 |
+| --- | --- | --- |
+| 全局管理 | 身份源与管理设置 | 少量管理员、审计与应急路径 |
+| 集群管理 | 节点与公共基础设施 | 兼容矩阵、变更审批 |
+| 项目成员 | 本组命名空间内发布 | 原生 RBAC、资源配额 |
+| 只读账号 | 查看状态与事件 | 不授予 Secret 内容与删除权限 |
+
+配额约束资源总量，LimitRange 补默认请求与上限，两者作用不同。没有填写资源且没有默认值时，Pod 可能因无法计算配额被拒绝。移动命名空间到另一个项目需要重新核对剩余额度和授权，已经运行的服务正常，不代表后续扩容仍能创建 Pod。
+
+最小权限还要覆盖日志与敏感信息的差别。读取 Pod 状态不必读取 Secret，获取日志可能间接接触业务参数与凭据。普通巡检账号以状态、事件为主，确有需求时再单独授予日志权限，避免把宽泛的只读角色当成完全无敏感访问。
+
+## 用隔离集群验证 RBAC 与配额
+
+实验只验证下游原生 Kubernetes 语义，不启动 Rancher Server，也不声称验证 Agent 注册。前提是 Linux、Docker、kind 0.14.0、kubectl 1.24，节点固定 Kubernetes 1.24.3。创建独立 `rancher-lab`，只在 `rbac-lab` 中操作。
+
+保存 `rbac-lab.yaml`，包含只读账号、资源配额与默认资源。应用不自动挂载 API 令牌，禁止创建实验不需要的外部负载均衡和 PVC。管理员需要模拟服务账号的权限才能执行授权检查，普通成员不应获得任意用户的 impersonate 能力。
 
 ```yaml
 apiVersion: v1
+kind: Namespace
+metadata: {name: rbac-lab}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: viewer, namespace: rbac-lab}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: viewer, namespace: rbac-lab}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, events, resourcequotas]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: viewer, namespace: rbac-lab}
+subjects:
+  - {kind: ServiceAccount, name: viewer, namespace: rbac-lab}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: viewer}
+---
+apiVersion: v1
 kind: ResourceQuota
-metadata:
-  name: team-a-quota
-  namespace: team-a-prod
+metadata: {name: team-budget, namespace: rbac-lab}
 spec:
   hard:
-    requests.cpu: "20"
-    requests.memory: 40Gi
-    limits.cpu: "40"
-    limits.memory: 80Gi
-    persistentvolumeclaims: "30"
-    services.loadbalancers: "2"
+    requests.cpu: 500m
+    requests.memory: 512Mi
+    limits.cpu: "1"
+    limits.memory: 1Gi
+    services.loadbalancers: "0"
+    persistentvolumeclaims: "0"
+---
+apiVersion: v1
+kind: LimitRange
+metadata: {name: defaults, namespace: rbac-lab}
+spec:
+  limits:
+    - type: Container
+      defaultRequest: {cpu: 100m, memory: 128Mi}
+      default: {cpu: 200m, memory: 256Mi}
 ```
 
-配额的坑有两个：命名空间里如果不设 requests/limits，Pod 可能因为无法匹配 quota 被直接拒绝，最好配合 LimitRange 给默认值；命名空间在两个项目之间移动时，会按新项目的配额重新计算，目标项目剩余额度不足时后续 Pod 会被拒绝，移动前要确认额度。Rancher 项目配额在 UI 里配置后最终也会体现到各命名空间的 ResourceQuota 上，排障时看原生对象即可。
+保存超配额测试为 `quota-check.yaml`。六百毫核请求超过命名空间总额，预期在准入阶段拒绝，容器不会开始运行。一次性 Pod 明确使用 Never，不用持续制造负载或耗尽宿主资源来测试配额。
 
-日常切环境用 Rancher CLI 比较顺手，Token 放在环境变量里，不要写进脚本仓库：
+```yaml
+apiVersion: v1
+kind: Pod
+metadata: {name: quota-check, namespace: rbac-lab}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+    - name: check
+      image: busybox:1.35.0
+      command: [sh, -c, "sleep 300"]
+      resources:
+        requests: {cpu: 600m, memory: 128Mi}
+        limits: {cpu: 600m, memory: 128Mi}
+```
+
+## 验证授权撤销与变更回退
+
+### 命令明确绑定目标上下文
+
+创建集群后校验 context，再执行命名空间操作。只读拒绝是预期结果，授权命令在拒绝时会返回非零，因此用条件语句区分预期拒绝与脚本异常。配额测试还要核对具体错误内容，API 不可达不能被算成配额生效。
 
 ```bash
-# 按提示登录并选择 context
-rancher login https://rancher.example.com --token "$RANCHER_TOKEN"
-
-# 查看集群、项目与当前上下文，再切换到目标项目
-rancher clusters ls
-rancher projects ls
-rancher context current
-rancher context switch prod-a
-
-# 通过 Rancher 的凭据执行 kubectl
-rancher kubectl -n team-a-prod get deploy
+set -eu
+kind create cluster --name rancher-lab --image kindest/node:v1.24.3
+test "$(kubectl config current-context)" = kind-rancher-lab
+kubectl apply -f rbac-lab.yaml
+VIEWER=system:serviceaccount:rbac-lab:viewer
+kubectl -n rbac-lab auth can-i get pods --as="$VIEWER"
+if kubectl -n rbac-lab auth can-i delete pods --as="$VIEWER" --quiet; then
+  printf 'unexpected delete permission\n'; exit 1
+else
+  printf 'view_delete=no\n'
+fi
+if kubectl -n kube-system auth can-i get pods --as="$VIEWER" --quiet; then
+  printf 'unexpected cross namespace permission\n'; exit 1
+else
+  printf 'cross_namespace=no\n'
+fi
+if kubectl apply -f quota-check.yaml > quota-error.log 2>&1; then
+  printf 'unexpected quota admission\n'; exit 1
+else
+  grep -q 'exceeded quota' quota-error.log
+  printf 'quota_rejected=yes\n'
+fi
+kubectl -n rbac-lab get resourcequota team-budget -o jsonpath='cpu_budget={.status.hard.requests\.cpu}{"\n"}'
+kubectl -n rbac-lab delete rolebinding viewer
+if kubectl -n rbac-lab auth can-i get pods --as="$VIEWER" --quiet; then
+  printf 'unexpected retained permission\n'; exit 1
+else
+  printf 'binding_revoked=yes\n'
+fi
+kubectl apply -f rbac-lab.yaml
+kubectl -n rbac-lab auth can-i get pods --as="$VIEWER"
+kind delete cluster --name rancher-lab
 ```
 
-## 应用商店、监控与备份
+本地测试环境预期输出，未运行真实 Kubernetes 或 Rancher 实验。配额状态更新可能稍晚于对象创建，读取前需确认 hard 字段已出现。绑定恢复验证原生授权，不证明 Rancher 身份源、项目角色映射或令牌撤销行为已经验收。
 
-Rancher 2.6 的应用商店基于 Helm 3，可以按集群或项目安装 chart，并保留 revision 方便回滚。实际用下来，比安装按钮更有用的是能追溯"谁在什么时候改了什么"：values 应该放在 Git 里，UI 上改过之后要回写仓库，否则下次同步就会产生漂移。Rancher 2.6 里也带了 Fleet 做 GitOps（界面里的 Continuous Delivery），把集群和 bundle 声明在仓库中；团队规模不大时，先把 Helm values 和发布记录管好，比一上来铺整套 GitOps 更现实。
-
-监控通常启用内置的 rancher-monitoring（基于 Prometheus Operator）和 rancher-logging，告警接 Alertmanager。要注意两点：Prometheus 的 PVC 大小和保留天数要按规模估算，磁盘写满后监控会先失声；每个下游集群一套 Prometheus 就意味着 N 份存储和配置，如果只需要全局视图，可以考虑只在一处做长期存储并通过 remote write 汇聚，减少重复成本。
-
-备份分两层：Rancher Server 自身的管理数据用 `rancher-backup` 导出，每个下游集群则要靠 etcd 快照。RKE 集群可以配置 Rancher 的定时快照，也可以用 RKE CLI 手动保存一次 etcd 快照：
-
-```bash
-# 示例：RKE 集群保存一次 etcd 快照（生产应放定时任务并推送到外部存储）
-rke etcd snapshot-save --name daily-$(date +%Y%m%d) --config cluster.yml
+```text
+yes
+view_delete=no
+cross_namespace=no
+quota_rejected=yes
+cpu_budget=500m
+binding_revoked=yes
+yes
 ```
 
-`rke etcd snapshot-save` 支持 S3 相关参数直接上传对象存储；RKE2 和 K3s 的工具链不同，分别用 `rke2 etcd-snapshot` 和 K3s 的快照配置，不要在多种集群类型间混用脚本。恢复演练必须在非生产集群完整做过一遍，否则真正需要时才发现快照路径、证书参数或 S3 凭据不对。升级顺序同样重要：先备份，再核对兼容矩阵，通常是先升 Rancher 再升下游集群（以当时官方矩阵为准），不要反过来赌兼容性。
+回退项目权限应恢复审核过的角色与绑定，再检查最终原生对象，不能只在界面看到角色名称就结束。撤销令牌与撤销授权是不同动作，旧令牌仍有效时也应受到新的 RBAC 限制。跨集群批量操作使用显式上下文与环境清单，不依赖当前默认 context。
 
-## Rancher 不负责的部分
+## 应用、监控与两套备份分别管理
 
-Rancher 解决的是"看得见、管得住"，它不解决跨集群网络互通、流量治理和配置一致性，这些仍然需要独立的方案，比如集群网格、服务发现或独立的 GitOps 流水线。另一个常见误区是只在 UI 上操作却不留痕迹。更稳妥的做法是：集群创建和关键配置尽量声明式或至少脚本化，日常变更走 kubectl 与 CI，Rancher 主要作为观测、审计和应急入口；同时给值班人员一个只读账号，降低手滑删错环境的概率。Rancher 的审计日志和事件记录也要纳入日常巡检，出了误操作才查得到是谁在什么时候改了什么。
+### 发布记录要能离开界面恢复
+
+Helm values 与 chart 版本存入版本库，界面临时修改后需要回写或撤销。Fleet 可以分发声明式配置，但并不自动解决跨集群网络、数据同步与应用兼容性。给集群分组时使用受控标签，错误标签可能把一份配置发到不该接收的环境。
+
+每个下游集群安装监控都有独立资源成本。Prometheus 的存储、保留时间与抓取目标要按规模规划，磁盘写满可能先让监控失声。跨集群汇聚应保留集群标识，告警路由与权限同样隔离，避免同名服务的指标被混在一起解释。
+
+Rancher 应用备份保存管理对象与配置，下游 etcd 快照保存另一套控制面状态。二者都不自动包含数据库卷和对象存储数据，恢复清单还需包含证书、密钥获取方式与工作负载备份。RKE1、RKE2 与 K3s 的快照工具不同，不混用恢复命令。
+
+升级先备份并检查兼容矩阵，在测试集群验证恢复，再按支持的顺序执行。回退 Rancher 版本与恢复下游快照也不能互相替代，恢复过程中可能改变对象状态或凭据，需重新检查 Agent 通道、独立 API 路径和关键工作负载条件。
+
+审计记录保存主体、环境、对象、动作与结果，不长期记录 Secret 值或令牌。管理平台适合统一观测与应急操作，发布与恢复仍应有可重复的声明式输入。界面不可用、网络断连和误授权分别演练，才能证明统一入口没有变成唯一恢复入口。
+
+生产权限可能来自多个角色绑定与集群级角色，撤销其中一条不保证最终权限消失。实验只有一份绑定，实际项目需要枚举叠加授权并用真实主体检查结果。角色模板的名称相同也可能对应不同规则，审查保存最终权限内容，不仅保存界面截图。
+
+管理服务部署多个副本并不自动消除存储或网络单点，管理集群的控制面、持久数据和证书同样要跨故障域规划。备份文件还需放到管理集群之外，并通过独立账号验证可读。恢复入口与备份同时依赖故障中的管理服务，会使表面上的高可用失去实际恢复能力。
+
+声明式同步与界面修改可能争夺同一对象，持续回写会让权限和应用参数来回变化。为每类资源确定唯一管理源，紧急变更要记录解除同步的范围与恢复条件。恢复后核对最终对象和审计记录，避免把临时管理员权限或关闭同步的状态长期留在生产环境。
 
 ## 参考文档
 
-- [Rancher 2.6 Documentation — Registering Existing Clusters](https://docs.rancher.com/rancher/v2.6/en/cluster-provisioning/registered-clusters/)
-- [Rancher 2.6 Documentation — Projects and Kubernetes Namespaces](https://docs.rancher.com/rancher/v2.6/en/cluster-admin/projects-and-namespaces/)
-- [Rancher 2.6 Documentation — Cluster and Project Roles](https://docs.rancher.com/rancher/v2.6/en/admin-settings/rbac/cluster-project-roles/)
-- [Rancher 2.6 Documentation — Backups and Disaster Recovery](https://docs.rancher.com/rancher/v2.6/en/backups/)
+- [Rancher 2.6 Documentation — Registering Existing Clusters](https://github.com/rancher/docs/blob/master/content/rancher/v2.6/en/cluster-provisioning/registered-clusters/_index.md)
+- [Rancher 2.6 Documentation — Projects and Kubernetes Namespaces](https://github.com/rancher/docs/blob/master/content/rancher/v2.6/en/cluster-admin/projects-and-namespaces/_index.md)
+- [Rancher 2.6 Documentation — Cluster and Project Roles](https://github.com/rancher/docs/blob/master/content/rancher/v2.6/en/admin-settings/rbac/cluster-project-roles/_index.md)
+- [Rancher 2.6 Documentation — Backups and Disaster Recovery](https://github.com/rancher/docs/blob/master/content/rancher/v2.6/en/backups/_index.md)
 - [SUSE Blog — SUSE Rancher 2.6 Delivers Interoperability Across Multi-Cloud Environments](https://www.suse.com/blog/intro-rancher-2-6-features/)

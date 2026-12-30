@@ -1,0 +1,258 @@
+{
+  "scope": {
+    "root": "/root/blog",
+    "modified_posts": 12,
+    "front_matter_preserved_exactly": true,
+    "shared_tools_config_or_standards_modified_by_this_worker": false,
+    "commits_or_pushes": false,
+    "subagents_started": 0,
+    "paid_model_api_calls": 0,
+    "gpu_operations": 0,
+    "source_images_added": 0
+  },
+  "validation": {
+    "linter_command_prefix": ["/usr/bin/python3", "-I", "/root/blog/tools/lint-posts.py", "--strict-quality"],
+    "linter_targets": "The twelve absolute post paths in posts",
+    "errors": 0,
+    "warnings": 0,
+    "duplicate_blocks": 0,
+    "pure_hanzi_min": 1861,
+    "pure_hanzi_max": 2030,
+    "max_paragraph_chars": 173,
+    "main_h2_per_post": 5,
+    "posts_with_h3": 12,
+    "posts_with_comparison_table": 12,
+    "ascii_architecture_or_sequence_diagrams_added": 0,
+    "python_fences_ast_checked": 13,
+    "offline_experiments_passed": 13,
+    "expected_stdout_matches": 13,
+    "front_matter_compared_to_git_HEAD": 12,
+    "git_diff_check": "passed for the twelve assigned posts"
+  },
+  "replay": {
+    "description": "Each experiment command takes the exact Python fenced program from its specified post, not a separately modified script. Programs were run with /usr/bin/python3 -I -u -c, assertions enabled, without network or model calls.",
+    "runner_source": "import pathlib, re, subprocess, sys\ntext = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')\nprograms = re.findall(r'^```python\\n(.*?)^```\\s*$', text, re.S | re.M)\nprogram = programs[int(sys.argv[2]) - 1]\nsubprocess.run(['/usr/bin/python3', '-I', '-u', '-c', program], check=True)\n",
+    "runner_arguments": ["absolute post path", "one-based Python fence ordinal"]
+  },
+  "reference_checks": {
+    "final_reference_lines": 61,
+    "final_unique_urls": 56,
+    "final_urls_with_at_least_one_confirmed_HTTP_200": 56,
+    "notes": [
+      "A final pre-replacement batch returned HTTP 200 for 54 of 56 URLs; the live Promptfoo assertions page and Gemini caching page had transient TLS/connection failures.",
+      "Gemini caching subsequently returned native curl HTTP 200.",
+      "Both live Promptfoo references were replaced with documentation from commit 700b796597b6cb16673cc87838eee6dd34ccfad5, committed 2025-03-19T23:30:59Z, before the evaluation post date. Both final raw documentation URLs returned native HTTP 200.",
+      "Date-sensitive A2A, NVIDIA GPU Operator, Spring AI, mcp-go, Collector and Promptfoo references were pinned where needed. Live documentation updates were not used to invent historical model, API or pricing claims."
+    ],
+    "dated_engineering_articles": [
+      {"url": "https://www.datadoghq.com/blog/aiops-intelligent-correlation/", "publication_date": "2024-12-05"},
+      {"url": "https://www.elastic.co/observability-labs/blog/best-practices-instrumenting-opentelemetry", "publication_date": "2023-09-13"},
+      {"url": "https://www.redhat.com/en/blog/designing-golden-paths", "publication_date": "2022-08-31"},
+      {"url": "https://tag-app-delivery.cncf.io/blog/announcing-the-platform-engineering-maturity-model/", "publication_date": "2023-11-01"}
+    ]
+  },
+  "dated_source_corrections": [
+    {
+      "topic": "Collector Contrib v0.87.0 attributes processor supports metrics",
+      "url": "https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.87.0/processor/attributesprocessor/README.md",
+      "raw_url": "https://raw.githubusercontent.com/open-telemetry/opentelemetry-collector-contrib/v0.87.0/processor/attributesprocessor/README.md",
+      "supported_signals_quote": "| Stability | [beta]: traces, metrics, logs |",
+      "description_quote": "The attributes processor modifies attributes of a span, log, or metric.",
+      "identity_conflict_quote": "Reducing/changing existing data point attributes has the potential to create an identity conflict since the Attributes processor does not perform any re-aggregation of the data points. Adding new attributes to data points is safe.",
+      "comparison_summary": "The metric-transform comparison lists Aggregate across label sets and Aggregate across label values; these are separate from attribute-only changes.",
+      "applied": "Corrected the 2023 OTel article's unsupported blanket prohibition. Its metrics example still does not use the attributes processor; the text explains metric identity and missing reaggregation. Exact source excerpts were sent to the coordinator; this worker did not edit WRITING-PLAN.md."
+    },
+    {
+      "topic": "Spring AI MCP server before 2025-02-10",
+      "commit": "f40945bd638b92e204294e927bbaa31dc07e3cc2",
+      "commit_date": "2025-02-05",
+      "source_url": "https://github.com/spring-projects/spring-ai/blob/f40945bd638b92e204294e927bbaa31dc07e3cc2/spring-ai-spring-boot-autoconfigure/src/main/java/org/springframework/ai/autoconfigure/mcp/server/MpcServerAutoConfiguration.java",
+      "applied": "Pinned preview build; corrected Starter to spring-ai-starter-mcp-server, explicit enabled=true and transport=STDIO, and List<ToolCallback> registration. Removed the nonexistent ToolCallbackProvider.from factory. Kept the 2024-11-05 protocol boundary and stdio/HTTP-SSE scope. No later transport or authorization feature was introduced."
+    },
+    {
+      "topic": "mcp-go dated SDK",
+      "version": "v0.8.3",
+      "release_date": "2025-01-27",
+      "source_url": "https://raw.githubusercontent.com/mark3labs/mcp-go/v0.8.3/server/server.go",
+      "tool_types_url": "https://raw.githubusercontent.com/mark3labs/mcp-go/v0.8.3/mcp/tools.go",
+      "applied": "Verified server, tool handler and argument shapes against the date-pinned source, not current SDK APIs."
+    },
+    {
+      "topic": "Prompt caching costs",
+      "applied": "Removed unverified model generations, provider prices, blanket discount and cross-platform capability claims. Retained prefix layout, invalidation, rollout, usage and tenant boundaries. All price/rate numbers are explicitly illustrative inputs. Decimal computation uses decimal-string conversion and ROUND_HALF_EVEN display; strict break-even tests include write=1.9/read=0.1, for which two total calls tie and three save."
+    }
+  ],
+  "posts": [
+    {
+      "path": "/root/blog/source/_posts/a2a-multi-agent-protocol.md",
+      "hanzi": 1928,
+      "mechanism": "Tenant-scoped logical operation key, payload digest, task terminal-state protection and delegation hop budget.",
+      "experiments": [{
+        "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+        "actual_stdout": ["duplicate_reused=True tenant_isolated=True", "terminal=invalid_transition", "payload=payload_conflict", "budget=hop_budget"],
+        "expected_stdout": ["duplicate_reused=True tenant_isolated=True", "terminal=invalid_transition", "payload=payload_conflict", "budget=hop_budget"],
+        "exit_code": 0,
+        "matches": true
+      }],
+      "limits": "In-memory local subset of a task state machine; no complete A2A implementation, persistence, concurrency, network interoperation, model quality or external refund action."
+    },
+    {
+      "path": "/root/blog/source/_posts/gpu-scheduling-kubernetes-operator.md",
+      "hanzi": 2011,
+      "mechanism": "Physical versus advertised GPU resource accounting, request reservation, shared-request rejection and independent CPU constraints.",
+      "experiments": [{
+        "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+        "actual_stdout": ["idle_but_reserved=Pending:gpu_capacity", "shared_single=Admitted", "shared_double=Rejected:shared_request_gt_one", "cpu_full=Pending:cpu", "physical=2 advertised_shared=8"],
+        "expected_stdout": ["idle_but_reserved=Pending:gpu_capacity", "shared_single=Admitted", "shared_double=Rejected:shared_request_gt_one", "cpu_full=Pending:cpu", "physical=2 advertised_shared=8"],
+        "exit_code": 0,
+        "matches": true
+      }],
+      "limits": "Synthetic admission model and custom status strings, not Kubernetes events. No device plugin Allocate, GPU health, topology, CUDA execution or hardware isolation/performance test."
+    },
+    {
+      "path": "/root/blog/source/_posts/gpu-utilization-mig-sharing-batching.md",
+      "hanzi": 1881,
+      "mechanism": "Fixed-batch wasted slots versus replaceable active slots and independent KV-token admission budget.",
+      "experiments": [{
+        "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+        "actual_stdout": ["useful_tokens=10", "fixed_slots=15 wasted=5", "continuous_slots=10 rounds=5", "kv_budget=12 demand=15", "admit_all=False"],
+        "expected_stdout": ["useful_tokens=10", "fixed_slots=15 wasted=5", "continuous_slots=10 rounds=5", "kv_budget=12 demand=15", "admit_all=False"],
+        "exit_code": 0,
+        "matches": true
+      }],
+      "limits": "Abstract rounds and slots, with different fixed/continuous concurrency settings. No real token timing, throughput, GPU utilization, MIG/MPS isolation or vLLM benchmark."
+    },
+    {
+      "path": "/root/blog/source/_posts/llm-evaluation-golden-set-judge.md",
+      "hanzi": 1961,
+      "mechanism": "Deterministic JSON grading, critical-slice zero regression despite average improvement, parsing-failure handling and Cohen kappa arithmetic.",
+      "experiments": [{
+        "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+        "actual_stdout": ["baseline=2/6 candidate=4/6", "improved=3 regressed=1", "critical=safety gate=block", "agreement=0.75 kappa=0.50"],
+        "expected_stdout": ["baseline=2/6 candidate=4/6", "improved=3 regressed=1", "critical=safety gate=block", "agreement=0.75 kappa=0.50"],
+        "exit_code": 0,
+        "matches": true
+      }],
+      "limits": "All responses and four calibration labels are constructed. No LLM/Judge invocation, actual calibration quality, latency, generalization or production release result."
+    },
+    {
+      "path": "/root/blog/source/_posts/local-inference-quantization-vram.md",
+      "hanzi": 1861,
+      "mechanism": "Weight and GQA KV-byte budget, GiB units, block rounding and memory-only concurrency upper bound.",
+      "experiments": [{
+        "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+        "actual_stdout": ["weights_gib=16.09 kv_gib=8.00 total_gib=26.09", "input_tokens=8193 padded_tokens=8208 blocks=513", "budget_gib=43.20 demand4_gib=48.20", "memory_only_max_seqs=1 request4_fits=False"],
+        "expected_stdout": ["weights_gib=16.09 kv_gib=8.00 total_gib=26.09", "input_tokens=8193 padded_tokens=8208 blocks=513", "budget_gib=43.20 demand4_gib=48.20", "memory_only_max_seqs=1 request4_fits=False"],
+        "exit_code": 0,
+        "matches": true
+      }],
+      "limits": "Synthetic architecture, metadata multiplier, runtime headroom and device budget. No downloaded model, GPU memory measurement, quantization accuracy, hardware compatibility or throughput claim."
+    },
+    {
+      "path": "/root/blog/source/_posts/mcp-server-spring-ai-go.md",
+      "hanzi": 1985,
+      "mechanism": "Calendar-date validation, parameter-bound readonly aggregation and immutable-directory traversal/symlink/output-size constraints.",
+      "experiments": [{
+        "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+        "actual_stdout": ["query=paid:2:300", "invalid_date=rejected", "regular_file=accepted", "../outside.md=rejected", "escape.md=rejected", "large.md=rejected"],
+        "expected_stdout": ["query=paid:2:300", "invalid_date=rejected", "regular_file=accepted", "../outside.md=rejected", "escape.md=rejected", "large.md=rejected"],
+        "exit_code": 0,
+        "matches": true
+      }],
+      "limits": "Only in-memory SQLite and disposable synthetic files were executed. Go and Java compilers were absent, so their snippets were source-checked but not compiled/run. No MCP handshake, Spring registration, SSE service, production JDBC driver or hostile concurrent filesystem race test."
+    },
+    {
+      "path": "/root/blog/source/_posts/prompt-caching-engineering-practice.md",
+      "hanzi": 2030,
+      "mechanism": "Stable synthetic prefix placement, canonical tool serialization, scoped keys and exact decimal read/write/ordinary cost accounting.",
+      "experiments": [
+        {
+          "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+          "actual_stdout": ["stable_prefix=4 volatile_prefix=0", "canonical_equal=True", "private_scope_equal=False"],
+          "expected_stdout": ["stable_prefix=4 volatile_prefix=0", "canonical_equal=True", "private_scope_equal=False"],
+          "exit_code": 0,
+          "matches": true
+        },
+        {
+          "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 2},
+          "actual_stdout": ["uncached=0.1314 cached=0.0372 margin=75.2%", "minimum_total_calls=2 3 3"],
+          "expected_stdout": ["uncached=0.1314 cached=0.0372 margin=75.2%", "minimum_total_calls=2 3 3"],
+          "exit_code": 0,
+          "matches": true,
+          "additional_assertions": ["write=1.9/read=0.1 ties at n=2 and saves at n=3", "negative/overfull read-write shares rejected", "Decimal cost is exactly 0.0372 and ordinary cost exactly 0.1314", "display amounts use ROUND_HALF_EVEN at four decimal places"]
+        }
+      ],
+      "limits": "Synthetic token identifiers and illustrative rates/prices only. No real tokenizer, provider cache routing/TTL/hit-rate measurement, platform invoice, model performance or business margin verification."
+    },
+    {
+      "path": "/root/blog/source/_posts/observability-2026-otel-ai-anomaly.md",
+      "hanzi": 2015,
+      "mechanism": "Past-only seasonal MAD baseline, scale and absolute-delta floors, continuous-window reset, low-volume/cold-start handling and invalid-input rejection.",
+      "experiments": [{
+        "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+        "actual_stdout": ["candidate_hour=674 baseline=0.0100 score=16.0", "cold_points=32 low_volume_points=1", "gap_hour_678_candidate=False", "zero_mad_small_change_candidate=False"],
+        "expected_stdout": ["candidate_hour=674 baseline=0.0100 score=16.0", "cold_points=32 low_volume_points=1", "gap_hour_678_candidate=False", "zero_mad_small_change_candidate=False"],
+        "exit_code": 0,
+        "matches": true,
+        "additional_assertions": ["negative request count rejected", "duplicate/nonincreasing hour rejected"]
+      }],
+      "limits": "Four weeks of constructed points, not operational recall/false-positive or seasonal coverage data. No AI model, Collector or storage backend was run; no automatic remediation was tested."
+    },
+    {
+      "path": "/root/blog/source/_posts/observability-logs-metrics-traces.md",
+      "hanzi": 1936,
+      "mechanism": "Missing error numerator versus zero traffic, dual-window burn-rate gate and illustrative request/log budgets.",
+      "experiments": [{
+        "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+        "actual_stdout": ["missing_error_series_burn=0.0", "zero_traffic=unknown", "long_burn=20.0 short_burn=20.0 page=True", "low_volume_page=False", "monthly_allowed_errors=1000 raw_log_gib=3.26"],
+        "expected_stdout": ["missing_error_series_burn=0.0", "zero_traffic=unknown", "long_burn=20.0 short_burn=20.0 page=True", "low_volume_page=False", "monthly_allowed_errors=1000 raw_log_gib=3.26"],
+        "exit_code": 0,
+        "matches": true
+      }],
+      "limits": "Constructed counters only. No Prometheus/promtool execution, rate extrapolation/reset/vector-matching test, async tracing library integration or actual storage cost measurement."
+    },
+    {
+      "path": "/root/blog/source/_posts/opentelemetry-unified-telemetry.md",
+      "hanzi": 1915,
+      "mechanism": "Separate pending-trace and batch-queue capacity budgets, insufficient trace count and deterministic same-trace routing.",
+      "experiments": [{
+        "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+        "actual_stdout": ["trace_slots_required=12000 configured=1000 enough=False", "trace_payload_mib=73.24", "queue_batches=163 estimated_outage_seconds=8.69", "same_trace_one_gateway=True"],
+        "expected_stdout": ["trace_slots_required=12000 configured=1000 enough=False", "trace_payload_mib=73.24", "queue_batches=163 estimated_outage_seconds=8.69", "same_trace_one_gateway=True"],
+        "exit_code": 0,
+        "matches": true
+      }],
+      "limits": "Assumed arrival rate/span size/batch size and local hash only. No Java agent, Collector memory measurement, exporter/network routing, backend outage or exact-once delivery verification. The shown small trace limit is deliberately identified as insufficient by the arithmetic."
+    },
+    {
+      "path": "/root/blog/source/_posts/platform-engineering-backstage-golden-path.md",
+      "hanzi": 2030,
+      "mechanism": "Generation/ownership contract and explicit partial-success ledger that reuses the created repository on registration retry.",
+      "experiments": [{
+        "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+        "actual_stdout": ["first=register_failed repos=1 catalog=0", "retry=ready repos=1 catalog=1", "generated_contract=valid files=3", "invalid_name=rejected", "owner_not_allowed=rejected"],
+        "expected_stdout": ["first=register_failed repos=1 catalog=0", "retry=ready repos=1 catalog=1", "generated_contract=valid files=3", "invalid_name=rejected", "owner_not_allowed=rejected"],
+        "exit_code": 0,
+        "matches": true
+      }],
+      "limits": "Local dictionaries and disposable files, not Backstage actions, template engine, catalog parser, TechDocs/MkDocs build, GitLab integration, backend permissions or delivery-efficiency evidence."
+    },
+    {
+      "path": "/root/blog/source/_posts/platform-engineering-idp.md",
+      "hanzi": 1874,
+      "mechanism": "Trusted-owner admission, environment-count quota, payload-bound duplicate reuse and compensation limited to request-owned resources.",
+      "experiments": [{
+        "command": {"argv_prefix": ["/usr/bin/python3", "-I", "-u", "-c"], "program_from_python_fence": 1},
+        "actual_stdout": ["failure=failed usage=1 shared=True", "success=ready duplicate=reused usage=2", "extra=rejected reason=quota", "owner_not_allowed=rejected", "payload_conflict=rejected"],
+        "expected_stdout": ["failure=failed usage=1 shared=True", "success=ready duplicate=reused usage=2", "extra=rejected reason=quota", "owner_not_allowed=rejected", "payload_conflict=rejected"],
+        "exit_code": 0,
+        "matches": true
+      }],
+      "limits": "Single-process constructed resource ledger. No actual namespaces/cloud resources, durable transaction, concurrency, RBAC/network isolation, failed external cleanup or measured developer productivity."
+    }
+  ],
+  "execution_history": [
+    "The initial float-based caching cost check rejected a mathematically zero ordinary share due to subtraction roundoff. It was replaced with Decimal arithmetic and exact boundary assertions; final stdout matched.",
+    "One anomaly-fixture subprocess reached a 15-second timeout. A phase-marked diagnostic replay and the final unmodified replay both exited zero; the transient timeout cause was not established. No performance conclusion was drawn from its runtime."
+  ]
+}

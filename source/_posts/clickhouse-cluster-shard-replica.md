@@ -80,29 +80,29 @@ ENGINE = Distributed('cluster_a', 'default', 'events_local', cityHash64(user_id)
 
 `ReplicatedMergeTree` 并不经过 ZooKeeper 传输原始业务数据，ZooKeeper/Keeper 只充当轻量级日志协调者与锁服务，真正的数据块传输走节点间的 HTTP 9009 端口（`interserver_http_port`）。一次写入和合并在双副本分片里的完整路径拆开来看：
 
-```text
-Client INSERT (batch)
-  │
-  ▼
-Replica A (10.0.1.11)
-  ├─ 1. 排序并写入本地临时目录 tmp_insert_* -> 原子重命名为 active part (202207_1_1_0)
-  ├─ 2. 写块哈希到 ZK /blocks/<hash> 做幂等去重 (由 insert_deduplicate=1 控制)
-  └─ 3. 追加操作日志到 ZK /log/log-0000000421 (GET_PART: 202207_1_1_0, source=node-1)
-            │
-            ▼ (ZooKeeper / ClickHouse Keeper Watch 通知)
-Replica B (10.0.1.12)
-  ├─ 4. 监听 /log 变化，把日志条目拉入本机内存与磁盘队列 (system.replication_queue)
-  ├─ 5. 后台线程通过 HTTP :9009 向 10.0.1.11 拉取 202207_1_1_0 压缩文件与校验和
-  └─ 6. 校验通过后挂载为本地 active part，更新 /replicas/node-2/log_pointer
-
-后台 Merge 协同:
-  选定协调节点在 ZK /log 写入 MERGE_PARTS 任务 -> 各副本领取任务本地合并，
-  若某副本缺少源 part 或落后过多，直接通过 :9009 拉取已合并好的目标 part。
+```mermaid
+sequenceDiagram
+accTitle: ReplicatedMergeTree 写入、复制与后台合并
+  participant Client as 写入客户端
+  participant A as Replica A
+  participant Keeper as ZooKeeper / Keeper
+  participant B as Replica B
+  Client->>A: 批量 INSERT
+  A->>A: 排序写临时目录，原子挂载 active part
+  A->>Keeper: 记录块哈希去重与 GET_PART 日志
+  A-->>Client: 本地写入确认
+  Keeper-->>B: Watch 通知日志变化
+  B->>B: 更新 system.replication_queue
+  B->>A: HTTP 9009 拉取 part 与校验和
+  A-->>B: 压缩数据与校验和
+  B->>B: 校验通过，挂载 active part
+  B->>Keeper: 推进 log_pointer
+  Note over A,B: 后台 MERGE_PARTS 协同；缺少源 part 时可拉取合并后的 part
 ```
 
-### 高频小批量写入为何打爆协调器
+### 高频小批量写入的协调开销
 
-顺着这条链路就能明白为什么 ClickHouse 极度忌讳高频小批量插入。每次 `INSERT` 哪怕只有几行，都会在磁盘生成一个独立 part，同时对 ZooKeeper/Keeper 发起多次串行写操作：创建 `/blocks` 去重节点、追加 `/log` 条目、触发分片内所有副本的 Watcher 回调，紧接着后台为了消化暴增的小 part，又不断抢锁、写 `MERGE_PARTS` 日志并更新副本指针。
+高频小批量插入会同时增加 part 数量与协调器操作。每次 `INSERT` 哪怕只有几行，都会在磁盘生成一个独立 part，同时对 ZooKeeper/Keeper 发起多次串行写操作：创建 `/blocks` 去重节点、追加 `/log` 条目、触发分片内所有副本的 Watcher 回调，紧接着后台为了消化暴增的小 part，又不断抢锁、写 `MERGE_PARTS` 日志并更新副本指针。
 
 ZooKeeper 本身只适合低频元数据协同，每秒数百次小批次写入会把事务日志和快照撑大，延迟飙升后引发会话超时，副本节点随即进入 `is_readonly = 1` 保护状态，同时写入端撞上 `parts_to_delay_insert` 和 `parts_to_throw_insert` 阈值，直接抛出 `Too many parts` 拒绝写入。工程上通常在客户端或消费端按秒级、每批数千至数万行攒批写入，把单表每秒插入频率压在个位数以内。
 
@@ -115,7 +115,7 @@ ZooKeeper 本身只适合低频元数据协同，每秒数百次小批次写入�
 | 写入路径 | 客户端按哈希或轮询直连分片副本 | 先落发起节点本地目录，后台异步转发 | 发起节点拆分批次并等待所有分片落盘确认 |
 | 发起节点开销 | 无中转节点瓶颈，带宽分散 | 发起节点磁盘与网卡翻倍，易积压爆盘 | 无本地落盘积压，但连接与内存占用升高 |
 | 写入延迟 | 最低，单跳落盘 | 返回最快，但不保证目标分片已落盘 | 较高，受最慢分片拖累 |
-| 故障与丢数风险 | 客户端感知失败并重试，块哈希保障幂等 | 发起节点宕机将丢失待转发目录中的文件 | 任一分片不可用时整批报错失败 |
+| 故障与丢数风险 | 客户端感知失败并重试，块哈希保障幂等 | 发起节点不可用会暂停转发；磁盘损坏或目录丢失才涉及待转发文件丢失 | 任一分片不可用时整批报错失败 |
 | 适用场景 | 高吞吐日志、指标写入，生产最常用 | 容忍少量丢失的轻量测试或低流量接入 | 强校验小规模汇总写入，常配 `insert_quorum` |
 
 同步写入通过 `insert_distributed_sync=1`（22.x 中也对应 `distributed_foreground_insert=1`）开启；若同时要求多数副本确认落盘才返回成功，需要额外设置 `insert_quorum`（例如双副本设为 `2`）。
@@ -200,7 +200,7 @@ ClickHouse 扩容新增分片时，不会像分布式 KV 那样自动搬迁历�
 
 一类是去重与折叠语义变化：`ReplacingMergeTree` 与 `CollapsingMergeTree` 的去重合并只在单个分片内部生效，分片数变更后同一业务主键可能落到不同分片，跨分片去重随即失效。另一类是存储冷热不均：老分片磁盘往往先触及告警线，通常需要按分区用 `INSERT SELECT` 或搬迁工具做离线重分布。
 
-看板类非精确查询可以开启 `skip_unavailable_shards=1` 容忍单分片宕机，保证大盘不白屏，但对账、计费等强准确场景必须保持默认关闭，宁可报错也不要静默返回缺数结果。把拓扑、写入攒批、副本巡检和去重边界想透，比盲目堆机器更能稳住整套集群。
+看板类非精确查询可以开启 `skip_unavailable_shards=1` 容忍单分片宕机，返回可用分片的结果；对账、计费等强准确场景保持默认关闭，在分片不可用时明确报错。集群容量与可靠性需分别检查拓扑、写入批次、副本延迟和跨分片去重边界，扩容前确认这些条件未被改变。
 
 ## 参考文档
 

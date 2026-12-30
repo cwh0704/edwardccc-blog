@@ -10,113 +10,170 @@ tags:
 cover: /img/covers/kubernetes-pod-deployment-service.svg
 ---
 
-把一个 Web 服务跑在 Kubernetes 上，最先遇到的通常是三类问题：Pod 状态是 Running 但访问不到，滚动更新时服务出现抖动，容器莫名其妙重启并显示 OOMKilled。它们分别落在 Service 与标签选择器、Deployment 的更新策略、探针与资源限制上。用一个最小 Web 服务把 Pod、Deployment、Service 串起来，这三类问题的排查路径就清楚了。
+Pod 显示 Running，只能证明容器已经启动。服务是否进入流量池、更新是否维持可用副本、进程退出后由谁恢复，是不同的问题。用三个 nginx 副本把 Pod、Deployment 和 Service 串起来，再主动制造一次就绪失败，能同时观察控制器收敛与人工回滚的边界。
 
 <!-- more -->
 
-## Pod 与 Deployment：控制器负责维持状态
+## Pod 的生命周期由谁延续
 
-Pod 是调度和部署的最小单位，里面可以有一个或多个共享网络命名空间和存储卷的容器，同一个 Pod 内的容器通过 `localhost` 互访。Pod 本身是易逝的：节点故障、滚动更新或手动删除都会让它消失，重建后 IP 也会变，所以裸 Pod 很少直接创建，通常交给 Deployment 这样的控制器管理。
+### 重启容器与重建 Pod 不同
 
-Deployment 通过 ReplicaSet 间接管理 Pod，由 ReplicaSet 保证副本数。修改 Pod 模板会生成新的 ReplicaSet，旧的保留下来用于回滚，数量受 `revisionHistoryLimit` 控制（默认 10）。`selector` 用来匹配 Pod 标签，`spec.selector` 在 Deployment 创建后不可变，要改只能删掉重建。一个最小的 Deployment 和配套 Service 可以这样写：
+Pod 内的容器共享网络命名空间与声明的卷，同一 Pod 内可通过回环地址通信。容器崩溃后，kubelet 可以在原 Pod 内重启它；节点失联或 Pod 被删除时，需要上层控制器重新创建 Pod，新对象的标识和地址都可能变化。应用不能把 Pod 地址当成稳定入口。
+
+Deployment 管理 ReplicaSet，ReplicaSet 维持期望副本数。只有 Pod 模板变化才形成新的发布修订，单独调整副本数不等于发布新版本。选择器在创建后不可修改，改标签体系需要新的 Deployment，并逐步切换 Service，强行修改会被 API 拒绝。
+
+独立的一次性验证 Pod 使用 `restartPolicy: Never`，退出即可收集结果；Deployment 的 Pod 模板只支持 `Always`。把长期服务与一次性探测放进同一种重启逻辑，会让成功退出的检查程序被反复拉起，也会使排错日志混入无意义的重试。
+
+| 对象 | 维护目标 | 不负责的事情 |
+| --- | --- | --- |
+| Pod | 一组共享网络和卷的容器 | 节点故障后的副本重建 |
+| Deployment | 模板版本与副本数 | 自动回滚失败发布 |
+| Service | 稳定地址与后端选择 | 判断完整业务是否健康 |
+| 探针 | 本实例的就绪或存活 | 修复下游数据库故障 |
+
+## 三副本服务的完整配置
+
+实验前提是 Kubernetes 1.17、同版本 kubectl、已运行的 CNI 与集群 DNS，节点有拉取镜像的能力。不使用额外控制器或监控组件。操作只在 `pod-lab` 命名空间进行，保存配置为 `pod-lab.yaml`，三个副本加一个更新副本需要预留相应调度容量。
 
 ```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pod-lab
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: demo-web
+  namespace: pod-lab
 spec:
   replicas: 3
-  revisionHistoryLimit: 5
+  revisionHistoryLimit: 3
+  minReadySeconds: 5
+  progressDeadlineSeconds: 120
   selector:
-    matchLabels:
-      app: demo-web
+    matchLabels: {app: demo-web}
   strategy:
     type: RollingUpdate
-    rollingUpdate:
-      maxSurge: 1
-      maxUnavailable: 0
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
   template:
     metadata:
-      labels:
-        app: demo-web
+      labels: {app: demo-web}
     spec:
+      restartPolicy: Always
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
       containers:
         - name: web
-          image: example/demo-web:1.2.0
+          image: nginx:1.16.1-alpine
           ports:
-            - containerPort: 8080
+            - {name: http, containerPort: 80}
           readinessProbe:
-            httpGet: { path: /healthz, port: 8080 }
-            initialDelaySeconds: 5
+            httpGet: {path: /, port: http}
             periodSeconds: 5
+            timeoutSeconds: 1
+            failureThreshold: 3
           livenessProbe:
-            tcpSocket: { port: 8080 }
-            initialDelaySeconds: 20
+            tcpSocket: {port: http}
+            initialDelaySeconds: 10
             periodSeconds: 10
+          lifecycle:
+            preStop:
+              exec: {command: ["sh", "-c", "sleep 5"]}
           resources:
-            requests: { cpu: "200m", memory: "256Mi" }
-            limits: { cpu: "500m", memory: "512Mi" }
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 128Mi}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: demo-web
+  namespace: pod-lab
 spec:
-  selector:
-    app: demo-web
+  selector: {app: demo-web}
   ports:
-    - port: 80
-      targetPort: 8080
-  type: ClusterIP
+    - {name: http, port: 80, targetPort: http}
 ```
 
-这里 `maxUnavailable: 0` 配合 `maxSurge: 1`，滚动更新时会先多起一个新 Pod，等它 Ready 并满足 `minReadySeconds` 后再下线旧 Pod，全程容量不降，代价是发布期间会多占资源。前提是 Pod 真的能被判定为就绪，否则发布要么卡在 `rollout status`，要么把流量打给还没启动完的实例。发布过程由 `progressDeadlineSeconds`（默认 600 秒）兜底，超时会标记失败但不会自动回滚，需要人工执行 `kubectl rollout undo`。
+关闭令牌自动挂载，避免纯 Web 容器拿到不需要的 API 凭据。示例 nginx 仍使用镜像默认用户，不能据此推断满足非 root 运行要求；要收紧权限，还需配套修改监听端口、缓存目录和文件所有者，直接追加只读文件系统可能让启动失败。
 
-## Service 与标签选择器
+### 更新容量需要同时计算
 
-Service 提供稳定的虚拟 IP 和 DNS 名称，底层由 kube-proxy 在每个节点上写 iptables 或 IPVS 规则，把访问 ClusterIP 的连接转发到后端 Pod。后端列表是同一命名空间下标签匹配且 `Ready` 的 Pod，存在 Endpoints 对象里。所以排查“连不上”按这个顺序看：标签是否匹配、是否在同一个命名空间、端口名或端口号是否对上、Pod 是否 Ready，以及集群是否启用了 NetworkPolicy 限制访问。
+`maxSurge: 1` 允许多出一个 Pod，`maxUnavailable: 0` 要求保持原有可用副本。就绪后还需持续满足五秒稳定窗口才计入可用副本。节点余量不足时，新 Pod 会 Pending，发布停住但旧副本仍可服务；不能只看资源使用率，还要看调度所依据的请求值。
+
+终止宽限期包含 preStop 执行时间，五秒等待只是为端点传播争取窗口，不保证所有连接已经排空。长请求可能仍在旧 Pod 上执行，应用应处理终止信号并停止接收新工作。硬性要求不中断时，还需结合代理超时、连接排空和应用最大处理时间测试。
+
+## Service 后端为何会消失
+
+Service 的选择器只匹配同一命名空间中的 Pod，端口名必须对应容器声明的端口。Kubernetes 1.17 的基础检查使用 Endpoints，区分就绪地址与未就绪地址；此处不把后续版本的端点机制作为实验依赖。选择器为空、标签不同或探针失败，都可能导致无可用后端。
+
+ClusterIP 提供虚拟入口，真正监听端口的仍是后端进程。容器端口声明不会让程序开始监听，服务若只绑定回环地址，其他 Pod 无法访问它。DNS 正常与 TCP 连通也要分开检查，短名称解析成功只能证明名字指向正确的 Service，无法证明后端就绪。
+
+服务无后端时先检查对象与标签，再读 Pod Events 和容器日志。镜像无法拉取、启动命令错误和探针路径错误会有不同事件，不宜直接删除 Pod 重试。控制器重建相同模板只会重复同一故障，修复期望配置才能让系统收敛。
+
+## 探针与资源限制的失败边界
+
+readiness 失败会把实例移出流量池，不触发容器重启；liveness 连续失败会按重启策略重启容器。实验用 HTTP 检查首页是否可服务，TCP 检查监听端口是否存在，两者都没有检查外部数据库。真实应用的存活接口应只反映进程自身是否失去工作能力。
+
+探针默认超时一秒、周期十秒、连续失败阈值三次，慢启动要调整等待时间与失败预算。下游异常若同时进入所有实例的 liveness，会形成集中重启，进一步放大连接压力。依赖异常可以通过就绪控制或降级处理，不应把重启当成恢复下游的手段。
+
+请求值参与调度，CPU 上限可能产生限流，内存上限可能导致强杀。只配置上限且没有其他默认机制时，对应请求值通常补成同一数值。QoS 由所有容器的配置共同决定，不能只检查主容器；本例请求与上限不相等，属于 Burstable。
+
+节点内存压力下的驱逐还会比较用量是否超过请求、优先级与相对超用程度，QoS 不能当成绝对驱逐顺序。Java 服务需把堆、线程栈、直接内存和元空间一起算进限制。退出码一百三十七还要结合 `OOMKilled` 判断，人工强杀也可能得到相同退出码。
+
+## 验证一次失败发布与回滚
+
+### 旧副本可用不等于新修订成功
+
+命令先确认正常发布，再把新模板的就绪路径改成不存在的页面。该路径返回四百零四，新 Pod 无法就绪，旧副本应保留。检查程序使用可用的 BusyBox 镜像并显式只执行一次，避免探测成功后仍在后台循环。
 
 ```bash
-# 确认标签与选择器
-kubectl get pods --show-labels
-kubectl get svc demo-web -o wide
-
-# 查看后端列表，空列表通常就是选择器或就绪状态的问题
-kubectl get endpoints demo-web
-kubectl describe svc demo-web
-
-# 区分 Pod 层还是 Service 层：直接看 Pod IP 与事件
-kubectl get pod -l app=demo-web -o wide
-kubectl describe pod -l app=demo-web
-
-# 发布进度与回滚
-kubectl rollout status deployment/demo-web
-kubectl rollout history deployment/demo-web
-kubectl rollout undo deployment/demo-web --to-revision=2
+set -eu
+kubectl apply -f pod-lab.yaml
+kubectl -n pod-lab rollout status deployment/demo-web --timeout=120s
+kubectl -n pod-lab get deployment demo-web -o jsonpath='ready={.status.readyReplicas}{"\n"}{range .status.conditions[*]}{.type}={.status}{"\n"}{end}'
+kubectl -n pod-lab get endpoints demo-web
+kubectl -n pod-lab run once --image=busybox:1.31.1 --restart=Never \
+  --attach=true --rm --command -- sh -c \
+  'wget -q -O /dev/null http://demo-web && printf "service_http=ok\n"'
+kubectl -n pod-lab patch deployment demo-web --type=json -p \
+  '[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/not-ready"}]'
+if kubectl -n pod-lab rollout status deployment/demo-web --timeout=150s; then
+  printf 'unexpected rollout success\n'; exit 1
+else
+  printf 'rollout_blocked=yes\n'
+fi
+kubectl -n pod-lab get deployment demo-web -o jsonpath='{range .status.conditions[*]}{.type}={.status}:{.reason}{"\n"}{end}'
+kubectl -n pod-lab rollout undo deployment/demo-web
+kubectl -n pod-lab rollout status deployment/demo-web --timeout=120s
+kubectl -n pod-lab get deployment demo-web -o jsonpath='rollback_ready={.status.readyReplicas}{"\n"}'
+kubectl delete namespace pod-lab
 ```
 
-`port` 是 Service 暴露的端口，`targetPort` 是 Pod 容器监听的端口，后者可以写端口号，也可以写容器 `containerPort` 的名字，写混就会不通；如果后端进程只监听 `127.0.0.1`，即使端口对，转发过来也连不上，容器内服务必须监听 `0.0.0.0`。另外 Pod 重启后 IP 会变，直接拿 Pod IP 做配置迟早会出问题；同类 Pod 之间的访问通过 Service 或 Headless Service 的 DNS 名，完整域名是 `<service>.<namespace>.svc.cluster.local`。如果 Service 和 Endpoints 都正常仍然不通，可以在节点上检查 kube-proxy 规则或抓包，也可以用一个临时 Pod 直接访问 Pod IP，排除 Service 转发层的问题。
+本地测试环境预期输出，未执行真实集群实验。端点地址和 Pod 名称由集群生成，不写成固定值；可用状态与发布进展分别检查。回滚后还应检查最近修订的探针路径确实恢复，再清理实验命名空间。
 
-## 探针：区分“活着”和“能接流量”
+```text
+ready=3
+Available=True
+Progressing=True
+service_http=ok
+rollout_blocked=yes
+Available=True:MinimumReplicasAvailable
+Progressing=False:ProgressDeadlineExceeded
+rollback_ready=3
+```
 
-`readinessProbe` 决定 Pod 是否进入 Service 后端，失败时只是摘掉流量，容器不会被重启；`livenessProbe` 决定容器是否需要重启，失败超过阈值会杀掉容器并按重启策略拉起（Deployment 下默认 `restartPolicy: Always`）。探针的默认值是：`initialDelaySeconds` 0、`periodSeconds` 10、`timeoutSeconds` 1、`successThreshold` 1、`failureThreshold` 3。应用启动慢、加载缓存需要十几秒时，用 readiness 控制流量即可，不要把 liveness 的 `initialDelaySeconds` 设得太短；连续重启会进入 `CrashLoopBackOff`，等待时间按指数退避，从 10 秒逐步增长到 5 分钟上限，症状是容器频繁重启但每次启动时间很短。
+进度截止时间只标记失败，不自动回滚。回滚恢复的是 Pod 模板，不包含外部数据库迁移、挂载数据和独立 Service 变更。发布流程应保存这些对象的旧版本，并分别验证恢复结果。若基础容量已不足，旧副本也可能不满足可用条件，不能把实验预期机械套用到故障集群。
 
-一个常见的反模式是在 liveness 探针里检查数据库或下游依赖。下游一抖动，所有实例同时被判定不健康并重启，重启后又要抢着重连依赖，故障反而被放大。liveness 只应该反映进程本身是否卡死，下游健康交给 readiness 或业务降级。探针的超时和阈值要和 `periodSeconds` 一起算，别让单次网络抖动触发重启；HTTP 探针返回 200 到 399 都算成功，TCP 探针只能确认端口可连，确认不了业务是否就绪。
+### 就绪数量与发布修订一起读
 
-## 资源限制与节点边界
+就绪副本可能同时来自新旧副本集，可用副本还要求满足稳定窗口，已更新副本则描述新模板覆盖情况。只有就绪列达到三个，仍不能证明新修订成功。应结合进展条件、观察版本与副本集分布判断，避免旧模板持续服务时误报发布已完成。
 
-`requests` 是调度依据，调度器按它判断节点剩余容量；`limits` 对应 cgroup 的上限，由内核强制执行。两者行为不同：CPU 超过 limit 会被限流，内核按 CFS 周期限制配额，表现为延迟升高但进程还在；内存超过 limit 则直接被内核 OOM Killer 杀掉，Pod 状态显示 `OOMKilled`，退出码通常是 137。所以内存 limit 不要贴着实际使用量设，要给堆外内存、线程栈和页缓存留余量。
+滚动策略只控制发布过程，不能约束节点故障造成的副本损失。三个副本若落在同一故障域，节点失效可能一起消失，零不可用参数也无法保护它们。容量规划需要考虑发布额外副本与故障后的重建空间，正常运行时资源刚好够用，故障时可能没有位置补齐副本。
 
-有一个容易记错的行为：只写了 limit 没写 request 时，Kubernetes 会把同一个值复制给对应的 request，不会当成零。只设内存 limit 时，内存 request 等于 limit，CPU 没设则按 0 算，这个 Pod 的 QoS 是 Burstable。QoS 的规则是：所有容器都同时设置了 CPU 和内存的 request 与 limit 且两者相等，才是 Guaranteed；至少有一个容器设置了任一 request 或 limit 但不满足 Guaranteed，就是 Burstable；什么都没设才是 BestEffort。节点资源紧张时按 BestEffort、Burstable、Guaranteed 的顺序驱逐，后两类里优先驱逐使用量超过 request 的 Pod。结果是只设了 limit 的 Pod 调度时会按 limit 占位，节点上看起来已经很满，换节点也可能被卡住，这种配置在小集群里很隐蔽。
+容器重启次数增加而 Pod 标识不变，通常是原 Pod 内进程恢复；新建 Pod 标识变化则需要检查控制器和节点事件。两类恢复的日志保留方式不同，上一实例日志只能在仍有相应记录时取得。反复删 Pod 会丢掉部分诊断线索，也不会改变同一错误的启动模板。
 
-Java 应用尤其要注意容器内存感知。8u191 之前的 JDK 8 不读取 cgroup 限制，仍按宿主机内存计算默认最大堆，容器很容易被 OOM 杀掉；8u191 起默认启用容器感知，默认最大堆是容器 limit 的 25%，可以显式设 `-Xmx` 或 `-XX:MaxRAMPercentage=75.0`，同时保证堆加元空间、线程栈、直接内存等不超过 limit。目前不少基础镜像仍停留在旧版本 8u，不确定时显式写 `-Xmx` 最保险。
-
-## Events 与常用排查命令
-
-每次遇到异常，先 `kubectl describe pod` 看 Events，大多数问题事件里已经写明了原因，比如镜像拉取失败、探针失败、调度资源不足或 OOMKilled；`kubectl logs -p` 看上一次崩溃前的日志，`kubectl top pod` 看当前用量（依赖 metrics-server），`kubectl get pod -o wide` 看节点与 IP。入门阶段把控制器维持期望状态、Service 按标签选后端、探针管流量与重启、resources 管调度与隔离这四条吃透，再看 Ingress、ConfigMap/Secret 和 Helm 会顺畅很多。
-
-资源规划上，先给核心服务设好 requests，再决定要不要设 limits；Java 服务的堆大小按 limit 倒推，探针只检查进程自身状态；Service 的标签选择器写进发布模板并做检查。把这些固定下来，比出事后再翻资料快得多。
+发布历史只保存相关模板修订，独立修改的服务选择器、配置对象与挂载数据不在同一次回滚里。历史副本集被清理后，也不能依赖任意旧修订恢复。应在版本库保留完整部署输入，回退模板后重新检查端口、标签、探针和数据兼容性，确认流量真正恢复。
 
 ## 参考文档
 

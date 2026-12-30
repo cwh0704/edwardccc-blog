@@ -11,88 +11,157 @@ tags:
 cover: /img/covers/linux-java-troubleshooting.svg
 ---
 
-线上告警说某个 Java 服务单核 CPU 持续 100%、接口超时，进程却还活着，日志也在正常输出。登录机器后第一眼只能看到 Java 进程整体占满了一个核，真正惹事的线程藏在进程里面。没有 APM 的环境里，靠系统自带命令加 JDK 工具，通常就能把范围缩到一条具体的线程栈上。
+Java 进程占满一个核，进程仍然存活，业务日志也在输出。这时只看进程列表无法区分业务循环、垃圾收集和锁竞争。排查要把系统线程、Java 线程栈和堆变化关联起来，先取得低成本证据，再决定是否执行会触发回收或长时间写盘的操作。
 
 <!-- more -->
 
-## 先定位到具体的线程
+## 从进程找到具体线程
 
-`top -Hp <pid>` 会按线程展开 CPU 占用，找到排在前面的线程 ID（Linux 下的 TID），转成十六进制后去 `jstack` 输出里按 `nid` 匹配。`jstack` 需要让 JVM 走到安全点（safepoint），会有一次短暂的停顿；大堆或线程数很多的进程尽量连抓两三次，单次快照可能正好撞在正常代码上。
+`jps -lv` 可以列出当前可见的 Java 进程和参数，`top -Hp <pid>` 按线程显示占用。线程列表中的标识在 Linux 下是线程号，需要转换成十六进制，与 `jstack` 的 `nid` 对应。Java 线程编号、线程名与操作系统线程号并不是同一概念。
 
-```bash
-# 1. 确认 Java 进程和启动参数
-jps -lv
-# 或：ps -ef | grep java
+进程总 CPU 可以超过百分之百，线程视图更适合判断哪条线程持续忙碌。一次采样可能落在短暂正常计算上，应保留两三份栈并比较栈顶。连续出现同一个方法是定位线索，仍需结合线程 CPU 和输入确认，不能把一次 RUNNABLE 就判成死循环。
 
-# 2. 按线程查看 CPU，记下占用高的 TID（第一列）
-top -Hp 12345
+`jstack -l` 额外列出部分并发锁的持有信息，也会报告可检测的 Java 层死锁。线程转储属于 JVM 诊断操作，线程多或安全点响应慢时可能耗时较长。工具和目标进程应使用匹配的 JDK，并以同一操作系统用户执行，避免把权限或 Attach 失败误判成 JVM 无响应。
 
-# 3. 线程 ID 转十六进制，jstack 里的 nid 是十六进制
-printf '%x\n' 12377
+进程异常时可用 `kill -3` 请求 JVM 将栈写到标准输出，必须先确认日志重定向位置。它不终止 JVM，但可能增加日志量。直接重启会丢失线程与堆现场，若业务已严重受损，可先摘除实例并保存低成本证据，再恢复服务。
 
-# 4. 抓两次线程栈，按 nid 定位
-jstack -l 12345 > /tmp/jstack-1.log
-sleep 5
-jstack -l 12345 > /tmp/jstack-2.log
-grep -A 30 'nid=0x3059' /tmp/jstack-1.log
+## 用本地程序验证线程号映射
+
+### 制造一个忙线程和一个等待线程
+
+保存为 `CpuProbe.java`。忙线程只做整数累加，等待线程停在闩锁上。关闭钩子解除循环和等待，不连接数据库、不制造内存泄漏。这个程序用于检查工具链和状态映射，不用于测量业务 CPU 成本。
+
+```java
+import java.util.concurrent.CountDownLatch;
+
+public class CpuProbe {
+    private static volatile boolean running = true;
+    private static volatile long checksum;
+
+    public static void main(String[] args) {
+        CountDownLatch stop = new CountDownLatch(1);
+        Thread busy = new Thread(() -> {
+            long value = 0;
+            while (running) {
+                value++;
+                checksum = value;
+            }
+        }, "cpu-probe");
+        Thread idle = new Thread(() -> {
+            try {
+                stop.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "idle-probe");
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            running = false;
+            stop.countDown();
+        }));
+        busy.start();
+        idle.start();
+        System.out.println("ready");
+    }
+}
 ```
 
-`-l` 会额外打印 `java.util.concurrent` 的锁持有信息，排查死锁时很有用，`jstack` 自己也会在输出末尾提示 `Found one Java-level deadlock`。JDK 8 里也可以用 `jcmd <pid> Thread.print -l` 得到同样的结果。进程卡死到 `jstack` 连不上时，可以 `kill -3 <pid>` 让 JVM 把线程栈打到标准输出，通常被重定向进了 catalina.out 或 nohup 日志，代价是和业务日志混在一起。
-
-## 从栈顶判断是哪类问题
-
-拿到栈后先看线程名、线程状态和栈顶几帧，常见的有三类。
-
-常见的一类是业务线程停在同一段逻辑里，栈顶反复出现某个业务方法，比如正则匹配、JSON 序列化、排序比较器或死循环。数据量超出预期和循环条件写错都可能有这种表现。连续两次快照都停在 `java.util.regex.Matcher`、某个 `compare` 方法或者同一个业务方法附近，基本可以锁定方向。正则回溯导致的 CPU 打满很隐蔽：输入变长或出现极端不匹配的文本时，回溯次数呈指数增长，单条异常报文就能让一个线程跑满。
-
-另一类是 GC 线程占满 CPU。`top -Hp` 里靠前的是 `VM Thread`、`GC task thread#0`（Parallel GC）或 CMS 的并发标记线程，通常说明堆吃紧、GC 频繁。这时先别急着抓业务栈，用 `jstat` 看各代占用和 GC 次数、耗时：
+在安装了 JDK 8 和 procps 的 Linux 环境执行，保留原始日志，不把线程号写死在脚本里。
 
 ```bash
-# 每 2 秒输出一次，观察 O（老年代）和 FGC/FGCT 的变化
-jstat -gcutil 12345 2000 10
-
-# 看各区的具体容量和已用空间（KB）
-jstat -gc 12345
+set -eu
+javac CpuProbe.java
+java CpuProbe > probe.log 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+for i in $(seq 1 50); do
+  grep -q '^ready$' probe.log && break
+  kill -0 "$pid"
+  sleep 0.1
+done
+grep -q '^ready$' probe.log
+top -b -H -d 1 -n 2 -p "$pid" > top.log
+jstack -l "$pid" > stack-1.log
+jstack -l "$pid" > stack-2.log
+nid=$(awk '/^"cpu-probe"/ {
+  for (i=1; i<=NF; i++) if ($i ~ /^nid=/) {
+    sub(/^nid=/, "", $i); print $i; exit
+  }
+}' stack-1.log)
+tid=$((nid))
+awk -v tid="$tid" '$1 == tid { found=1 }
+  END { print "tid-in-top=" (found ? "true" : "false") }' top.log
+for file in stack-1.log stack-2.log; do
+  awk '/^"(cpu-probe|idle-probe)"/ {
+    name=$1; gsub(/"/, "", name); wanted=1; next
+  }
+  wanted && /java.lang.Thread.State/ {
+    print name " " $2; wanted=0
+  }' "$file"
+done
 ```
 
-`-gcutil` 输出里 `O` 接近 100% 且 `FGC` 持续上涨、`FGCT` 每次增加几百毫秒甚至几秒，基本是回收不过来。如果 Full GC 之后老年代占用能明显回落、过一阵又涨满，方向是对象晋升太快或短期大对象分配；如果每次都降不下来，转去查泄漏。
+本地 JDK 8 容器实际输出为：
 
-还有一类是大量线程处于 `BLOCKED`，等同一把锁。`jstack` 输出里按 `java.lang.Thread.State` 统计一下就能发现；这时 CPU 高可能是少数拿到锁的线程在忙，或者锁竞争引起频繁上下文切换，`vmstat 1` 的 `cs`（context switch）列会明显偏高。`top` 里 `wa` 高、`us` 低则更像 IO 或锁等待，不是死循环。
+```text
+tid-in-top=true
+idle-probe WAITING
+cpu-probe RUNNABLE
+idle-probe WAITING
+cpu-probe RUNNABLE
+```
 
-## 内存问题：jstat 与 jmap 怎么配合
+线程打印顺序可能变化，比较时按名称检查状态即可。原始线程号和 CPU 百分比依运行环境变化，没有作为固定输出。实验只验证线程关联和等待状态；生产中的短暂高占用、JNI 调用或采样竞争，仍需要更长观察窗口。
 
-怀疑泄漏时先用 `jstat` 确认趋势，再导快照。`jmap -histo:live <pid>` 列出存活对象的数量和占用，但 `:live` 会先触发一次 Full GC，大堆上的停顿和开销要提前有心理准备。不带 `:live` 的 `jmap -histo` 统计当前堆里所有对象，包含等待回收的垃圾，数值偏大，容易误判。
+## 栈顶、线程状态与 GC 趋势
+
+| 证据 | 常见排查方向 | 还需要的证据 |
+| --- | --- | --- |
+| 忙线程反复停在业务方法 | 大输入、循环、正则回溯 | 请求样本与多次 CPU 采样 |
+| GC 相关线程持续忙碌 | 分配过快或回收无收益 | jstat 计数增量、GC 日志 |
+| 大量 BLOCKED 指向同一锁 | 同步竞争、锁内慢操作 | 锁持有者栈及等待时间 |
+| CPU 低且大量 WAITING | 池排队、闩锁、条件等待 | 执行线程是否还在推进 |
+
+RUNNABLE 也可能位于原生网络读，不等于正在使用 CPU。BLOCKED 是等待进入监视器，与并发包锁常见的 WAITING、TIMED_WAITING 不同。找锁竞争时应关联同一个锁标识和持有者，避免只统计线程状态总数。
+
+正则回溯、比较器和序列化在异常输入下可能变成热点。GC 线程忙时先观察 `jstat -gcutil <pid> 2000 10`，比较老年代占用、Full 次数和累计耗时的增量。累计值很大只说明进程运行期间发生过回收，不能证明当前仍在恶化。
+
+Full 后老年代明显下降，随后迅速增长，可能是短命对象晋升或批量分配；持续降不下来才进一步找长期引用。Metaspace、直接内存和线程栈不完全体现在老年代列中，进程内存上涨但堆稳定时，应把方向转到堆外，而非继续扩大堆。
+
+`vmstat` 的上下文切换和系统 CPU 可以辅助判断线程过多。`top` 的等待 I/O 比例是系统层信号，不能直接推导某个 Java 锁正在等待。数据库慢、磁盘慢和线程池饥饿可能呈现相似的请求超时，证据必须落到具体资源。
+
+## 内存诊断按成本升级
+
+普通 `jmap -histo` 包含尚未回收的对象，类排名只反映当前数量与浅大小。带 `:live` 的直方图通常先触发 Full GC，不能在高峰连续抓取再把额外停顿当成原有故障。堆快照更适合离线分析，也更需要提前摘流量与检查磁盘。
 
 ```bash
-# 类直方图，按占用排序
-jmap -histo:live 12345 | head -30
-
-# 导出存活对象的堆快照，事后用 MAT 或 VisualVM 分析
-jmap -dump:live,format=b,file=/tmp/heap-12345.hprof 12345
-
-# jcmd 的等价写法
-jcmd 12345 GC.class_histogram
-jcmd 12345 GC.heap_dump /tmp/heap-12345.hprof
+# 用当前可见的 Java 进程替换 PID，三个命令按需要分别执行
+PID=12345
+jstat -gcutil "$PID" 2000 10
+jmap -histo "$PID" > histogram.txt
+jmap -dump:live,format=b,file="heap-$PID.hprof" "$PID"
 ```
 
-直方图里 `byte[]`、业务 DTO 排在前排只能说明症状，真正要回答的是谁还引用着它们。dump 用 MAT 打开后看支配树（Dominator Tree）和 Leak Suspects：找 retained heap 最大的对象，再顺着 GC Roots 引用链确认持有者。常见模式是静态集合只增不删、带时间戳的 key 永远不同、监听器注册后没注销、`ThreadLocal` 用完不 `remove`。`jmap -dump` 本身可能把服务拖垮，更稳妥的做法是启动参数里预置 OOM 自动转储，配合 Java 8 的 GC 日志参数，至少能还原是从哪次分配开始恶化：
+诊断命令块是对目标进程的操作模板，未在业务服务上执行。类直方图里的数组或 DTO 排在前面不能证明泄漏。堆分析要看支配树和到 GC Roots 的引用链，区分浅大小与保留大小，确认静态集合、监听器或线程上下文是否持续持有本应释放的对象。
 
-```bash
-java -Xms2g -Xmx2g \
-     -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/data/dump/ \
-     -XX:+PrintGCDetails -XX:+PrintGCDateStamps \
-     -Xloggc:/data/logs/gc.log -jar app.jar
-```
+堆转储可能接近堆容量，还包含口令、业务数据和请求内容。目录需要受限权限、独立容量预算和清理策略，不能公开上传。预置 `HeapDumpOnOutOfMemoryError` 只能帮助 Java 层内存异常；转储失败、进程被直接杀死时，不会自动补出现场。
 
-Java 8 的 GC 日志还是这套 `PrintGCDetails` 参数；统一日志（`-Xlog:gc`）是 Java 9 才有的写法，别混用。另外，`HeapDumpPath` 要指向空间足够的分区，dump 写一半把磁盘打满会让故障变得更难处理。
+## 容器边界与恢复操作
 
-## 在生产机上执行这些命令的代价
+容器里要统一 PID 命名空间。宿主机看到的线程号不一定能与容器内的栈直接匹配，Attach 使用的临时目录也要可访问。最稳妥的是在同一容器视角执行工具；没有诊断工具时，先确认权限和路径，再决定复制匹配版本的工具或使用信号转储。
 
-这些命令都跑在生产机器上，代价要心里有数。`jstack` 依赖安全点，正在做长时间 JNI 调用或大内存拷贝的线程可能等很久；`jmap -dump:live` 先触发 Full GC 再把堆写出去，堆越大停顿越长；`jmap -histo:live` 同样会 Full GC。比较稳的做法是低峰期抓两次对比，或者从多个实例里挑一台摘掉流量再操作，并确认磁盘有足够空间。
+退出码一百三十七表示收到 SIGKILL，不能单凭退出码断言是内存超限。还需检查容器的 `OOMKilled` 标记、内核日志与资源限额。被内核直接终止时，JVM 没有机会写堆快照，Java 日志为空并不矛盾。
 
-容器环境还要多一层判断。Docker 下 JVM 退出码 137 表示被内核 SIGKILL（128+9），多半是超过 cgroup 内存上限被 `OOMKilled`，而不是 Java 层抛了 `OutOfMemoryError`，所以日志和堆转储里什么都没有。目前常见的问题是较老的 8 版本按宿主机内存计算默认堆：8u131 之后能自动识别 Docker 的 CPU 限制，内存限制则需要显式打开实验开关 `-XX:+UnlockExperimentalVMOptions -XX:+UseCGroupMemoryLimitForHeap`，配合 `-XX:MaxRAMFraction`（默认 4，即上限的四分之一）估算堆；或者直接显式写死 `-Xmx`。`docker inspect` 看 `OOMKilled` 和退出码，再看容器 limit 与 `-Xmx` 的差值，比盲猜快得多。
+Java 8 的容器感知能力随更新版本变化，不能仅凭“使用 Java 8”假定 CPU 和内存限额都已生效。排查应记录完整版本和实际启动参数，显式限定堆并为堆外留空间。恢复优先处理失控输入、限流或摘实例，重启后检查同类信号是否重现，不把暂时恢复等同于根因消失。
 
-线上 CPU 飙高时能做的决策其实不多：抓两三次栈、看一次 GC 趋势、判断是业务代码还是 GC，然后决定重启、限流还是摘节点，剩下的交给本地复现。省时间的办法是在平时把 GC 日志、堆转储目录和基础监控准备好，等告警响了再上机器敲命令，往往来不及。
+进程的常驻内存与 Java 存活对象大小不能直接对应。堆已经提交但尚未归还给操作系统、共享库、线程栈和直接内存都可能计入进程占用。堆回收后 RSS 不立刻下降，并不能单独证明泄漏，必须把堆基线与进程基线分别记录。
+
+`jstack` 没报告死锁，也不代表系统不存在等待环。工作线程全部等待同池子任务、连接池资源耗尽，或者数据库锁互等，都可能不属于它检测的监视器死锁。线程转储要找所有等待者依赖的推进者，确认是否还有线程能够释放资源。
+
+GC 计数工具读取的是 JVM 暴露的运行数据。目标进程禁用性能数据、权限不匹配或命名空间不可见时，工具失败不代表 GC 没发生。先检查错误信息和进程参数，再换 GC 日志取证，不能把空输出填成零次回收。
+
+导出快照前应测算剩余磁盘、已有日志占用和服务排空状态。快照写完还要确认文件完整、访问权限正确，离线分析只使用受控副本。恢复实例前检查临时文件是否影响磁盘告警，并保留必要现场到问题定位结束。
+
+系统线程号会在进程和线程退出后复用。保存 top 与栈时应记录同一进程的启动时间，避免重启后拿新线程号匹配旧栈。连续快照的意义是比较同一个生命周期内的状态，跨进程拼接会制造不存在的热点证据。
 
 ## 参考文档
 
@@ -100,4 +169,4 @@ Java 8 的 GC 日志还是这套 `PrintGCDetails` 参数；统一日志（`-Xlog
 - [jmap — Memory Map Tool](https://docs.oracle.com/javase/8/docs/technotes/tools/unix/jmap.html)
 - [jstat — JVM Statistics Monitoring Tool](https://docs.oracle.com/javase/8/docs/technotes/tools/unix/jstat.html)
 - [top(1) — Linux manual page](https://man7.org/linux/man-pages/man1/top.1.html)
-- [CloudFoundry: Java thread and heap dump analysis on remote containers](https://fabianlee.org/2017/12/08/cloudfoundry-java-thread-and-heap-dump-analysis-on-remote-containers/)
+- [Java Flame Graphs — Brendan Gregg](https://www.brendangregg.com/blog/2014-06-12/java-flame-graphs.html)

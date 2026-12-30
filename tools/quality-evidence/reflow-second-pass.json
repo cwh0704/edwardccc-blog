@@ -1,0 +1,70 @@
+[
+  {
+    "slug": "clickhouse-storage-compute-separation",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "code-review-engineering-standards",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "feature-store-realtime-features",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "finops-ai-era-cost-optimization",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "graalvm-native-image-intro",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "graphrag-knowledge-graph",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "hive-partition-bucket-orc",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "kafka-kraft-mode-migration",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "kubernetes-inplace-pod-resize",
+    "paragraphs_reflowed": 2
+  },
+  {
+    "slug": "kubernetes-probes-limits-hpa",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "llm-app-prompt-api-basics",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "mysql-replication-principles",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "netty-bio-reactor-thread-model",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "sentinel-rate-limiting-degrade",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "spark-performance-skew-shuffle-memory",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "spring-boot-3-jakarta-migration",
+    "paragraphs_reflowed": 1
+  },
+  {
+    "slug": "spring-transaction-propagation-rollback",
+    "paragraphs_reflowed": 1
+  }
+]

@@ -12,7 +12,7 @@ cover: /img/covers/spring-ai-java-llm.svg
 
 2024 年初在 Java 项目里接入大模型，团队往往要面对一个现实问题：Python 社区已经有一批编排工具，而 Java 侧连 OpenAI 官方 SDK 都还没有提供。不少后端项目只能用 OkHttp 或 WebClient 自己拼 HTTP 请求，密钥注入、超时重试、结构化解析和切换模型各写一套。
 
-Spring AI 瞄准的正是这层重复胶水代码：用统一的 `ChatClient` 屏蔽模型供应商差异，用 `PromptTemplate` 收口提示词模板，用 `VectorStore` 抽象向量检索，再通过 `FunctionCallback` 接入本地方法调用。
+Spring AI 将这部分接入逻辑组织为统一抽象：`ChatClient` 适配模型调用，`PromptTemplate` 管理提示词模板，`VectorStore` 表达向量检索，`FunctionCallback` 接入本地方法。业务代码可据此集中管理调用与配置边界。
 
 项目当前仍在里程碑迭代期，主干刚从 0.7 切到 `0.8.0-SNAPSHOT`，`groupId` 改为 `org.springframework.ai`，依赖还只能从 Spring 自己的快照和里程碑仓库拉取。这里以 `0.8.0-SNAPSHOT` 配合 Spring Boot 3.2 为基准，拆解它的可用边界与工程加固做法。
 
@@ -193,7 +193,9 @@ ChatResponse response = chatClient.call(
 
 ## 流式输出与客户端断开回收
 
-交互式问答场景里等待整段回答生成完再返回，用户感知延迟过长。Spring AI 提供了独立的 `StreamingChatClient` 接口，调用 `stream(Prompt)` 返回 Reactor 的 `Flux<ChatResponse>`。如果项目本身跑在 WebFlux 上，可以直接把控制器方法返回类型写成 `Flux<ServerSentEvent<String>>`；而存量应用大多是 Spring MVC 加 Tomcat，需要用 `SseEmitter` 做一次桥接。
+交互式问答场景里等待整段回答生成完再返回，用户感知延迟过长。Spring AI 提供了独立的 `StreamingChatClient` 接口，调用 `stream(Prompt)` 返回 Reactor 的 `Flux<ChatResponse>`。
+
+如果项目本身跑在 WebFlux 上，可以直接把控制器方法返回类型写成 `Flux<ServerSentEvent<String>>`；而存量应用大多是 Spring MVC 加 Tomcat，需要用 `SseEmitter` 做一次桥接。
 
 桥接时最容易漏掉客户端中途取消的清理逻辑。浏览器刷新或关闭标签页后，如果后台没有取消上游 `Flux` 订阅，模型仍会继续把整段 token 生成完，既浪费费用又占用连接。
 
@@ -243,7 +245,7 @@ public class StreamChatController {
 }
 ```
 
-把 `subscription::dispose` 同时挂到 `onCompletion`、`onTimeout` 和 `onError` 三个回调上，就能保证无论客户端正常结束还是异常断连，上游 HTTP 流都会立刻中止。在 MVC 中使用 `SseEmitter` 时，还要留意开启异步请求超时配置 `spring.mvc.async.request-timeout`，避免容器默认 30 秒超时先于业务设定的 60 秒把流掐断。
+将 `subscription::dispose` 挂到 `onCompletion`、`onTimeout` 和 `onError` 可在回调触发时发出取消；断连检测、上游 HTTP 取消传播与模型生成停止仍需分别验证，不能据此保证所有断连都立即终止上游。在 MVC 中使用 `SseEmitter` 时，还要留意开启异步请求超时配置 `spring.mvc.async.request-timeout`，避免容器默认 30 秒超时先于业务设定的 60 秒把流掐断。
 
 ## 手写 RAG 检索链路与阈值下推
 
@@ -323,7 +325,7 @@ public class SpringAiLlmGateway implements LlmGateway {
 }
 ```
 
-有了这层边界，即使后续升级导致 `ChatClient` 接口重构，或者临时想替换成自研 HTTP 网关，业务模块一行代码也不用动，日志脱敏、降级兜底和 token 统计也能顺手收口到适配器里。
+将模型适配限制在单一边界后，`ChatClient` 接口变化或替换为自研 HTTP 网关时，可以集中调整适配器，减少业务模块改动。日志脱敏、降级兜底与 token 统计也可在该层统一处理。
 
 多轮对话上下文管理同样适合收口在网关层。`0.8.0-SNAPSHOT` 尚未提供开箱即用的持久化会话存储，工程里通常以会话 ID 为键把历史消息存入 Redis 或关系库，在组装 `Prompt` 前按轮次窗口裁剪或触发异步摘要，同时在访问日志里默认屏蔽原始提示词与用户隐私字段，只记录耗时、模型名、状态码和 token 计量。
 
@@ -339,7 +341,7 @@ public class SpringAiLlmGateway implements LlmGateway {
 | 细粒度协议控制 | 受限于抽象层暴露的参数 | 可完整控制流式帧、Header 与重试 | 中等，复杂场景需下钻底层客户端 |
 | 适用场景 | 内部工具、低风险问答与原型验证 | 核心链路、强稳定性要求与严格审计 | 希望快速试水复杂链式编排的团队 |
 
-内部知识库问答或低风险辅助工具接入 Spring AI `0.8.0-SNAPSHOT` 已经足够顺手，能够省去大量重复配置；若准备切入核心业务流程，先把 `LlmGateway` 防腐层、超时限流、离线评测样本与降级缓存补齐，再伴随版本逐步稳定放开使用范围。
+内部知识库问答和低风险辅助工具可用 Spring AI `0.8.0-SNAPSHOT` 验证模型与向量库接入。进入核心业务流程前，需明确 `LlmGateway` 的适配范围、超时限流、离线评测与降级缓存；版本稳定性与业务验收结果共同决定后续使用范围。
 
 ## 参考文档
 

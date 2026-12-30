@@ -10,97 +10,153 @@ tags:
 cover: /img/covers/rust-for-backend-engineers.svg
 ---
 
-对写 Java 或 Go 的后端来说，Rust 最先撞上的往往是所有权规则，语法倒在其次：变量传进函数就发生 move，借个引用要标生命周期，编译器会把传统语言里运行期才暴露的问题提前拦下。理解这些报错背后的约束之后，再看 Rust 的错误处理、并发模型和库的选择会顺很多。
+后端代码经常把字符串、连接和请求上下文交给多个函数。Java、Go 可以先把引用传出去，释放和竞争问题留给运行时；Rust 要在接口上交代谁拥有数据、谁可以修改、引用能活多久。学习成本主要来自这些边界，语法只是表层。
 
 <!-- more -->
 
-## 所有权、借用与生命周期
+## 所有权决定资源由谁释放
 
-Rust 不用 GC 也不用手动 free：每个值有唯一的所有者，所有者离开作用域时值被释放；赋值或传参默认是移动（实现了 Copy 的类型除外）；需要多处访问时使用借用，`&T` 是只读借用，`&mut T` 是可变借用，同一时刻要么存在多个只读借用，要么只有一个可变借用。这套规则让悬垂引用和数据竞争在编译期就无法表达。
+一个值只有一个所有者，离开作用域时执行析构。把 `String` 赋给另一个变量，或传给接收 `String` 的函数，会移动所有权；原变量不能继续访问。堆上的字符串通常没有被重新复制，变化的是管理这块内存的责任。整数等实现 `Copy` 的类型可以隐式复制，不能把这个行为推广到连接和缓冲区。
 
-生命周期标注 `'a` 不会延长值的寿命，它只是告诉编译器“返回的引用和哪个输入活得一样久”，用来校验引用不会比它指向的数据活得更长。大部分函数能靠省略规则自动推断，只有在返回引用或结构体保存引用时才需要显式写出来。
+后端接口可以按使用方式区分：只检查请求内容，接收 `&str`；需要修改调用者的缓冲区，接收 `&mut String`；把请求放进队列长期保存，接收 `String`。所有权转移能让队列不依赖请求栈的寿命，但上游也失去了继续使用该值的权利。
 
-```rust
-// 'a 表示返回值与两个入参中较短的那个生命周期绑定，不会比它们活得更久
-fn longest<'a>(x: &'a str, y: &'a str) -> &'a str {
-    if x.len() >= y.len() { x } else { y }
-}
+| 接口形式 | 数据责任 | 适合的边界 | 需要付出的代价 |
+| --- | --- | --- | --- |
+| `&str` | 调用者持有 | 解析、校验、查找 | 结果不能任意延长引用寿命 |
+| `&mut T` | 调用者持有，临时独占 | 原地更新 | 其他访问必须结束 |
+| `T` | 被调用方接管 | 消息、任务、缓存 | 调用者不能继续使用原值 |
+| `Arc<T>` | 引用计数共享 | 多任务只读配置 | 计数操作与最后一次释放 |
 
-fn main() {
-    let a = String::from("hello");
-    let b = String::from("world!");
-    let r = longest(&a, &b);
-    println!("{r}");
-    // r 的存活范围不能超过 a 和 b 中较短的那个，提前释放任一方都会被编译器拒绝
-}
+没有 GC 不代表每次分配都便宜。频繁 `clone()` 会产生实际复制，`Arc` 也不会自动把内部对象变成可变共享状态。先把模块边界建成单向流动，通常比给每个字段套共享指针更容易维护。外部文件句柄会随所有者释放，但数据库写入能否回滚仍由事务协议决定。
+
+析构时机也影响资源峰值。把大缓冲区放进长寿命缓存，即使没有泄漏，内存也会持续占用；让多个任务持有同一个共享对象，最后一个任务退出前都不会释放。资源可预测来自清楚的存活范围，不能仅凭没有垃圾回收就推导内存稳定。
+
+锁守卫同样是有所有者的值，离开作用域才解锁。通过小作用域把计算结果取出来，再做网络请求，可以把锁的持有期和请求耗时分开。借用检查器负责排除不合法引用，锁内是否有过重计算、多个锁的获取顺序是否一致，仍需要设计与测试。
+
+## 借用与生命周期约束接口
+
+### 引用关系不等于存活时间
+
+同一份数据可以同时存在多个只读借用，也可以存在一个独占的可变借用。借用检查器会按引用实际使用范围判断冲突，短暂只读查看结束后仍可修改原值；把引用存进结构体或返回给调用者时，关系就需要延伸到接口。
+
+生命周期标注不会延长数据寿命。`fn parse<'a>(line: &'a str) -> &'a str` 表达返回的切片依赖输入字符串，调用者必须保留输入。若函数内部先创建临时 `String`，再返回它的切片，给签名增加标注也无法让局部变量逃出作用域。
+
+借用适合短期视图，拥有值适合跨模块保存。解析网络报文时可以借用缓冲区中的字段，进入异步队列前再转换成拥有的字符串。这样能把复制位置固定在边界，避免某个下游任务意外延长整个大缓冲区的存活时间。
+
+返回引用时还要检查引用依赖的输入集合。若函数可以从两个字符串中选择一个返回，返回值的有效范围受两者共同约束；即使本次运行碰巧选了长寿命对象，调用者也不能依赖这个偶然分支。需要脱离输入保存结果时，应在接口上返回拥有值。
+
+修改容器可能使其中元素移动。持有元素引用时再追加元素，可能触发重新分配，所以编译器会阻止冲突的可变借用。把元素下标记录下来，完成容器修改后重新取引用，通常比试图保留旧地址更清楚；下标越界则仍属于需要处理的运行期问题。
+
+自引用结构、链表和图容易让引用关系复杂化。用数组索引或稳定 ID 表示关系，可以把对象的存活与访问路径分开。`Rc<RefCell<T>>` 适合单线程共享，但 `RefCell` 把借用违规推迟到运行期并可能 panic，不能把它当成绕过所有权约束的通用方案。
+
+## Result 把失败与提交分开
+
+`Option` 描述可能缺失，`Result` 描述操作失败。`?` 会在遇到错误时提前返回，调用者可以继续选择重试、拒绝或补偿。错误枚举适合稳定的领域接口，入口层再增加日志上下文；把存储错误原样暴露给请求方，会把内部依赖耦合进业务协议。
+
+状态修改要放在校验之后。先解析金额、检查范围、计算新值，全部成功后才替换旧值，能使一个本地操作具有明确的失败边界。已经发送网络请求或写入外部系统的副作用不会因为 `?` 自动撤销，重试还需要业务幂等键和持久化记录。
+
+`unwrap()` 会把可恢复错误升级成 panic。默认的栈展开会析构局部资源，却无法保证其他任务没有观察到半成品。需要事务的操作应显式提交；释放锁和关闭连接只是资源清理，不能替代业务回滚。选择 `panic = "abort"` 后连栈展开也没有，进程恢复责任交给监督程序。
+
+## Send、Sync 与任务的存活范围
+
+`Send` 表示值可以安全转移到另一个线程，`Sync` 表示共享引用可以安全跨线程使用。两者回答不同问题。`Arc` 可以共享所有权，内部需要修改时仍须配锁；`Rc` 的计数没有线程同步，不能进入要求 `Send` 的任务。
+
+`thread::spawn` 要求闭包与返回值满足 `Send + 'static`。这里的 `'static` 约束表示任务不借用随调用栈消失的数据，并不要求对象永远不释放。把拥有的字符串移动进线程，再等待 `join()`，任务结束后仍会正常析构。
+
+异步任务还要保留暂停点之间的状态。跨 `.await` 持有非 `Send` 的锁守卫，会让整个 future 不满足跨线程调度要求。临界区没有异步操作时先缩短锁作用域；确实需要异步等待再选择异步锁。阻塞 I/O 和重计算也不能直接占住运行时的工作线程。
+
+线程安全不覆盖所有业务错误。两次独立加锁之间的检查与修改仍可能竞争，死锁也不会被类型系统消除。测试应包含锁内状态不变量、任务退出与错误传播，不能只确认代码通过编译。
+
+取消任务也需要资源协议。任务停止后，本地拥有值可以释放，但已发送的消息可能仍在队列中，远端操作也可能已经完成。调用者应区分取消计算与撤销业务效果，为重试保存操作标识；单纯丢弃任务句柄不能表达完整的补偿责任。
+
+## 可复现的解析、失败与跨线程实验
+
+### 把语言保证和业务保证分别验证
+
+使用 Rust 1.63.0 与 Cargo，只依赖标准库。建立 `ownership-lab/src/main.rs`，以借用解析输入，在提交前验证金额，再把结果移动到线程。此实验验证语言规则与本地状态更新，不连接数据库，也不宣称验证了分布式事务。
+
+```toml
+[package]
+name = "ownership-lab"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
 ```
 
-和 Java、Go 对比，GC 语言把“什么时候释放”交给运行时，把“多个线程能不能改同一块数据”交给锁和开发者自觉；Rust 则把“谁拥有、谁能改、活多久”写进类型系统。代价是建模成本：链表、图、自引用结构需要 `Box`、`Rc`、`RefCell` 甚至 arena，新手最容易在这里卡住。`String` 拥有数据、`&str` 借用数据，`Clone` 必须显式调用，这类区分也会强迫你重新审视数据的所有权边界。
-
-异步代码里跨 `.await` 持有借用也经常和借用检查器打架，这时候通常先改数据结构，比如用索引或 ID 代替互相引用的指针、把数据 clone 成 owned 值或拆成独立任务，比硬怼生命周期省事得多。Rust 编译器的错误提示很具体，先读完第一条错误通常就能找到根源。
-
-## Result、Option 与错误处理
-
-Rust 没有异常，也没有 null。可能失败的操作返回 `Result<T, E>`，可能缺失的值用 `Option<T>`。`?` 运算符在遇到 Err 时提前返回，并通过 `From` trait 做错误类型转换，所以调用链看起来很干净。后端项目里常见分层是：领域层和库定义具体错误枚举，用 thiserror 生成错误信息与转换；应用入口层用 anyhow 汇总上下文。请求处理路径上随手 `unwrap()` 或 `expect()` 等于把可恢复的业务错误变成 panic，是线上事故的常见来源。panic 默认 unwind，可以捕获，但不应该当作业务控制流；对确定性和体积敏感的场景也可以在 release 配置里用 abort 模式。
-
 ```rust
-use thiserror::Error;
+use std::thread;
 
-#[derive(sqlx::FromRow)]
-pub struct Order {
-    pub id: String,
-    pub status: String,
-}
-
-#[derive(Debug, Error)]
-pub enum OrderError {
-    #[error("订单不存在: {0}")]
-    NotFound(String),
-    #[error("订单状态不允许取消: {0}")]
-    InvalidState(String),
-    #[error("访问存储失败")]
-    Storage(#[from] sqlx::Error),
-}
-
-pub async fn cancel_order(pool: &sqlx::PgPool, id: &str) -> Result<(), OrderError> {
-    let mut tx = pool.begin().await?;
-    let order = sqlx::query_as::<_, Order>(
-        "SELECT id, status FROM orders WHERE id = $1 FOR UPDATE",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| OrderError::NotFound(id.to_string()))?;
-
-    if order.status != "CREATED" {
-        return Err(OrderError::InvalidState(order.status));
+fn parse<'a>(line: &'a str) -> Result<(&'a str, u64), String> {
+    let (name, value) = line.split_once(',').ok_or("missing comma")?;
+    if name.is_empty() {
+        return Err("empty name".to_owned());
     }
-    sqlx::query("UPDATE orders SET status = 'CANCELLED' WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
+    let amount = value.parse::<u64>().map_err(|_| "invalid amount")?;
+    Ok((name, amount))
+}
+
+fn apply(balance: &mut u64, line: &str) -> Result<(), String> {
+    let (_, amount) = parse(line)?;
+    let next = balance.checked_add(amount).ok_or("overflow")?;
+    *balance = next;
     Ok(())
 }
+
+fn main() -> Result<(), String> {
+    let input = String::from("alice,7");
+    let (name, amount) = parse(&input)?;
+    println!("borrowed={name} amount={amount}");
+    let mut balance = 10;
+    apply(&mut balance, &input)?;
+    println!("committed={balance}");
+    let rejected = apply(&mut balance, "alice,bad");
+    assert!(rejected.is_err());
+    assert_eq!(balance, 17);
+    println!("rejected={} unchanged={balance}", rejected.is_err());
+    let message = format!("{name}:{balance}");
+    let result = thread::spawn(move || message)
+        .join().map_err(|_| "worker panic")?;
+    println!("worker={result}");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_without_mutation() {
+        let mut value = u64::MAX;
+        assert!(apply(&mut value, "alice,1").is_err());
+        assert_eq!(value, u64::MAX);
+        assert!(parse("alice").is_err());
+        assert!(parse(",1").is_err());
+    }
+}
 ```
 
-上面这段同时说明了为什么 Rust 后端代码里错误类型定义往往比 Java 啰嗦：每个失败原因都要显式建模，好处是调用方从类型就能看出可能出现哪些错误，不会像受检异常那样被 `throws` 污染，也不会像非受检异常那样完全隐形。对外公开的库错误枚举可以加 `#[non_exhaustive]`，这样以后增加错误分支不会破坏调用方。基础设施错误（数据库、序列化、网络）应该在边界处转换成业务能理解的错误，不要把 `sqlx::Error` 直接透给 API 使用方；同时错误类型要尽量满足 `Send + Sync + 'static`，否则跨 `tokio::spawn` 任务返回时会编译失败，`anyhow::Error` 默认就满足这一点。
+本地使用独立安装的 Rust 1.63.0 执行 `cargo test` 和 `cargo run`，一个错误路径测试通过。容器命令提供同版本的复现方式，目录只包含该示例源码；原始输出没有随机值，编译耗时不用于比较。
 
-## Send、Sync 与异步的约束
+```bash
+cargo test --manifest-path ownership-lab/Cargo.toml
+cargo run --quiet --manifest-path ownership-lab/Cargo.toml
+# 可选的同版本容器复现
+docker run --rm -v "$PWD/ownership-lab:/lab" -w /lab \
+  rust:1.63.0-slim-bullseye sh -c 'cargo test && cargo run --quiet'
+```
 
-Rust 把并发安全也编码进了 trait：`Send` 表示类型可以安全地跨线程转移所有权，`Sync` 表示类型可以被多个线程共享引用。`thread::spawn` 要求闭包和返回值满足 `Send + 'static`；跨线程共享可变状态通常用 `Arc<Mutex<T>>`，单线程内部共享则用 `Rc<RefCell<T>>`。`Rc` 和 `RefCell` 不是线程安全的，编译器会拒绝把它们跨线程传递；`RefCell` 把借用检查推迟到运行期，违规时会 panic。线程之间传递消息可以用标准库的 channel，思路上接近 Go 的 channel，但所有权转移同样要过编译器的检查。
+本地 Rust 1.63.0 工具链实测输出是：
 
-异步编程是另一道门槛。2022 年做 Rust 服务端基本绕不开 Tokio：`async fn` 返回的 future 是惰性的，必须被 executor 轮询才推进；`tokio::spawn` 的任务要求 `Send + 'static`，所以在 `.await` 期间不能长期持有非 Send 的锁守卫。标准库的 `MutexGuard` 不是 `Send`，如果它在 `.await` 之后还要用，整个 future 就不是 `Send`，编译器会直接拦下。需要跨 await 持锁时使用 `tokio::sync::Mutex`，它的锁是异步等待的；但如果临界区里没有 await，优先用 `std::sync::Mutex`，Tokio 的异步锁更贵，不要为了消除编译错误把所有锁都换掉。阻塞 I/O 或 CPU 密集任务要用 `spawn_blocking` 挪出运行时线程。另外，2022 年 trait 里的原生 `async fn` 还没稳定，异步 trait 通常依赖 `async-trait` 宏，这也是和 Java、Go 明显不同的地方。
+```text
+borrowed=alice amount=7
+committed=17
+rejected=true unchanged=17
+worker=alice:17
+```
 
-## 什么场景更适合用 Rust
+错误输入未改变余额，只能证明这段代码先校验后提交。若把加法移动到解析之前，这个不变量就会被破坏；若在提交前调用支付接口，本地检查也无法回收已经发生的外部效果。实验的断言应随接口边界一起保留。
 
-从后端视角看，三者的差异可以粗略归纳为：
-
-- 内存与延迟：Rust 没有 GC，尾延迟更可控，内存占用可预测；Java 的 GC 成熟但需要调优，Go 简单但有垃圾回收带来的抖动。Rust 的代价是编译期思考和较慢的编译速度。
-- 错误模型：Rust 的 Result 显式传播，适合库、协议和边界代码；Java 异常灵活但容易吞；Go 的显式检查直白但冗长。
-- 工具链与人才：Cargo 的工具链体验很好，单个二进制部署方便；到 2022 年，axum、actix-web、sqlx、tonic 等 Web、数据库和 gRPC 库已经可用，但业务组件丰富度和招聘池仍不如 Java、Go。
-
-选型上不必为了趋势把常规 CRUD 业务重写成 Rust。它更适合边界清晰、对性能或安全敏感的部分：网关与代理、数据管道、CLI 工具、日志采集、加解密组件，或者作为 sidecar、FFI 模块和现有服务配合。想入门的话，先写一个能跑的小服务，把 `cargo fmt`、`cargo clippy`、`cargo test` 和错误处理用熟，比一上来啃编译器源码现实得多。学 Rust 的收获也不一定在于以后用它写业务，它逼着你重新思考 Java 里的对象共享和 Go 里的并发通信，理解所有权和 Send/Sync 之后再看其他语言，很多设计取舍会清楚不少。
+常规 CRUD 服务不必整体重写。边界清楚的解析器、CLI、代理组件更容易发挥 Rust 的资源控制与类型约束优势。引入前要同时接受编译时间、依赖治理和调试成本；出现所有权冲突时优先重新划分数据流，再考虑复制或共享。
 
 ## 参考文档
 
@@ -109,3 +165,4 @@ Rust 把并发安全也编码进了 trait：`Send` 表示类型可以安全地�
 - [The Rust Programming Language — Recoverable Errors with Result](https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html)
 - [The Rust Programming Language — Extensible Concurrency with Send and Sync](https://doc.rust-lang.org/book/ch16-04-extensible-concurrency-sync-and-send.html)
 - [Tokio Tutorial — Shared State](https://tokio.rs/tokio/tutorial/shared-state)
+- [Why Discord is switching from Go to Rust — Discord Engineering](https://discord.com/blog/why-discord-is-switching-from-go-to-rust)

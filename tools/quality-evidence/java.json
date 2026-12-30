@@ -1,0 +1,253 @@
+{
+  "scope": "11 assigned Java, Spring, messaging and coordination posts",
+  "verification_date": "2026-12-29",
+  "front_matter": "11/11 byte-identical to the pre-edit snapshot, including dates; no updated field",
+  "quality": {
+    "strict_linter_errors": 0,
+    "strict_linter_warnings": 0,
+    "cross_file_duplicates": 0,
+    "minimum_hanzi": 1841,
+    "maximum_hanzi": 2102,
+    "h2_excluding_references_per_post": 5,
+    "all_posts_have_h3": true,
+    "all_posts_have_comparison_table": true,
+    "mermaid_posts": ["java-threadpool-parameters"],
+    "ascii_architecture_diagrams": 0
+  },
+  "execution_summary": {
+    "fully_executed_post_experiments": 6,
+    "partially_executed_post_experiments": 1,
+    "uncompleted_post_experiments": 4,
+    "completed": [
+      "java-collections-arraylist-linkedlist",
+      "java-threadpool-parameters",
+      "jvm-g1-tuning-gc-logs",
+      "linux-java-troubleshooting",
+      "spring-aop-transaction-pitfalls",
+      "zookeeper-coordination-leader-election"
+    ],
+    "partial": ["spring-boot-autoconfiguration"],
+    "uncompleted": [
+      "spring-boot-external-config-profiles",
+      "spring-cloud-eureka-ribbon-feign",
+      "rabbitmq-exchange-reliability",
+      "distributed-lock-implementations"
+    ],
+    "maven": "Maven 3.5.2 dependency/build attempts timed out. No Maven package command is recorded as passed.",
+    "workaround": "Pinned runtime jars were downloaded from public Maven Central and used to compile/run the same source directly. The Boot experiments assembled a resource jar manually; this does not verify the executable-jar Maven plugin or the entire starter dependency graph.",
+    "runtime_versions": {
+      "java8": "Temurin 1.8.0_504",
+      "java17": "Temurin 17.0.19",
+      "spring_framework": "5.0.8.RELEASE",
+      "spring_boot_partial": "1.5.10.RELEASE with Spring Framework 4.3.14.RELEASE",
+      "h2": "1.4.197",
+      "zookeeper": "3.4.13 standalone, real server and two real Java client sessions"
+    },
+    "runtime_limitation": "The Java maintenance builds are newer than article dates. Tests establish the shown API/protocol behavior, not historical patch-specific performance, latency, container defaults or cluster availability. No benchmark or production result was invented.",
+    "resources": "All specifically named controlled test containers and their anonymous volumes were removed; the final matching docker ps query returned no containers. New probes and image downloads were stopped during wrap-up. Temporary source/jar/log inputs remain under /tmp/blog-java-lab-1229, outside the repository."
+  },
+  "references": {
+    "original_unique_urls": 55,
+    "original_http200": 51,
+    "original_access_failures": [
+      "https://dev.mysql.com/doc/refman/8.0/en/locking-functions.html",
+      "https://dzone.com/articles/example-of-using-netflix-oss-spring-cloud-netflix",
+      "https://dzone.com/articles/zookeeper-in-15-minutes",
+      "https://fabianlee.org/2017/12/08/cloudfoundry-java-thread-and-heap-dump-analysis-on-remote-containers/"
+    ],
+    "changes": [
+      {
+        "post": "distributed-lock-implementations",
+        "reason": "Original MySQL page returned HTTP 403; use Oracle's official mirror of the same MySQL 8.0 locking-functions chapter.",
+        "replacement": "https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/locking-functions.html",
+        "http_status": 200
+      },
+      {
+        "post": "linux-java-troubleshooting",
+        "reason": "Original engineering article closed the connection; replace it with a verified 2014 Java CPU-analysis article.",
+        "replacement": "https://www.brendangregg.com/blog/2014-06-12/java-flame-graphs.html",
+        "http_status": 200
+      },
+      {
+        "post": "zookeeper-coordination-leader-election",
+        "reason": "Original DZone page returned HTTP 403; replace it with the 2010 ZooKeeper paper's conference page.",
+        "replacement": "https://www.usenix.org/conference/usenix-atc-10/zookeeper-wait-free-coordination-internet-scale-systems",
+        "http_status": 200
+      },
+      {
+        "post": "spring-cloud-eureka-ribbon-feign",
+        "reason": "Remove the inaccessible DZone reference; the remaining four verified references retain three official chapters and an older engineering article.",
+        "replacement": null
+      }
+    ],
+    "current_unique_urls": 54,
+    "current_urls_with_verified_http200": 54,
+    "historical_check": "Published dates checked for the retained Deepak Vadgama (2017), HubSpot (2016), Stuart Marks (2015) and starter articles (2016). Existing unversioned or release-series documentation may change; no historical web snapshot was claimed. New examples pin versions and avoid APIs later than article dates."
+  },
+  "posts": [
+    {
+      "file": "/root/blog/source/_posts/java-collections-arraylist-linkedlist.md",
+      "hanzi": 1946,
+      "new_mechanism": "Distinguish index lookup from already-positioned iterator mutation; separate reference-array capacity, node allocation, shallow copy, shared subList and fail-fast boundaries.",
+      "experiment_command": "javac -encoding UTF-8 ListProbe.java && java ListProbe",
+      "actually_run": true,
+      "status": "passed",
+      "observed_output": [
+        "indexed=199990000 iterator=199990000",
+        "all=[1, 20, 3, 4, 5, 6] copy=[20, 3, 4]",
+        "view=ConcurrentModificationException",
+        "first=-1 size=20000",
+        "fixed=UnsupportedOperationException"
+      ],
+      "limitations": "No timings or memory-layout measurements. The node-hop count is explicitly an algorithmic derivation, not measured Java performance."
+    },
+    {
+      "file": "/root/blog/source/_posts/java-threadpool-parameters.md",
+      "hanzi": 1951,
+      "new_mechanism": "Submission state recheck after queue offer, expansion-before-rejection, task overtaking during expansion, CallerRuns/Future discard hazards, cancellation and shutdown compensation.",
+      "experiment_command": "javac -encoding UTF-8 PoolProbe.java && java PoolProbe",
+      "actually_run": true,
+      "status": "passed",
+      "observed_output": [
+        "workers=2 queued=1",
+        "fourth=rejected",
+        "future=IllegalStateException"
+      ],
+      "limitations": "Latches make the capacity state deterministic. No throughput benchmark, downstream-capacity claim or production backpressure measurement."
+    },
+    {
+      "file": "/root/blog/source/_posts/jvm-g1-tuning-gc-logs.md",
+      "hanzi": 1925,
+      "new_mechanism": "Separate evacuation space from aggregate heap usage, humongous classification from latency, adaptive IHOP from fixed occupancy, age distribution from promoted bytes, and explicit GC from evacuation failure.",
+      "experiment_command": "javac PayloadProbe.java; run the complete article commands with JDK 17, -Xms64m -Xmx64m -XX:+UseG1GC -XX:G1HeapRegionSize=4m and payload arguments 3072 and 1536; inspect Humongous regions in both real logs",
+      "actually_run": true,
+      "status": "passed",
+      "observed_output": [
+        "payloadKiB=3072 retained=3145728",
+        "payloadKiB=1536 retained=1572864",
+        "large:  GC(0) Humongous regions: 1->1",
+        "small:  GC(0) Humongous regions: 0->0"
+      ],
+      "limitations": "System.gc() intentionally caused Full GC. This proves classification only, not a to-space failure, latency improvement or old-patch tuning result. The separate awk aggregation command is not recorded as executed."
+    },
+    {
+      "file": "/root/blog/source/_posts/linux-java-troubleshooting.md",
+      "hanzi": 1872,
+      "new_mechanism": "Associate Linux TID with Java nid in the same PID namespace; distinguish CPU activity from RUNNABLE and waiting states; distinguish retained heap from RSS and diagnostics-induced GC.",
+      "experiment_command": "Run the complete article shell block compiling CpuProbe.java, collecting top -b -H and two jstack -l snapshots, converting nid dynamically and extracting named thread states",
+      "actually_run": true,
+      "status": "passed",
+      "observed_output": [
+        "tid-in-top=true",
+        "idle-probe WAITING",
+        "cpu-probe RUNNABLE",
+        "idle-probe WAITING",
+        "cpu-probe RUNNABLE"
+      ],
+      "limitations": "No production process inspected and no heap dump taken. Diagnostic jstat/jmap target-PID commands are explicitly operation templates, not executed service evidence."
+    },
+    {
+      "file": "/root/blog/source/_posts/spring-aop-transaction-pitfalls.md",
+      "hanzi": 2102,
+      "new_mechanism": "Compare proxy participation with auto-commit writes, checked-exception rollback rules, test-managed transaction false positives, REQUIRED rollback-only, independent transactions and cross-thread/resource boundaries.",
+      "experiment_command": "Article entry: mvn -q package dependency:copy-dependencies; java -cp 'target/classes:target/dependency/*' TxProbe. Actual workaround: javac -encoding UTF-8 -cp ${CP} -d direct-classes src/main/java/TxProbe.java; java -cp direct-classes:${CP} TxProbe, with pinned Spring 5.0.8 and H2 1.4.197 jars.",
+      "actually_run": true,
+      "status": "four_semantic_assertions_passed",
+      "observed_output": [
+        "id=1 active=false",
+        "self rows=1",
+        "id=2 active=true",
+        "proxy rows=0",
+        "id=3 active=true",
+        "checked rows=1",
+        "id=4 active=true",
+        "checkedRollback rows=0"
+      ],
+      "limitations": "The combined runner later timed out while moving to Boot; all four TxProbe assertions and context close were observed. Maven packaging did not pass. H2 does not validate MySQL row-lock, pool-capacity or distributed transaction behavior."
+    },
+    {
+      "file": "/root/blog/source/_posts/spring-boot-autoconfiguration.md",
+      "hanzi": 2014,
+      "new_mechanism": "Separate delayed factory discovery from user/member configuration processing and bean initialization; verify property gating and type-based backoff with an independent top-level configuration class.",
+      "experiment_command": "Article entry: mvn -q package, then the three complete java -jar runs. Actual workaround: compile the same source against Boot 1.5.10/Spring 4.3.14, build a resource jar containing spring.factories, and run demo.AutoProbe with the article flags.",
+      "actually_run": true,
+      "status": "partial_two_cases_passed_third_not_completed",
+      "observed_output": ["client=absent", "client=auto count=1"],
+      "expected_not_observed": ["client=custom count=1"],
+      "correctness_fix": "The initial nested @Configuration was discovered as a member configuration and produced two beans on override. It was replaced with independent demo.SmsAutoConfiguration and the factory registration was corrected. The corrected first two cases ran; the corrected override case was stopped during wrap-up.",
+      "limitations": "Do not report all three cases or Maven packaging as passed. No SMS call, optional-client removal test or factory-file removal test was run."
+    },
+    {
+      "file": "/root/blog/source/_posts/spring-boot-external-config-profiles.md",
+      "hanzi": 1841,
+      "new_mechanism": "Separate per-key property-source precedence from search-location replacement; demonstrate classpath profile versus external base, external profile, CLI/env binding and lost base markers; separate property refresh from resource lifecycle.",
+      "experiment_command": "Run the full article Maven/config-generation shell block and its four ConfigProbe starts using Boot 2.1.8",
+      "actually_run": false,
+      "status": "not_completed",
+      "expected_output": [
+        "endpoint=jar-prod marker=jar-base retries=2 timeout=PT3S",
+        "endpoint=file-prod marker=jar-base retries=2 timeout=PT3S",
+        "endpoint=cli marker=jar-base retries=4 timeout=PT3S",
+        "endpoint=file-prod marker=missing retries=2 timeout=PT3S"
+      ],
+      "limitations": "Build/combined runner did not reach these four starts. Outputs are explicitly labeled 本地测试环境预期输出. No configuration center, dynamic resource rebuild or secret endpoint was used."
+    },
+    {
+      "file": "/root/blog/source/_posts/spring-cloud-eureka-ribbon-feign.md",
+      "hanzi": 1877,
+      "new_mechanism": "Separate registry leases and caches from Ribbon selection and Feign options; correct the Spring Cloud default to ZoneAvoidanceRule; bound retry multiplication and distinguish timeout budgets from measurements.",
+      "experiment_command": "Run the complete article block creating two Python HTTP stubs, fixed Ribbon server-list configuration and the Boot 2.1.2/Greenwich.RELEASE CloudProbe jar",
+      "actually_run": false,
+      "status": "not_run",
+      "expected_output": ["restHosts=[A, B]", "feignHealthy=true"],
+      "limitations": "No CloudProbe or Eureka server was run. The experiment is explicitly marked expected and uses static addresses; it cannot validate discovery latency, self-preservation, Hystrix or a real cluster."
+    },
+    {
+      "file": "/root/blog/source/_posts/rabbitmq-exchange-reliability.md",
+      "hanzi": 1960,
+      "new_mechanism": "Distinguish mandatory return from publisher ACK, durability conditions from consumer processing, delivery tags from publish sequence numbers, and dead-letter forwarding from unconditional reliable delivery.",
+      "experiment_command": "Run the complete article Maven build, isolated RabbitMQ 3.7.8 startup and RabbitProbe command with Java client 5.4.0",
+      "actually_run": false,
+      "status": "service_probe_not_completed",
+      "expected_output": [
+        "returned=312 confirmed=true",
+        "redelivered=true",
+        "dead=event-1",
+        "remaining=0/0"
+      ],
+      "limitations": "The image was downloaded, but the late service/client probe was stopped during wrap-up without semantic output. Do not claim a RabbitMQ client experiment passed. All output is explicitly labeled expected; no throughput, failover or power-loss test occurred."
+    },
+    {
+      "file": "/root/blog/source/_posts/distributed-lock-implementations.md",
+      "hanzi": 1871,
+      "new_mechanism": "Separate per-attempt owner tokens from ordered fencing tokens; distinguish compare-and-delete from stale-write protection, uncommitted unique-index blocking from visibility, and ZK disconnect from session expiry.",
+      "experiment_command": "Run the complete isolated Redis CLI shell block, with default REDIS_IMAGE=redis:5.0.3, checking expiry and token-protected EVAL release",
+      "actually_run": false,
+      "status": "not_completed",
+      "expected_output": [
+        "OK",
+        "contender=nil",
+        "expired=true",
+        "OK",
+        "old-release=0",
+        "owner=owner-b",
+        "new-release=1"
+      ],
+      "limitations": "Redis 5 image retrieval failed. A compatibility attempt using cached redis:7-alpine timed out without output and is not counted as a runtime test. SQL examples are complete but explicitly unexecuted; no MySQL service, renewal, replica failover or partition test was run."
+    },
+    {
+      "file": "/root/blog/source/_posts/zookeeper-coordination-leader-election.md",
+      "hanzi": 1926,
+      "new_mechanism": "Separate ensemble leader election from business candidacy; handle predecessor deletion before watch registration, one-shot watch rereads, ephemeral session lifetime and old-leader fencing.",
+      "experiment_command": "Article entry builds dependencies then starts ZooKeeperServerMain with an isolated temporary dataDir and runs ElectionProbe. Actual workaround compiled ElectionProbe against pinned 3.4.13 jars, started the real standalone server and ran the same two-session handoff in a JDK 8 container.",
+      "actually_run": true,
+      "status": "passed_exit0",
+      "observed_output": [
+        "aLeader=true bLeader=false",
+        "ephemeral=true",
+        "predecessorDeleted=true bLeader=true"
+      ],
+      "limitations": "No ZooKeeper Docker-image run is claimed; the real server used the pinned jar directly. One server cannot prove quorum/ZAB recovery, network partition safety, natural session expiry or fencing of external writes. Maven packaging did not complete."
+    }
+  ]
+}

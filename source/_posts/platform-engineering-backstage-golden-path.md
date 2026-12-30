@@ -10,25 +10,36 @@ tags:
 cover: /img/covers/platform-engineering-backstage-golden-path.svg
 ---
 
-很多内部开发者门户上线时都长一个样：首页排满代码仓库、CI、测试看板、Wiki、工单系统的入口。用一段时间后会发现，访问量最高的还是聊天群里互相转发的链接。原因通常很直接：门户只记住了系统的地址，既不知道每个服务归谁负责，也没法把“建仓库、配流水线、部署、接监控”连成一条路径。平台工程里常说的黄金路径，以及 Backstage 这类开源框架，切入的正是服务元数据和创建流程的管理。
+门户只保存仓库、流水线和看板的地址，无法回答服务归谁负责，也不能保证新项目具备可发布的配置。Backstage 的软件目录和模板把元数据与创建流程关联起来；黄金路径还需明确权限、产物版本和失败后的补偿，不能止于生成几个文件。
 
 <!-- more -->
 
-## Backstage 的目录、模板与插件
+## 目录、模板与插件的职责
 
-Backstage 最早由 Spotify 在内部用来治理快速膨胀的服务和工具链，2020 年开源，同年进入 CNCF 沙箱，2022 年成为 CNCF 孵化项目。它由 React 前端和 Node 后端组成，所有能力通过插件拼装。日常最常用的是四块：
+软件目录用 Component、API、Resource、System、Group 等实体及关系描述服务。`catalog-info.yaml` 通常随代码维护，目录同步并处理它，插件围绕实体展示相关系统信息。目录是元数据入口，不是部署系统，也不能独自保证外部资源存在。
 
-软件目录（Software Catalog）是服务元数据的单一事实来源。它用统一的实体模型描述 `Component`、`API`、`Resource`、`System`、`Domain`、`Group`、`User` 等对象，以及所有权、依赖、提供接口等关系。实体通常写成仓库根目录的 `catalog-info.yaml`，由一个或多个 `Location` 指向它。目录的输入可以静态写在 `catalog.locations` 里，也可以交给 GitLab、GitHub 等集成提供的实体提供者定期扫描，再经过 `catalog.processors` 做解析、校验和补充元数据。同名实体发生冲突时，后到的会被跳过并记日志，这也是目录治理要关注的地方。
+实体身份由种类、命名空间和名称共同确定。相同名字出现在不同命名空间可以有不同含义，导入时需检查来源与所有权。自动发现得到的是候选数据，不应未经确认就将仓库访问者设成服务责任人。
 
-脚手架（Scaffolder）把“新建服务”做成模板。模板本身也是目录里的一个 `Template` 实体，用 YAML 描述表单参数和有序执行步骤，可以拉取骨架、创建仓库、注册到目录，甚至触发流水线。TechDocs 走文档即代码路线：仓库里放 `mkdocs.yml` 和 Markdown 文档，在实体上写 `backstage.io/techdocs-ref: dir:.`，由 MkDocs 构建后嵌进实体页面。插件体系负责把 CI/CD、Kubernetes、监控、费用等系统的信息挂到实体页面上，减少在多个系统之间来回切换。
+Scaffolder 按模板参数执行有序动作，TechDocs 将文档构建产物挂到实体页面。目录、生成流程和文档存储各有失败路径：仓库创建成功不等于目录同步成功，目录已登记也不代表文档已经构建。
 
-升级层面有一个现实变化要提前考虑：自 2024 年 9 月 v1.31 起，Backstage 的新后端系统已经稳定，插件从前端、后端各自按环境装配，转向基于依赖注入的服务接口。新老后端插件混用会出现鉴权异常，新建平台最好直接采用新后端系统，存量平台则把插件迁移排进升级计划。
+| 能力 | 负责内容 | 依赖事实 | 权限边界 |
+| --- | --- | --- | --- |
+| 软件目录 | 身份、所有权与关系 | 声明及同步结果 | 不自动授予外部资源权限 |
+| Scaffolder | 参数与创建动作 | 动作、骨架和集成配置 | 服务端逐步授权 |
+| TechDocs | 文档构建与展示 | 仓库、构建产物和存储 | 读取权限独立检查 |
+| 外部插件 | 实体相关系统信息 | 外部接口与标识映射 | 不共享万能管理员令牌 |
 
-## 黄金路径：默认选项与例外通道
+后端插件通过服务依赖装配，共用身份、读取与配置等能力。插件之间存在版本和接口约束，新增一个面板还会增加升级与授权成本。先确定高频旅程，再决定插件范围，避免门户因为浅集成过多而难以维护。
 
-黄金路径是平台团队维护的一条有明确支持、开箱即用的路径：从模板生成的服务自带标准目录声明、CI 流水线、镜像构建与扫描、部署清单、日志监控告警和值班文档。它允许团队偏离，偏离的团队自己承担额外成本。设计时有几条经验比较实用：模板只固化必需的约束；CI 和部署逻辑放在共享模板里，由平台统一升级，避免复制进每个仓库；衡量效果看“新建服务到首次上线耗时”和走默认路径的服务占比，门户日活只能作为参考。
+实体 owner 表示责任归属，不会自动变成外部仓库、集群或文档的访问策略。登录身份需要映射到可核验的团队，插件再按具体动作授权。不能因为目录里声明某团队负责服务，就允许它使用平台所有资源或读取其他团队的文档。
 
-一份简化的脚手架模板，生成服务仓库的同时完成目录注册：
+## 黄金路径的生成契约
+
+黄金路径为常见服务提供受维护的默认选择：目录声明、共享 CI、镜像与部署约束、日志监控和运行手册。例外通道需记录偏离原因、责任与有效期，不通过强迫所有工作负载使用同一个骨架来隐藏需求差异。
+
+### 模板版本与权限分别验证
+
+模板结构采用 `v1beta3`。示例的 GitLab 主机是结构样例，动作需预先安装并配置集成，骨架目录需准备完成；没有运行 Backstage 或创建仓库。服务名表单校验方便输入，后端还必须再次校验并检查调用人是否有权选择 owner。
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -36,7 +47,7 @@ kind: Template
 metadata:
   name: java-service
   title: Java 后端服务
-  description: 基于标准骨架创建可部署的 Java 服务
+  description: 基于标准骨架创建服务并注册目录
 spec:
   owner: group:default/platform-team
   type: service
@@ -75,9 +86,11 @@ spec:
         catalogInfoPath: /catalog-info.yaml
 ```
 
-这里的 `fetch:template` 读取模板所在仓库里的 `./skeleton` 目录，把占位符替换成表单值；`publish:gitlab` 创建项目并返回 `repoContentsUrl`，`catalog:register` 再用这个地址把仓库里的 `catalog-info.yaml` 注册进目录。模板的 `spec.owner` 最好指向已存在的 `Group` 实体，模板本身也需要先在目录中登记才能出现在创建向导里。
+`catalog:register` 使用发布步骤的仓库内容地址，不是工作目录。模板、骨架和共享 CI 都记录不可变版本，不能只锁住模板却从浮动分支拉骨架。凭据留在后端集成中，不写入参数、生成文件或任务日志。
 
-生成出来的仓库会带一份目录声明，描述所有权、所属系统和依赖关系：
+仓库和骨架来源限定到批准的集成，不接受任意参数拼成读取地址。参数进入文件、命令或仓库名称时分别校验，模板表单通过不能证明这些目标安全。骨架包含可执行构建脚本，更新前需要审查和受限测试，避免生成流程继承不受控代码。
+
+一份生成后的实体声明保持明确所有权与引用，前提是 Group、System、Resource 和 API 已在目录存在。字段通过不等于引用正确，孤立关系要作为待修复状态展示，不能默认为依赖不存在。
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -95,27 +108,108 @@ spec:
   lifecycle: production
   system: order-system
   dependsOn:
-    - resource:orders-mysql
+    - resource:default/orders-mysql
   providesApis:
-    - order-api-v1
+    - api:default/order-api-v1
 ```
 
-引用可以写成 `resource:orders-mysql` 这种带种类前缀的形式，也可以省略种类由字段语义推断；被引用的实体必须先存在，否则关系图里会出现悬空引用。
+生成配置需要和实际发布结果核对。声明生产生命周期只是元数据，不说明服务已运行；依赖关系也不替代运行时健康检测。技术文档来自仓库内容，构建进程不能继承部署管理员权限，文档读取与仓库读取分别授权。
 
 ## 目录治理与模板维护
 
-目录越全越没人信。把所有 Git 仓库自动导入听起来省事，结果几千个实体里一半没人认领、一半已经下线，搜出来的责任团队是错的。目录应该只收录确认过的服务和资源，所有权必须绑定到真实团队和值班组，再由处理器从部署系统或代码仓库补充信息，并定期清理僵尸实体。自动发现可以作为候选队列，不经确认直接进主目录，很快会变成新的垃圾场。
+目录所有权来自真实团队与责任契约，定期核对下线服务、改名团队和失效仓库。自动扫描不应无条件覆盖经确认的 owner；冲突保留来源并进入处理队列，避免门户把错误信息包装成单一可信事实。
 
-模板与基础设施脱节同样常见。骨架生成的服务跑了一年，流水线已经改了三版，新模板和旧仓库渐行渐远，业务遇到问题还是找平台团队。可行的做法是把 CI 定义做成共享模板统一维护，模板仓库本身在 CI 里做冒烟测试，每次改动真实拉起一个测试仓库，跑到构建和注册通过为止。
+注册与目录处理存在不同阶段。注册请求成功后，还需确认预期实体出现、来源正确、owner 和关系能够解析，才报告创建旅程完成。同步延迟时展示等待状态而非重复注册，失败时保留原始来源和处理结果，方便判断是权限、格式还是关系问题。
 
-插件贪多是另一个常见问题。每个插件都带来版本升级、权限配置和安全审查成本。上线初期只装目录、脚手架和 TechDocs，再挑一两个解决高频需求的监控或 Kubernetes 面板就够；其余入口先用文档链接顶着，等明确有人用再加。定制插件越多的平台，上游升级时越容易卡住。
+共享 CI 与基础设施模块独立维护，生成仓库记录模板版本并具备迁移路径。模板更新只影响新生成项目，旧项目不会自动升级。迁移使用可审查的变更和回退记录，不能批量覆盖团队已修改的业务代码。
 
-还有一条底线：别把黄金路径做成唯一路径。如果平台只接受“按模板来”，很快就会冒出绕过平台的影子流程。保留例外通道，记录模板满足不了的需求，用这些反馈迭代模板；同时把平台当产品运营，有值班、有反馈渠道、有版本节奏。Backstage 按月发布小版本，插件和核心框架都需要持续跟版本，没有稳定的专人投入时，先把服务目录、共享 CI 模板和文档规范做扎实，比急着上一个大而全的门户更划算。
+模板测试分为字段契约、生成文件和外部动作三层。离线测试可以检查名称、owner 和产物内容，隔离集成测试再检查仓库、注册和流水线。外部动作有副作用，测试项目使用专门空间与清理规则，不复用生产发布凭据。
+
+TechDocs 构建成本与读取路径分开管理。将构建放在受限 CI 中，发布静态产物，服务端只获得所需读取权限。文档可能含内部地址或客户信息，目录可见不意味着所有文档都应公开，索引也要符合相同权限范围。
+
+## 离线回放生成与注册失败
+
+保存为 `golden_path_fixture.py`，执行 `python3 -I golden_path_fixture.py`。夹具模拟仓库创建与目录注册，不调用真实动作。第一次注册失败保留已创建的仓库，第二次复用它；临时文件仅用于检查生成契约，JSON 表示实体字段，不验证 Backstage 解析器。
+
+```python
+import json
+import pathlib
+import re
+import tempfile
+
+repos = {}
+catalog = {}
+owners = {"group:default/order-team"}
+
+def create(name, owner, fail_register=False):
+    if not re.fullmatch(r"[a-z][a-z0-9-]{2,20}", name):
+        raise ValueError("invalid_name")
+    if owner not in owners:
+        raise ValueError("owner_not_allowed")
+    if name in repos and repos[name]["owner"] != owner:
+        raise ValueError("ownership_conflict")
+    repos.setdefault(name, {"owner": owner, "template": "v1"})
+    if fail_register:
+        return "register_failed"
+    entity = {"apiVersion": "backstage.io/v1alpha1", "kind": "Component",
+              "metadata": {"name": name},
+              "spec": {"owner": owner, "type": "service", "lifecycle": "experimental"}}
+    catalog.setdefault(name, entity)
+    return "ready"
+
+assert create("order-api", "group:default/order-team", True) == "register_failed"
+print(f"first=register_failed repos={len(repos)} catalog={len(catalog)}")
+assert create("order-api", "group:default/order-team") == "ready"
+assert create("order-api", "group:default/order-team") == "ready"
+assert len(repos) == len(catalog) == 1
+print(f"retry=ready repos={len(repos)} catalog={len(catalog)}")
+with tempfile.TemporaryDirectory() as directory:
+    root = pathlib.Path(directory)
+    (root / "catalog-info.json").write_text(json.dumps(catalog["order-api"]), encoding="utf-8")
+    (root / "mkdocs.yml").write_text("site_name: order-api\n", encoding="utf-8")
+    (root / "docs").mkdir()
+    (root / "docs/index.md").write_text("# Order API\nSynthetic runbook\n", encoding="utf-8")
+    generated = json.loads((root / "catalog-info.json").read_text())
+    assert generated["spec"]["owner"] in owners
+    assert generated["metadata"]["name"] == "order-api"
+    print("generated_contract=valid files=3")
+for name, owner in [("../escape", "group:default/order-team"),
+                    ("new-api", "group:default/admin")]:
+    try:
+        create(name, owner)
+        raise AssertionError("unauthorized generation")
+    except ValueError as error:
+        print(str(error) + "=rejected")
+```
+
+本地生成契约与副作用账本实测输出：
+
+```text
+first=register_failed repos=1 catalog=0
+retry=ready repos=1 catalog=1
+generated_contract=valid files=3
+invalid_name=rejected
+owner_not_allowed=rejected
+```
+
+结果验证本地名称与 owner 护栏、重试不重复创建和部分成功的状态可见。字典未实现事务与并发保护；插件权限、模板引擎、GitLab、TechDocs 构建及真实目录同步均未验证，需在专门环境中测试。
+
+## 预算、补偿与升级退路
+
+每次创建设置步骤超时、输出大小和总任务预算。发布成功、注册失败时记录仓库身份和请求摘要，重试先查已有资源，再继续未完成步骤；不因重试换名称创建第二份仓库。外部系统之间没有统一事务，补偿必须按动作定义。
+
+清理只删除本次请求确实创建且仍未被接管的资源。团队已经提交代码、已有流水线运行或共享资源被引用时，自动删除可能扩大损失，应转人工。任务日志保留短期审计证据，不输出访问令牌和完整配置秘密。
+
+补偿本身也可能失败，创建、注册和清理分别记录状态，保留待人工处理的资源。多实例执行使用统一请求身份和原子执行权，单进程字典无法阻止并发重复创建。超时后先核对外部事实，再决定补偿，不能依据本地连接中断立即删除仓库。
+
+插件升级在独立环境核对身份解析、目录关系、模板动作与文档读取，新旧版本保留迁移与回退配置。黄金路径不满足特殊需求时允许受控偏离，平台团队提供支持边界，业务团队承担自己的领域配置与运行责任。
+
+效果衡量首次可用部署的时间、创建失败分类和迁移完成情况，门户访问量只作辅助。离线夹具不能证明交付效率提高，真实采用与失败数据需要持续记录。没有维护资源时缩小支持路径，优先维护可验证的目录和共享模板。
 
 ## 参考文档
 
-- [Backstage Software Catalog](https://backstage.io/docs/features/software-catalog/)
-- [Backstage Software Templates](https://backstage.io/docs/features/software-templates/)
-- [TechDocs Documentation](https://backstage.io/docs/features/techdocs/)
-- [The Backend System](https://backstage.io/docs/backend-system/)
+- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/)
+- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/)
+- [Backstage — TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/)
+- [Backstage — Backend Services](https://backstage.io/docs/backend-system/architecture/services/)
 - [What the Heck is Backstage Anyway?](https://engineering.atspotify.com/2020/03/what-the-heck-is-backstage-anyway)

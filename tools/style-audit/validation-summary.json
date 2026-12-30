@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-29",
+  "reviewed_posts": 204,
+  "changed_posts": 178,
+  "exact_replacements": 635,
+  "strict_posts": {
+    "errors": 0,
+    "warnings": 0,
+    "duplicates": 0
+  },
+  "unit_tests": {
+    "diagram_fences": 6,
+    "reflow": 8,
+    "post_lint": 5,
+    "proposal_protection": 8,
+    "total": 27
+  },
+  "example_syntax": {
+    "python_ast": 80,
+    "shell_syntax": 110,
+    "shell_transcripts_skipped": 1
+  },
+  "clean_build": {
+    "status": "passed",
+    "files": 1008,
+    "seconds": 7.44
+  },
+  "browser": {
+    "status": "passed",
+    "articles": 28,
+    "diagrams": 29,
+    "widths": [
+      1440,
+      390
+    ],
+    "pjax": "passed",
+    "remote_diagram_rendering": false
+  },
+  "protected_material": "passed; one explicitly recorded inline terminology removal",
+  "scope": "No infrastructure reruns, new performance measurements, commits, pushes or deployment."
+}

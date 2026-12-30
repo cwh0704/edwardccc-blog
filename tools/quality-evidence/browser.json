@@ -1,0 +1,1097 @@
+{
+  "smoke": false,
+  "posts": 28,
+  "diagrams": 29,
+  "desktopAndMobile": true,
+  "pjax": true,
+  "errors": [],
+  "blockedExternalDomains": [],
+  "results": [
+    {
+      "slug": "ai-coding-assistant-workflow",
+      "count": 1,
+      "route": "/2025/04/05/ai-coding-assistant-workflow/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "编码任务从约束到人工验收的路径",
+          "state": "ok",
+          "width": 586,
+          "height": 839.46875,
+          "viewBox": "0 0 586 839.46875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "编码任务从约束到人工验收的路径#mermaid-1798539593677{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539593677 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539593677 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite"
+        }
+      ]
+    },
+    {
+      "slug": "clickhouse-cluster-shard-replica",
+      "count": 1,
+      "route": "/2022/07/09/clickhouse-cluster-shard-replica/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "ReplicatedMergeTree 写入、复制与后台合并",
+          "state": "ok",
+          "width": 856.5,
+          "height": 909.828125,
+          "viewBox": "-50 -10 856.5 909.8333333333333",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "ReplicatedMergeTree 写入、复制与后台合并Replica BZooKeeper /KeeperReplica A写入客户端Replica BZooKeeper /KeeperReplica A写入客户端#mermaid-1798539594517{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539594517 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539594517 .edge-animati"
+        }
+      ]
+    },
+    {
+      "slug": "cloud-native-data-stack-clickhouse-operator",
+      "count": 1,
+      "route": "/2026/06/23/cloud-native-data-stack-clickhouse-operator/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1149.0625,
+          "height": 283.171875,
+          "viewBox": "0 0 1149.0625 283.171875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539595256{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539595256 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539595256 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "context-engineering-memory-compression",
+      "count": 1,
+      "route": "/2026/01/23/context-engineering-memory-compression/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "上下文序列的五层组成",
+          "state": "ok",
+          "width": 276,
+          "height": 567.515625,
+          "viewBox": "0 0 276 567.515625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "上下文序列的五层组成#mermaid-1798539596092{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539596092 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539596092 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stro"
+        }
+      ]
+    },
+    {
+      "slug": "data-lake-iceberg-hudi-delta",
+      "count": 2,
+      "route": "/2021/11/10/data-lake-iceberg-hudi-delta/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "Iceberg 元数据树与文件裁剪",
+          "state": "ok",
+          "width": 977.453125,
+          "height": 567.5,
+          "viewBox": "0 0 977.4609375 567.515625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Iceberg 元数据树与文件裁剪#mermaid-1798539596789{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539596789 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539596789 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infini"
+        },
+        {
+          "title": "Hudi 写入与后台维护的 Timeline",
+          "state": "ok",
+          "width": 2333.234375,
+          "height": 215.5625,
+          "viewBox": "0 0 2333.234375 215.5625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Hudi 写入与后台维护的 Timeline#mermaid-1798539596942{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539596942 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539596942 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear i"
+        }
+      ]
+    },
+    {
+      "slug": "ebpf-observability-pixie",
+      "count": 1,
+      "route": "/2025/08/06/ebpf-observability-pixie/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "Pixie 节点采集与集群查询路径",
+          "state": "ok",
+          "width": 725.34375,
+          "height": 1019.453125,
+          "viewBox": "0 0 725.34765625 1019.46875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Pixie 节点采集与集群查询路径#mermaid-1798539597706{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539597706 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539597706 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infini"
+        }
+      ]
+    },
+    {
+      "slug": "flink-state-checkpoint-exactly-once",
+      "count": 1,
+      "route": "/2022/06/21/flink-state-checkpoint-exactly-once/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 850,
+          "height": 663,
+          "viewBox": "-50 -10 850 663",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "协调器事务输出有状态算子可重放源协调器事务输出有状态算子可重放源#mermaid-1798539598586{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539598586 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539598586 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20"
+        }
+      ]
+    },
+    {
+      "slug": "go-goroutine-from-java",
+      "count": 1,
+      "route": "/2020/03/13/go-goroutine-from-java/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "Channel 内部结构与网络阻塞唤醒",
+          "state": "ok",
+          "width": 972.109375,
+          "height": 842.28125,
+          "viewBox": "0 0 972.1171875 842.296875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Channel 内部结构与网络阻塞唤醒#mermaid-1798539599217{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539599217 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539599217 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infi"
+        }
+      ]
+    },
+    {
+      "slug": "graphrag-knowledge-graph",
+      "count": 1,
+      "route": "/2026/03/19/graphrag-knowledge-graph/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "向量 RAG 与 GraphRAG 的离线及在线管线",
+          "state": "ok",
+          "width": 2769.578125,
+          "height": 1385.4375,
+          "viewBox": "0 0 2769.5859375 1385.4453125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "向量 RAG 与 GraphRAG 的离线及在线管线#mermaid-1798539599957{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539599957 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539599957 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s line"
+        }
+      ]
+    },
+    {
+      "slug": "java-threadpool-parameters",
+      "count": 1,
+      "route": "/2018/06/17/java-threadpool-parameters/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 666.28125,
+          "height": 929.09375,
+          "viewBox": "0 0 666.29296875 929.125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539600768{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539600768 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539600768 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "jvm-full-gc-troubleshooting",
+      "count": 1,
+      "route": "/2019/07/16/jvm-full-gc-troubleshooting/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "示例堆快照中的缓存与线程引用保留链",
+          "state": "ok",
+          "width": 741,
+          "height": 692.296875,
+          "viewBox": "0 0 741 692.296875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "示例堆快照中的缓存与线程引用保留链#mermaid-1798539601479{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539601479 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539601479 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infini"
+        }
+      ]
+    },
+    {
+      "slug": "kafka-cluster-partition-reassignment",
+      "count": 1,
+      "route": "/2021/05/20/kafka-cluster-partition-reassignment/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1602.390625,
+          "height": 305.984375,
+          "viewBox": "0 0 1602.390625 305.98828125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539602164{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539602164 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539602164 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "kafka-vs-pulsar-architecture",
+      "count": 1,
+      "route": "/2022/05/09/kafka-vs-pulsar-architecture/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1853.78125,
+          "height": 240.78125,
+          "viewBox": "0 0 1853.78125 240.78125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539602793{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539602793 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539602793 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "kuberay-distributed-inference-autoscaling",
+      "count": 1,
+      "route": "/2026/06/04/kuberay-distributed-inference-autoscaling/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "Ray Serve、Worker 与节点池的三级扩容",
+          "state": "ok",
+          "width": 581,
+          "height": 996.203125,
+          "viewBox": "0 0 581 996.203125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Ray Serve、Worker 与节点池的三级扩容#mermaid-1798539603403{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539603403 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539603403 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s line"
+        }
+      ]
+    },
+    {
+      "slug": "kubernetes-gateway-api-intro",
+      "count": 1,
+      "route": "/2024/08/23/kubernetes-gateway-api-intro/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1116.765625,
+          "height": 231.96875,
+          "viewBox": "0 0 1116.765625 231.9765625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539604209{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539604209 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539604209 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "kubernetes-inplace-pod-resize",
+      "count": 1,
+      "route": "/2026/12/15/kubernetes-inplace-pod-resize/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "原地资源调整从期望值到实际值的状态流转",
+          "state": "ok",
+          "width": 1078.84375,
+          "height": 928.953125,
+          "viewBox": "0 0 1078.8515625 928.96875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "原地资源调整从期望值到实际值的状态流转#mermaid-1798539604758{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539604758 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539604758 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infi"
+        }
+      ]
+    },
+    {
+      "slug": "kubernetes-network-cni-service-ingress",
+      "count": 1,
+      "route": "/2022/08/21/kubernetes-network-cni-service-ingress/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 821.234375,
+          "height": 273.171875,
+          "viewBox": "0 0 821.234375 273.171875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539605317{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539605317 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539605317 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "kubernetes-probes-limits-hpa",
+      "count": 1,
+      "route": "/2021/06/08/kubernetes-probes-limits-hpa/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "Pod 终止时控制面收敛与应用排空并行执行",
+          "state": "ok",
+          "width": 869,
+          "height": 918,
+          "viewBox": "-50 -10 869 918",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Pod 终止时控制面收敛与应用排空并行执行应用进程kubelet控制面与流量组件删除或滚动更新应用进程kubelet控制面与流量组件删除或滚动更新#mermaid-1798539606028{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539606028 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539606028 .edge-animation-fast{stroke-dasharray:9,5!importan"
+        }
+      ]
+    },
+    {
+      "slug": "kubernetes-storage-pv-pvc-statefulset",
+      "count": 1,
+      "route": "/2022/09/07/kubernetes-storage-pv-pvc-statefulset/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "WaitForFirstConsumer 下的 CSI 供给与挂载链路",
+          "state": "ok",
+          "width": 1264,
+          "height": 769,
+          "viewBox": "-50 -10 1264 769",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "WaitForFirstConsumer 下的 CSI 供给与挂载链路CSI 驱动目标节点 kubeletexternal-attache-rattachdetach-co-ntrollerexternal-provisio-ner调度器CSI 驱动目标节点 kubeletexternal-attache-rattachdetach-co-ntrollerexternal-provisio-ner调度器#mermaid-1798539606804{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539606804 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;"
+        }
+      ]
+    },
+    {
+      "slug": "openresty-etcd-blue-green-gray",
+      "count": 1,
+      "route": "/2022/10/19/openresty-etcd-blue-green-gray/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1580.5625,
+          "height": 170.78125,
+          "viewBox": "0 0 1580.5625 170.78125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539607362{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539607362 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539607362 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "rancher-multi-cluster-management",
+      "count": 1,
+      "route": "/2022/09/20/rancher-multi-cluster-management/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 879.6875,
+          "height": 273.171875,
+          "viewBox": "0 0 879.6875 273.171875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539608130{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539608130 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539608130 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "rust-backend-axum-tokio",
+      "count": 1,
+      "route": "/2023/11/24/rust-backend-axum-tokio/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "Axum 中间件请求进入与响应返回的顺序",
+          "state": "ok",
+          "width": 1250,
+          "height": 651,
+          "viewBox": "-50 -10 1250 651",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Axum 中间件请求进入与响应返回的顺序Router 与HandlerDefaultBodyLimi-tTimeoutLayerCatchPanicLayerTraceLayerHTTP 客户端Router 与HandlerDefaultBodyLimi-tTimeoutLayerCatchPanicLayerTraceLayerHTTP 客户端#mermaid-1798539608901{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539608901 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear inf"
+        }
+      ]
+    },
+    {
+      "slug": "spark-4-ansi-variant",
+      "count": 1,
+      "route": "/2025/07/17/spark-4-ansi-variant/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "VARIANT 未分片布局与热点路径拆列的差异",
+          "state": "ok",
+          "width": 2241.21875,
+          "height": 450.34375,
+          "viewBox": "0 0 2241.21875 450.34375",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "VARIANT 未分片布局与热点路径拆列的差异#mermaid-1798539609497{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539609497 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539609497 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear "
+        }
+      ]
+    },
+    {
+      "slug": "spark-aqe-adaptive-query-execution",
+      "count": 1,
+      "route": "/2022/06/09/spark-aqe-adaptive-query-execution/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1386.359375,
+          "height": 68.390625,
+          "viewBox": "0 0 1386.359375 68.390625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539610121{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539610121 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539610121 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "spring-mybatis-first-crud",
+      "count": 1,
+      "route": "/2017/08/16/spring-mybatis-first-crud/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "Spring 事务与 MyBatis 会话的连接复用",
+          "state": "ok",
+          "width": 1286,
+          "height": 1001,
+          "viewBox": "-50 -10 1286 1001",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Spring 事务与 MyBatis 会话的连接复用JDBCConnectionSqlSessionUtilsMapper 与SqlSessionTempl-ateTransactionSync-hronizationMana-gerDataSourceTrans-actionManagerUserService AOP代理JDBCConnectionSqlSessionUtilsMapper 与SqlSessionTempl-ateTransactionSync-hronizationMana-gerDataSourceTrans-actionManagerUserService AOP代理#mermaid-1798539610913{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}"
+        }
+      ]
+    },
+    {
+      "slug": "stream-batch-unified-flink-paimon-starrocks",
+      "count": 1,
+      "route": "/2026/07/07/stream-batch-unified-flink-paimon-starrocks/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1210.609375,
+          "height": 170.78125,
+          "viewBox": "0 0 1210.609375 170.78125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539611620{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539611620 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539611620 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "technology-selection-framework",
+      "count": 1,
+      "route": "/2026/10/14/technology-selection-framework/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "主引擎与候选引擎的影子双写与查询隔离",
+          "state": "ok",
+          "width": 1181.6875,
+          "height": 375.5625,
+          "viewBox": "0 0 1181.6875 375.5625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "主引擎与候选引擎的影子双写与查询隔离#mermaid-1798539612296{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539612296 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539612296 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infin"
+        }
+      ]
+    },
+    {
+      "slug": "wasm-component-model-intro",
+      "count": 1,
+      "route": "/2025/08/24/wasm-component-model-intro/",
+      "viewport": 1440,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1338.1875,
+          "height": 170.78125,
+          "viewBox": "0 0 1338.1875 170.78125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539613375{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539613375 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539613375 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "ai-coding-assistant-workflow",
+      "count": 1,
+      "route": "/2025/04/05/ai-coding-assistant-workflow/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "编码任务从约束到人工验收的路径",
+          "state": "ok",
+          "width": 586,
+          "height": 839.46875,
+          "viewBox": "0 0 586 839.46875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "编码任务从约束到人工验收的路径#mermaid-1798539614129{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539614129 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539614129 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite"
+        }
+      ]
+    },
+    {
+      "slug": "clickhouse-cluster-shard-replica",
+      "count": 1,
+      "route": "/2022/07/09/clickhouse-cluster-shard-replica/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "ReplicatedMergeTree 写入、复制与后台合并",
+          "state": "ok",
+          "width": 856.5,
+          "height": 909.828125,
+          "viewBox": "-50 -10 856.5 909.8333333333333",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "ReplicatedMergeTree 写入、复制与后台合并Replica BZooKeeper /KeeperReplica A写入客户端Replica BZooKeeper /KeeperReplica A写入客户端#mermaid-1798539614976{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539614976 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539614976 .edge-animati"
+        }
+      ]
+    },
+    {
+      "slug": "cloud-native-data-stack-clickhouse-operator",
+      "count": 1,
+      "route": "/2026/06/23/cloud-native-data-stack-clickhouse-operator/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1149.0625,
+          "height": 283.171875,
+          "viewBox": "0 0 1149.0625 283.171875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539615495{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539615495 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539615495 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "context-engineering-memory-compression",
+      "count": 1,
+      "route": "/2026/01/23/context-engineering-memory-compression/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "上下文序列的五层组成",
+          "state": "ok",
+          "width": 276,
+          "height": 567.515625,
+          "viewBox": "0 0 276 567.515625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "上下文序列的五层组成#mermaid-1798539616181{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539616181 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539616181 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stro"
+        }
+      ]
+    },
+    {
+      "slug": "data-lake-iceberg-hudi-delta",
+      "count": 2,
+      "route": "/2021/11/10/data-lake-iceberg-hudi-delta/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "Iceberg 元数据树与文件裁剪",
+          "state": "ok",
+          "width": 977.453125,
+          "height": 567.5,
+          "viewBox": "0 0 977.4609375 567.515625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Iceberg 元数据树与文件裁剪#mermaid-1798539616703{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539616703 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539616703 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infini"
+        },
+        {
+          "title": "Hudi 写入与后台维护的 Timeline",
+          "state": "ok",
+          "width": 2333.234375,
+          "height": 215.5625,
+          "viewBox": "0 0 2333.234375 215.5625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Hudi 写入与后台维护的 Timeline#mermaid-1798539616853{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539616853 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539616853 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear i"
+        }
+      ]
+    },
+    {
+      "slug": "ebpf-observability-pixie",
+      "count": 1,
+      "route": "/2025/08/06/ebpf-observability-pixie/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "Pixie 节点采集与集群查询路径",
+          "state": "ok",
+          "width": 725.34375,
+          "height": 1019.453125,
+          "viewBox": "0 0 725.34765625 1019.46875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Pixie 节点采集与集群查询路径#mermaid-1798539617434{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539617434 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539617434 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infini"
+        }
+      ]
+    },
+    {
+      "slug": "flink-state-checkpoint-exactly-once",
+      "count": 1,
+      "route": "/2022/06/21/flink-state-checkpoint-exactly-once/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 850,
+          "height": 663,
+          "viewBox": "-50 -10 850 663",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "协调器事务输出有状态算子可重放源协调器事务输出有状态算子可重放源#mermaid-1798539618041{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539618041 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539618041 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20"
+        }
+      ]
+    },
+    {
+      "slug": "go-goroutine-from-java",
+      "count": 1,
+      "route": "/2020/03/13/go-goroutine-from-java/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "Channel 内部结构与网络阻塞唤醒",
+          "state": "ok",
+          "width": 972.109375,
+          "height": 842.28125,
+          "viewBox": "0 0 972.1171875 842.296875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Channel 内部结构与网络阻塞唤醒#mermaid-1798539618497{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539618497 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539618497 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infi"
+        }
+      ]
+    },
+    {
+      "slug": "graphrag-knowledge-graph",
+      "count": 1,
+      "route": "/2026/03/19/graphrag-knowledge-graph/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "向量 RAG 与 GraphRAG 的离线及在线管线",
+          "state": "ok",
+          "width": 2769.578125,
+          "height": 1385.4375,
+          "viewBox": "0 0 2769.5859375 1385.4453125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "向量 RAG 与 GraphRAG 的离线及在线管线#mermaid-1798539619175{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539619175 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539619175 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s line"
+        }
+      ]
+    },
+    {
+      "slug": "java-threadpool-parameters",
+      "count": 1,
+      "route": "/2018/06/17/java-threadpool-parameters/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 666.28125,
+          "height": 929.09375,
+          "viewBox": "0 0 666.29296875 929.125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539619827{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539619827 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539619827 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "jvm-full-gc-troubleshooting",
+      "count": 1,
+      "route": "/2019/07/16/jvm-full-gc-troubleshooting/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "示例堆快照中的缓存与线程引用保留链",
+          "state": "ok",
+          "width": 741,
+          "height": 692.296875,
+          "viewBox": "0 0 741 692.296875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "示例堆快照中的缓存与线程引用保留链#mermaid-1798539620465{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539620465 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539620465 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infini"
+        }
+      ]
+    },
+    {
+      "slug": "kafka-cluster-partition-reassignment",
+      "count": 1,
+      "route": "/2021/05/20/kafka-cluster-partition-reassignment/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1602.390625,
+          "height": 305.984375,
+          "viewBox": "0 0 1602.390625 305.98828125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539620945{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539620945 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539620945 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "kafka-vs-pulsar-architecture",
+      "count": 1,
+      "route": "/2022/05/09/kafka-vs-pulsar-architecture/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1853.78125,
+          "height": 240.78125,
+          "viewBox": "0 0 1853.78125 240.78125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539621519{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539621519 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539621519 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "kuberay-distributed-inference-autoscaling",
+      "count": 1,
+      "route": "/2026/06/04/kuberay-distributed-inference-autoscaling/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "Ray Serve、Worker 与节点池的三级扩容",
+          "state": "ok",
+          "width": 581,
+          "height": 996.203125,
+          "viewBox": "0 0 581 996.203125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Ray Serve、Worker 与节点池的三级扩容#mermaid-1798539622025{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539622025 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539622025 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s line"
+        }
+      ]
+    },
+    {
+      "slug": "kubernetes-gateway-api-intro",
+      "count": 1,
+      "route": "/2024/08/23/kubernetes-gateway-api-intro/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1116.765625,
+          "height": 231.96875,
+          "viewBox": "0 0 1116.765625 231.9765625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539622552{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539622552 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539622552 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "kubernetes-inplace-pod-resize",
+      "count": 1,
+      "route": "/2026/12/15/kubernetes-inplace-pod-resize/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "原地资源调整从期望值到实际值的状态流转",
+          "state": "ok",
+          "width": 1078.84375,
+          "height": 928.953125,
+          "viewBox": "0 0 1078.8515625 928.96875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "原地资源调整从期望值到实际值的状态流转#mermaid-1798539623154{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539623154 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539623154 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infi"
+        }
+      ]
+    },
+    {
+      "slug": "kubernetes-network-cni-service-ingress",
+      "count": 1,
+      "route": "/2022/08/21/kubernetes-network-cni-service-ingress/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 821.234375,
+          "height": 273.171875,
+          "viewBox": "0 0 821.234375 273.171875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539623879{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539623879 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539623879 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "kubernetes-probes-limits-hpa",
+      "count": 1,
+      "route": "/2021/06/08/kubernetes-probes-limits-hpa/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "Pod 终止时控制面收敛与应用排空并行执行",
+          "state": "ok",
+          "width": 869,
+          "height": 918,
+          "viewBox": "-50 -10 869 918",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Pod 终止时控制面收敛与应用排空并行执行应用进程kubelet控制面与流量组件删除或滚动更新应用进程kubelet控制面与流量组件删除或滚动更新#mermaid-1798539624478{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539624478 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539624478 .edge-animation-fast{stroke-dasharray:9,5!importan"
+        }
+      ]
+    },
+    {
+      "slug": "kubernetes-storage-pv-pvc-statefulset",
+      "count": 1,
+      "route": "/2022/09/07/kubernetes-storage-pv-pvc-statefulset/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "WaitForFirstConsumer 下的 CSI 供给与挂载链路",
+          "state": "ok",
+          "width": 1264,
+          "height": 769,
+          "viewBox": "-50 -10 1264 769",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "WaitForFirstConsumer 下的 CSI 供给与挂载链路CSI 驱动目标节点 kubeletexternal-attache-rattachdetach-co-ntrollerexternal-provisio-ner调度器CSI 驱动目标节点 kubeletexternal-attache-rattachdetach-co-ntrollerexternal-provisio-ner调度器#mermaid-1798539624973{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539624973 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;"
+        }
+      ]
+    },
+    {
+      "slug": "openresty-etcd-blue-green-gray",
+      "count": 1,
+      "route": "/2022/10/19/openresty-etcd-blue-green-gray/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1580.5625,
+          "height": 170.78125,
+          "viewBox": "0 0 1580.5625 170.78125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539625510{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539625510 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539625510 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "rancher-multi-cluster-management",
+      "count": 1,
+      "route": "/2022/09/20/rancher-multi-cluster-management/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 879.6875,
+          "height": 273.171875,
+          "viewBox": "0 0 879.6875 273.171875",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539625994{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539625994 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539625994 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "rust-backend-axum-tokio",
+      "count": 1,
+      "route": "/2023/11/24/rust-backend-axum-tokio/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "Axum 中间件请求进入与响应返回的顺序",
+          "state": "ok",
+          "width": 1250,
+          "height": 651,
+          "viewBox": "-50 -10 1250 651",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Axum 中间件请求进入与响应返回的顺序Router 与HandlerDefaultBodyLimi-tTimeoutLayerCatchPanicLayerTraceLayerHTTP 客户端Router 与HandlerDefaultBodyLimi-tTimeoutLayerCatchPanicLayerTraceLayerHTTP 客户端#mermaid-1798539626621{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539626621 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear inf"
+        }
+      ]
+    },
+    {
+      "slug": "spark-4-ansi-variant",
+      "count": 1,
+      "route": "/2025/07/17/spark-4-ansi-variant/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "VARIANT 未分片布局与热点路径拆列的差异",
+          "state": "ok",
+          "width": 2241.21875,
+          "height": 450.34375,
+          "viewBox": "0 0 2241.21875 450.34375",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "VARIANT 未分片布局与热点路径拆列的差异#mermaid-1798539627123{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539627123 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539627123 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear "
+        }
+      ]
+    },
+    {
+      "slug": "spark-aqe-adaptive-query-execution",
+      "count": 1,
+      "route": "/2022/06/09/spark-aqe-adaptive-query-execution/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1386.359375,
+          "height": 68.390625,
+          "viewBox": "0 0 1386.359375 68.390625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539627665{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539627665 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539627665 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "spring-mybatis-first-crud",
+      "count": 1,
+      "route": "/2017/08/16/spring-mybatis-first-crud/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "Spring 事务与 MyBatis 会话的连接复用",
+          "state": "ok",
+          "width": 1286,
+          "height": 1001,
+          "viewBox": "-50 -10 1286 1001",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "Spring 事务与 MyBatis 会话的连接复用JDBCConnectionSqlSessionUtilsMapper 与SqlSessionTempl-ateTransactionSync-hronizationMana-gerDataSourceTrans-actionManagerUserService AOP代理JDBCConnectionSqlSessionUtilsMapper 与SqlSessionTempl-ateTransactionSync-hronizationMana-gerDataSourceTrans-actionManagerUserService AOP代理#mermaid-1798539628225{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}"
+        }
+      ]
+    },
+    {
+      "slug": "stream-batch-unified-flink-paimon-starrocks",
+      "count": 1,
+      "route": "/2026/07/07/stream-batch-unified-flink-paimon-starrocks/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1210.609375,
+          "height": 170.78125,
+          "viewBox": "0 0 1210.609375 170.78125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539628899{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539628899 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539628899 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    },
+    {
+      "slug": "technology-selection-framework",
+      "count": 1,
+      "route": "/2026/10/14/technology-selection-framework/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "主引擎与候选引擎的影子双写与查询隔离",
+          "state": "ok",
+          "width": 1181.6875,
+          "height": 375.5625,
+          "viewBox": "0 0 1181.6875 375.5625",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "主引擎与候选引擎的影子双写与查询隔离#mermaid-1798539629477{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539629477 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539629477 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infin"
+        }
+      ]
+    },
+    {
+      "slug": "wasm-component-model-intro",
+      "count": 1,
+      "route": "/2025/08/24/wasm-component-model-intro/",
+      "viewport": 390,
+      "figures": [
+        {
+          "title": "技术图表 1",
+          "state": "ok",
+          "width": 1338.1875,
+          "height": 170.78125,
+          "viewBox": "0 0 1338.1875 170.78125",
+          "overflowX": "auto",
+          "sourceAvailable": true,
+          "clippedLabels": [],
+          "error": "#mermaid-1798539630002{font-family:system-ui,\"Microsoft YaHei\",sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#mermaid-1798539630002 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#mermaid-1798539630002 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap"
+        }
+      ]
+    }
+  ]
+}

@@ -10,114 +10,193 @@ tags:
 cover: /img/covers/spring-cloud-eureka-ribbon-feign.svg
 ---
 
-服务拆开之后，调用方先碰到的是地址问题。订单服务调库存服务，本地开发写 `127.0.0.1:8081`，测试环境改测试机 IP，上线再改一遍，扩容后还要手动加实例。注册中心要解决的是让调用方用服务名找到当前所有可用实例，把地址从配置里拿出来。
+调用方从写死地址改成服务名之后，仍可能继续访问已经退出的实例。服务发现、实例选择和 HTTP 调用各自保存状态，也各自处理失败。以 Spring Cloud Greenwich 与 Spring Boot 2.1 为例，沿着这三层检查缓存和超时，比把全部异常归为“注册中心不稳定”更容易定位。
 
 <!-- more -->
 
-## Eureka：注册、续约与感知延迟
+## Eureka 的租约与缓存不是健康检查
 
-以 Spring Cloud Greenwich / Finchley 这套版本为例（分别对应 Spring Boot 2.1.x 和 2.0.x），注册中心引入 `spring-cloud-starter-netflix-eureka-server`，启动类加 `@EnableEurekaServer`；客户端引入 `spring-cloud-starter-netflix-eureka-client`，配置 `eureka.client.service-url.defaultZone` 即可自动注册和拉取注册表。
+服务端通过 server starter 与 `@EnableEurekaServer` 提供注册接口；业务客户端通过 client starter 注册并拉取列表。应用名决定服务标识，实例标识需要能区分同一个应用的多个进程。仅设置相同应用名，不会让消费者自动知道哪个实例真的能处理业务。
 
-实例默认每 30 秒发一次心跳续约，服务端 90 秒（连续 3 次）没收到续约就认为租约过期；客户端每 30 秒拉取一次注册表。服务端还有两层响应缓存：读写缓存默认 180 秒过期，只读缓存每 30 秒从读写缓存同步一次。这些间隔叠起来，决定了“实例下线后调用方多久不再调用它”：正常关闭时会主动 cancel，但进程被 `kill -9` 时只能等租约过期，再加上服务端缓存和客户端拉取周期，最坏可能有几十秒到一两分钟。
+客户端默认每三十秒续约，租约过期配置默认九十秒，注册表拉取默认三十秒。租约到期也不等于立刻剔除，服务端清理任务还有自己的周期。正常关闭可主动取消注册，强制终止只能等待过期与缓存刷新；自我保护期间，旧记录可能保留更久。
 
-```yaml
-server:
-  port: 8761
-eureka:
-  client:
-    register-with-eureka: false
-    fetch-registry: false
-  server:
-    enable-self-preservation: true
----
-# 业务服务端配置
-spring:
-  application:
-    name: inventory-service
-eureka:
-  instance:
-    prefer-ip-address: true
-    instance-id: ${spring.cloud.client.ip-address}:${server.port}
-    lease-renewal-interval-in-seconds: 10
-    lease-expiration-duration-in-seconds: 30
-  client:
-    service-url:
-      defaultZone: http://127.0.0.1:8761/eureka/
+服务端有读写缓存与只读缓存，客户端也保留本地注册表。注册和取消会影响服务端缓存，但只读同步、客户端抓取和 Ribbon 列表更新仍可能晚一步。读写缓存的过期时间不能直接加到每次感知延迟上，失效机制与周期刷新需要分开看。
+
+自我保护根据近期续约量判断是否发生大面积连接异常，触发后会停止剔除租约，以免把可用实例一起清掉。默认阈值使用期望续约量的百分之八十五。修改客户端心跳周期时，应同步检查服务端期望周期，否则阈值可能与实际发送频率不一致。
+
+它保护注册表的可用性，不保证缓存中每个地址健康。节点间注册信息允许暂时不一致，消费者必须面对旧地址和连接失败。生产上不应仅为了控制台警告就关闭保护；排障时先核对续约数量、服务端连接与实例真实状态，再决定是否手工下线。
+
+## Ribbon 的列表、规则与调用路径
+
+`@LoadBalanced` 的 RestTemplate 使用服务名作为 URL 的 host，拦截器从负载均衡器获取实例，再替换成实际地址。Eureka 负责提供候选列表，Ribbon 负责选择一次调用的目标，两者的缓存更新时间并不必然相同。
+
+Spring Cloud 的默认规则是 ZoneAvoidanceRule，兼顾区域与可用性信息，不能直接把原生 Ribbon 的轮询规则当成框架默认值。实验显式指定 RoundRobinRule，用两个正常实例检查交替选择；随机、权重和可用性过滤规则需要额外样本和状态，不能拿同一输出断言。
+
+每个服务名有独立客户端上下文，默认可能懒加载，第一次调用会创建相关组件。预热可以降低初始化干扰，但不能保证新实例已被所有消费者拉取。通过 `@RibbonClient` 定义专用配置时，应放在业务组件扫描范围外，避免变成所有服务共享的配置。
+
+| 层次 | 保存的状态 | 典型失败 |
+| --- | --- | --- |
+| Eureka 服务端 | 租约与响应缓存 | 地址仍在列表但进程已退出 |
+| Eureka 客户端 | 本地注册表 | 拉取失败后继续使用旧数据 |
+| Ribbon | 服务列表、选择规则、失败统计 | 可选实例为空或选到失效地址 |
+| Feign | 编码解码、请求选项、代理 | 协议错误、超时或降级未启用 |
+
+## 本地验证 Ribbon 与 Feign
+
+### 绕开注册中心的可控实验
+
+实验使用 JDK 8、Maven、Python 3、Boot 2.1.2 和 Greenwich.RELEASE。两个本地 HTTP 服务分别返回 A 和 B，客户端使用固定服务列表。这样能验证实际 Ribbon 与 Feign 调用，不需要把注册中心缓存和租约干扰加入断言。
+
+依赖保存为 `pom.xml`，程序保存为 `src/main/java/demo/CloudProbe.java`。
+
+```xml
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>2.1.2.RELEASE</version></parent>
+  <groupId>demo</groupId><artifactId>cloud-probe</artifactId><version>1.0</version>
+  <properties><java.version>1.8</java.version></properties>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-dependencies</artifactId><version>Greenwich.RELEASE</version><type>pom</type><scope>import</scope></dependency>
+  </dependencies></dependencyManagement>
+  <dependencies>
+    <dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-starter-openfeign</artifactId></dependency>
+    <dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-starter-netflix-ribbon</artifactId></dependency>
+    <dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-starter-netflix-eureka-client</artifactId></dependency>
+  </dependencies>
+  <build><plugins>
+    <plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin>
+  </plugins></build>
+</project>
 ```
 
-把心跳和过期时间调小可以缩短感知延迟，代价是网络轻微抖动就可能误剔除实例，要结合内网稳定性权衡。而且 Eureka 的自我保护机制默认按每实例每 30 秒一次心跳来估算期望值：如果改了客户端心跳间隔，却忘了同步调整 `eureka.server.expected-client-renewal-interval-seconds`，自我保护的计算就会失真。
-
-自我保护本身看的是最近一分钟收到的心跳数：低于“注册实例数 × 2 × 0.85”这个阈值时，服务端判断更可能是自己网络出了问题，而非大批实例同时挂了，于是停止剔除租约，控制台会显示红色警告，阈值每 15 分钟重新计算一次。即便没进入自我保护，单次清理任务最多也只剔除注册表约 15% 的实例，避免一次误清空。排障时要清楚它只负责保护，不保证列表里的实例都健康，调用方仍需重试和熔断。
-
-和 ZooKeeper、Consul 相比，Eureka 明确选择 AP：节点间异步复制，允许短时间注册表不一致。服务发现要保证的是“还能找到可用实例”，并不要求每个节点看到完全一样的列表。2018 年 Netflix 宣布 Eureka 2.0 开源分支不再继续，1.x 仍在维护，Finchley / Greenwich 里它依然是默认选择。
-
-## Ribbon：客户端负载均衡
-
-Eureka 解决“有哪些实例”，Ribbon 解决“这次调哪个”。在 `RestTemplate` 上加 `@LoadBalanced`，URL 直接写服务名：
-
 ```java
-@Bean
-@LoadBalanced
-public RestTemplate restTemplate() {
-    return new RestTemplate();
-}
+package demo;
 
-// 调用时 URL 的 host 是服务名，不是真实地址
-String resp = restTemplate.getForObject(
-        "http://inventory-service/stock/{sku}", String.class, sku);
-```
+import java.util.Arrays;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.cloud.client.loadbalancer.LoadBalanced;
+import org.springframework.cloud.openfeign.EnableFeignClients;
+import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.client.RestTemplate;
 
-拦截器会把 `inventory-service` 解析成从注册表选出的 `ip:port`。默认规则是轮询 `RoundRobinRule`，常用备选有 `RandomRule`、`AvailabilityFilteringRule`（过滤连续失败或并发连接数超阈值的实例）、`WeightedResponseTimeRule`（按平均响应时间动态算权重，样本不足时先退回轮询）。切换规则可以通过 `@RibbonClient(name = "inventory-service", configuration = ...)` 指定配置类，配置类要放在组件扫描路径之外，避免变成全局配置；也可以用属性 `inventory-service.ribbon.NFLoadBalancerRuleClassName`。
-
-几个容易踩的点：
-
-- Ribbon 的客户端上下文是懒加载的，第一次调用某个服务名要创建上下文、拉取实例列表，首个请求会明显偏慢。可以打开 `ribbon.eager-load.enabled=true` 并列出 `ribbon.eager-load.clients` 预热。
-- Spring Cloud 里 Ribbon 的默认连接超时和读取超时都是 1000 ms，重试默认 `MaxAutoRetries=0`、`MaxAutoRetriesNextServer=1`，也就是最多换一台实例再试一次。
-- `OkToRetryOnAllOperations` 默认为 `false`：GET 请求会在读超时等错误上重试，非 GET 请求只在连接建立失败这类情况下重试。POST 并非绝对不会被重试，非幂等接口要么显式缩小重试范围，要么用业务幂等号兜底。
-- Netflix 已经把 Ribbon 转入维护状态，社区后续的替代方向是 Spring Cloud LoadBalancer；在 Greenwich 版本里 Ribbon 是默认实现，排查问题时先看它实际加载的规则和配置。
-
-## Feign：声明式 HTTP 调用
-
-Feign 把 HTTP 调用写成一个接口：
-
-```java
-@FeignClient(name = "inventory-service",
-             fallbackFactory = InventoryFallbackFactory.class)
-public interface InventoryClient {
-
-    @GetMapping("/stock/{sku}")
-    StockDTO getStock(@PathVariable("sku") String sku);
-
-    @PostMapping("/stock/lock")
-    Result lock(@RequestBody LockRequest request);
-}
-
-@Component
-public class InventoryFallbackFactory implements FallbackFactory<InventoryClient> {
-    @Override
-    public InventoryClient create(Throwable cause) {
-        return new InventoryClient() {
-            // 返回降级结果或抛出可识别的业务异常
-            @Override public StockDTO getStock(String sku) { return StockDTO.unknown(sku); }
-            @Override public Result lock(LockRequest req) { return Result.fail("inventory unavailable"); }
-        };
+@SpringBootApplication
+@EnableFeignClients(clients = CloudProbe.StockClient.class)
+public class CloudProbe {
+    @Bean @LoadBalanced public RestTemplate restTemplate() { return new RestTemplate(); }
+    @FeignClient(name = "inventory-service")
+    public interface StockClient {
+        @GetMapping("/stock") String stock();
+    }
+    public static void main(String[] args) {
+        try (ConfigurableApplicationContext ctx = SpringApplication.run(CloudProbe.class, args)) {
+            RestTemplate rest = ctx.getBean(RestTemplate.class);
+            String[] hosts = {
+                rest.getForObject("http://inventory-service/stock", String.class),
+                rest.getForObject("http://inventory-service/stock", String.class)
+            };
+            Arrays.sort(hosts);
+            if (!Arrays.equals(hosts, new String[]{"A", "B"})) throw new AssertionError(Arrays.toString(hosts));
+            System.out.println("restHosts=" + Arrays.toString(hosts));
+            String reply = ctx.getBean(StockClient.class).stock();
+            if (!"A".equals(reply) && !"B".equals(reply)) throw new AssertionError(reply);
+            System.out.println("feignHealthy=true");
+        }
     }
 }
 ```
 
-启动类加 `@EnableFeignClients`，Feign 为接口生成代理，底层仍通过 Ribbon 做服务发现和负载均衡，走的是 Spring MVC 的注解契约，所以 `@PathVariable`、`@RequestParam`、`@RequestBody` 的含义和 Controller 一致。`@PathVariable` 建议显式写 value，不要依赖编译时保留参数名。使用 `fallback` 或 `fallbackFactory` 需要启用 Hystrix：`feign.hystrix.enabled=true`，这个开关从 Dalston 起默认是关闭的，忘记打开时降级类根本不会被调用。
+```bash
+mkdir -p src/main/resources
+cat > src/main/resources/application.properties <<'PROPS'
+spring.main.web-application-type=none
+spring.main.banner-mode=off
+logging.level.root=OFF
+eureka.client.enabled=false
+ribbon.eureka.enabled=false
+inventory-service.ribbon.listOfServers=127.0.0.1:18081,127.0.0.1:18082
+inventory-service.ribbon.NFLoadBalancerRuleClassName=com.netflix.loadbalancer.RoundRobinRule
+inventory-service.ribbon.ConnectTimeout=500
+inventory-service.ribbon.ReadTimeout=1000
+inventory-service.ribbon.MaxAutoRetries=0
+inventory-service.ribbon.MaxAutoRetriesNextServer=0
+feign.client.config.inventory-service.connectTimeout=500
+feign.client.config.inventory-service.readTimeout=1000
+PROPS
+cat > stub.py <<'PY'
+import signal
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
-排查请求问题时可以打开 Feign 日志，但有三个条件：Feign 默认的 `Logger.Level` 是 `NONE`，要配置成 `BASIC`、`HEADERS` 或 `FULL`；对应接口的 logger 级别必须设为 `DEBUG`，例如 `logging.level.com.example.client.InventoryClient=DEBUG`；属性方式可以写 `feign.client.config.default.loggerLevel: full`。`FULL` 会打印请求体和响应体，流量大时日志量很可观，只在排障时临时开启。
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = self.server.label.encode('ascii')
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, fmt, *args):
+        return
 
-## 超时与重试怎么配
+servers = []
+for port, label in [(18081, 'A'), (18082, 'B')]:
+    server = HTTPServer(('127.0.0.1', port), Handler)
+    server.label = label
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    servers.append(server)
+print('ready', flush=True)
+signal.pause()
+PY
+python3 stub.py > stub.log 2>&1 &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+for i in $(seq 1 50); do
+  grep -q '^ready$' stub.log && break
+  kill -0 "$server_pid"
+  sleep 0.1
+done
+grep -q '^ready$' stub.log
+mvn -q package
+java -jar target/cloud-probe-1.0.jar
+```
 
-超时最容易出问题的地方在于 Feign 和 Ribbon 两套配置容易互相覆盖。Feign 自身的默认 `Request.Options` 是连接 10 秒、读取 60 秒，但在 `LoadBalancerFeignClient` 里默认实例不会主动覆盖 Ribbon 的 1 秒超时；只有显式配置了 `feign.client.config.<name>.connectTimeout` / `readTimeout`，或者向容器注册了自定义的 `Request.Options` Bean 时，Feign 才会把这组超时作为 `configOverride` 传给 Ribbon，导致 Ribbon 侧的超时配置失效。比较稳妥的做法是统一通过 `feign.client.config.<name>.connectTimeout` 和 `readTimeout` 维护，避免两套配置各写各的。Feign 自身的重试器默认不重试，重试主要来自 Ribbon。
+本地测试环境预期输出，客户端实验尚未运行：
 
-如果启用了 Hystrix，其命令超时默认 1000 ms，应当覆盖 Ribbon 的最大尝试时间（连接超时 + 读取超时 + 重试预算），否则内层还在重试，外层已经熔断。没有 Hystrix 时，也要保证网关超时大于服务调用超时。多层超时从外到内递减，顺序别反。
+```text
+restHosts=[A, B]
+feignHealthy=true
+```
 
-注册表缓存也会带来延迟：新扩容的实例要等调用方刷新本地实例列表后才收到流量，压测或扩容前最好提前预热，并确认健康检查通过。Eureka 元数据不适合塞业务动态配置，它的缓存和刷新机制都不适合这个用途。每个调用方都持有一份注册表，服务规模很大时内存和连接数会上升；小规模系统这样比引入集中式代理简单。
+程序将两次 RestTemplate 结果排序后检查，因此不依赖轮询计数器的初始位置。Feign 也实际请求同一服务名，但输出只检查返回来自候选集合。端口冲突或服务启动失败会终止命令，不能把空响应当成可用结果。
 
-注册中心、负载均衡和声明式调用各管一层，每加一层就多一组超时、重试、缓存和降级的取舍。上线前在测试环境把这些边界逐个验证清楚，比在线上升级版本后慢慢试错省事得多。
+静态服务列表实验的验证范围是 Ribbon 选择与 Feign HTTP 调用。Eureka 租约剔除、自我保护、Hystrix 熔断和集群故障感知需要独立环境与用例；注册中心验证应覆盖正常取消、强制退出和客户端断网，并记录各层列表变化时间。
+
+## Feign 代理与超时重试的组合
+
+Feign 为接口创建 HTTP 代理，Spring MVC 契约负责解析映射注解，底层负载均衡客户端再使用 Ribbon。带路径参数的方法应显式指定参数名，避免依赖编译参数。状态码、业务失败码和网络失败需要分别处理，返回字符串成功不代表业务已经完成。
+
+Greenwich 中 Spring Cloud 提供的 Feign 重试器默认不重试，但 Ribbon 仍可能重试。常见默认值是同实例重试零次、换实例重试一次。最大尝试次数按“同实例次数加一”乘以“下一实例次数加一”估算，外层网关或业务重试再叠加，会扩大实际请求量。
+
+`OkToRetryOnAllOperations=false` 不能代替非幂等保护。连接失败和读取失败的处理可能不同，也可能由定制客户端改变；服务端已经写入但响应丢失时，任何重试都可能重复扣减。写接口应使用业务幂等号，并明确在哪一层允许重试。
+
+Feign 的显式连接与读取选项会传给负载均衡客户端，可能覆盖 Ribbon 的选项。实验把两组值设成相同并关闭重试，便于验证基础调用；正式配置应选一个管理入口，再确认实际生效值。不能看到 Ribbon 文件里写了超时，就认定 Feign 使用的是它。
+
+启用 Hystrix 才会使用 Feign 的 fallback 或 fallbackFactory，`feign.hystrix.enabled` 默认关闭。命令超时要覆盖内层尝试预算和额外开销，网关截止时间又要覆盖整个服务调用。预算是上界规划，不是实测延迟；客户端提前返回也不保证服务端工作已经停止。
+
+## 故障定位与回滚边界
+
+失败时先打印所选实例、服务列表和异常类型，判断发生在发现、连接、读取还是解码。Feign 日志需要接口 logger 为 DEBUG，并配置相应 Logger.Level；FULL 会包含报文和敏感信息，只适合受控排查，日志量也需要上限。
+
+服务端下线前先停止接收新业务，主动取消注册并等待消费者感知，同时允许旧连接排空。仅删除注册记录不会中断已经开始的请求；仅停掉进程又会让缓存消费者继续碰到旧地址。请求幂等和有限重试是下线期间必要的失败边界。
+
+回滚重试或超时配置时，检查调用方实例是否真的重启并加载旧值，同时检查网关和下游配置。只改一层可能留下相反的预算，造成内层仍在处理、外层已经返回降级结果。恢复后用固定服务列表验证调用，再观察真实注册表，避免把基础 HTTP 问题带进服务发现排查。
+
+固定服务列表适合隔离发现问题，不宜长期作为生产旁路。使用哪一种列表来源应在诊断时明确记录，否则恢复注册客户端后仍可能沿用静态地址，扩缩容和下线都不会同步。切回动态发现时清理静态配置，重新建立客户端上下文，并验证新旧实例的实际请求分布。
 
 ## 参考文档
 
@@ -125,4 +204,3 @@ public class InventoryFallbackFactory implements FallbackFactory<InventoryClient
 - [Spring Cloud Netflix — Client Side Load Balancer: Ribbon](https://cloud.spring.io/spring-cloud-netflix/multi/multi_spring-cloud-ribbon.html)
 - [Spring Cloud OpenFeign 2.1.x Reference](https://cloud.spring.io/spring-cloud-openfeign/2.1.x/single/spring-cloud-openfeign.html)
 - [Part 1: Creating microservice using Spring Cloud, Eureka and Zuul](https://piotrminkowski.com/2017/02/05/part-1-creating-microservice-using-spring-cloud-eureka-and-zuul/)
-- [Using Netflix OSS + Spring Cloud Netflix: Part 1](https://dzone.com/articles/example-of-using-netflix-oss-spring-cloud-netflix)

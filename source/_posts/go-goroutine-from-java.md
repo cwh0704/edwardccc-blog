@@ -42,19 +42,22 @@ Java 里写同步阻塞 Socket，一个连接就会卡住一整条内核线程�
 
 Goroutine 之间通信常用 Channel，底层结构体 `hchan` 内部用一把 `mutex` 保护循环数组与两个双向等待队列：
 
-```text
-                +------------------- hchan -------------------+
-                |  lock (mutex)   closed (uint32)             |
-                |  qcount / dataqsiz / elemtype               |
-                |  buf --> [ slot0 | slot1 | slot2 | slot3 ]  |
-                |             ^recvx          ^sendx          |
-                |  sendq --> sudog(G3) <-> sudog(G4)          |
-                |  recvq --> sudog(G7)                        |
-                +---------------------------------------------+
-
-   [网络 I/O 阻塞]  G --Read() 无数据--> gopark() --> netpoller (epoll)
-                                                          |
-                    P 本地队列 <-- goready() <-- epoll_wait 就绪事件
+```mermaid
+flowchart TD
+accTitle: Channel 内部结构与网络阻塞唤醒
+  subgraph Channel["hchan：互斥锁保护状态与等待队列"]
+    State["closed、qcount、dataqsiz、elemtype"]
+    Buf["buf 环形槽位：recvx 读取，sendx 写入"]
+    Send["sendq：sudog 发送等待队列"]
+    Recv["recvq：sudog 接收等待队列"]
+    State --- Buf
+    State --- Send
+    State --- Recv
+  end
+  Read["G 调用 Read，暂无数据"] --> Park["gopark：G 进入等待态"]
+  Park --> Poll["netpoller / epoll"]
+  Poll -->|epoll_wait 返回就绪事件| Ready["goready：恢复可运行态"]
+  Ready --> Queue["P 的可运行队列"]
 ```
 
 有缓冲 Channel 在缓冲区未满时，发送方直接把元素拷入 `buf[sendx]` 并递增索引；缓冲区已满或遇到无缓冲 Channel 且 `recvq` 为空时，发送方会把自己封装成 `sudog` 挂入 `sendq` 并调用 `gopark` 让出 M。如果对端已有等待者，运行时会绕过缓冲区直接把数据从发送方栈拷到接收方栈，省去一次内存拷贝。
@@ -162,7 +165,7 @@ func fetchOne(ctx context.Context, client *http.Client, url string) error {
 | 原子操作规范 | `java.util.concurrent.atomic` 明确具备 volatile 语义 | `sync/atomic` 在内存模型文档中未形式化约定，共享复杂状态优先用锁或 Channel |
 | 未捕获异常影响 | 单个线程抛出未捕获异常仅终止该线程 | 任意 Goroutine 触发未恢复 `panic` 会直接终止整个进程 |
 
-理解这张表之后，很多 Go 里的编码习惯就顺理成章了：想通知另一个协程停止，不要立一个普通 `stopped bool` 变量去轮询，而是直接 `close(done)` 或传递 `context.Context`；调用不可信逻辑时，必须在对应 Goroutine 内部用 `defer recover()` 兜底，因为外层协程拦不住子协程里的 `panic`。
+通知另一协程停止时，不使用普通 `stopped bool` 变量轮询，使用 `close(done)` 或传递 `context.Context` 建立同步。调用不可信逻辑时，必须在对应 Goroutine 内部用 `defer recover()` 处理异常，外层协程无法恢复子协程中的 `panic`。
 
 ### 循环变量捕获与数据竞争复现
 
@@ -201,7 +204,7 @@ Goroutine 8 (running) created at:
 FAIL	demo	0.024s
 ```
 
-读这份报告只需要盯三块信息：`Write at` 和 `Previous read at` 标出冲突发生的准确地址与源码行号，`Goroutine X created at` 标出协程是在哪里被 `go` 出去的。只要 `-race` 报出警告，就要老老实实用 `sync.Mutex`、`sync/atomic` 或把共享写入收敛到单个 Channel 消费协程里，绝不能指望“在线上应该撞不上”。
+报告中的 `Write at` 和 `Previous read at` 标出冲突地址与源码行号，`Goroutine X created at` 标出通过 `go` 创建协程的位置。`-race` 报警后，应使用 `sync.Mutex`、`sync/atomic` 或单个 Channel 消费协程保护共享写入，不能以发生概率低为由保留数据竞争。
 
 ### 用 pprof 定位 Goroutine 泄漏
 
@@ -224,9 +227,9 @@ created by demo.fetchWithLeak
 	/workspace/pkg/demo/leak.go:23 +0x5e
 ```
 
-堆栈首行里的 `[chan send, 14 minutes]` 已经把病灶说透了：大批协程在 `leak.go:27` 处卡在向通道发送数据长达 14 分钟，且都由 `leak.go:23` 创建。把该结果通道改为容量为 1 的缓冲通道，或者把发送放进带 `<-ctx.Done()` 的 `select` 分支，泄漏立刻消失。
+堆栈中的 `[chan send, 14 minutes]` 表示协程在 `leak.go:27` 的通道发送上已等待 14 分钟，创建位置为 `leak.go:23`。把该结果通道改为容量为 1 的缓冲通道，或者把发送放进带 `<-ctx.Done()` 的 `select` 分支，泄漏立刻消失。
 
-从 Java 切到 Go 写并发，抓牢三条底线就能避开大部分故障：写下每一个 `go` 语句之前先想清楚它何时退出、由谁回收；所有可能阻塞的 I/O 与 Channel 操作都要能响应 `ctx.Done()`；共享状态统一收敛并用 `go test -race` 兜底验证。不必照搬 Java 的习惯到处用信号量强行限制 Goroutine 总数，只有面对下游连接池或数据库并发上限时，再用固定 Worker 池配合带界队列把并发度稳稳框住。
+从 Java 转到 Go 时，每个 `go` 语句都需明确退出条件与回收责任；可能阻塞的 I/O 和 Channel 操作要能响应 `ctx.Done()`，共享状态用 `go test -race` 检查数据竞争。并发限制对应下游连接池或数据库容量，需要时使用固定 Worker 池与有界队列，不以 Goroutine 总数替代资源预算。
 
 ## 参考文档
 

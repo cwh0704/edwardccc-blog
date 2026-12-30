@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/kylin-precomputation-olap.svg
 ---
 
-同一个多维报表查询，在按需计算的 MPP 引擎上可能要扫几秒到几十秒，而在 Kylin 里常常毫秒级就返回了。原因很直接：Kylin 不扫描明细数据，它在离线构建阶段就把各种维度组合的聚合结果算好了。预计算用空间和构建时间换查询延迟，收益直观，代价也明确，建模之前先把这两头看清楚。
+同一个多维报表查询，在按需计算的 MPP 引擎上可能要扫几秒到几十秒，而在 Kylin 里常常毫秒级就返回了。原因很直接：Kylin 不扫描明细数据，它在离线构建阶段就把各种维度组合的聚合结果算好了。预计算将扫描与聚合移到构建阶段，建模时需同时核算查询延迟、存储增长和构建窗口。
 
 <!-- more -->
 
@@ -31,7 +31,9 @@ Kylin 3.x 把数据模型和 Cube 分成两份元数据。模型定义事实表�
 - 层级维度（Hierarchy）：存在从属关系的维度，如国家、省份、城市，只构建符合层级的维度前缀。
 - 派生维度（Derived）：由事实表外键关联的维表属性推导出来的维度，不需要在主表里冗余存储。
 
-度量的可加性也要在设计时想清楚：SUM、COUNT 可以直接在 cuboid 之间上卷；AVG 需要拆成 SUM 和 COUNT 分别存储再相除；COUNT DISTINCT 最重，Kylin 提供两种实现，一种是用 HyperLogLog 做近似去重（精度/误差率可配，存储较小），另一种是用 Roaring Bitmap 做精确去重，需要借助全局字典把字符串映射成整数，存储和构建成本都更高，但跨 segment 合并能做到精确。确定要精确还是近似，往往比 Cube 本身更影响构建时间。
+度量的可加性也要在设计时想清楚：SUM、COUNT 可以直接在 cuboid 之间上卷；AVG 需要拆成 SUM 和 COUNT 分别存储再相除；COUNT DISTINCT 最重，Kylin 提供两种实现，一种是用 HyperLogLog 做近似去重（精度/误差率可配，存储较小），另一种是用 Roaring Bitmap 做精确去重，需要借助全局字典把字符串映射成整数，存储和构建成本都更高，但跨 segment 合并能做到精确。
+
+确定要精确还是近似，往往比 Cube 本身更影响构建时间。
 
 这段 Cube 描述文件里的简化片段能看出维度、度量、RowKey 列和聚合组的关系：
 
@@ -87,7 +89,9 @@ Kylin 3.x 把数据模型和 Cube 分成两份元数据。模型定义事实表�
 }
 ```
 
-真实的 Cube 描述还包含 `hbase_mapping`、自动合并区间、`isShardBy` 等字段。RowKey 由维度编码拼接而成，每个 cuboid 在 HBase 里的行键大致是“cuboid 标识 + 各维度编码值”，维度列的编码方式（`date`、`integer`、`dict` 等）直接影响扫描范围和存储大小；标记为 `isShardBy` 的维度会参与行键打散，避免构建写入和热点查询集中在少数 HBase Region。RowKey 中靠前的维度应放必选维度和过滤最频繁的维度，这样查询时能用前缀缩小 HBase 扫描范围。
+真实的 Cube 描述还包含 `hbase_mapping`、自动合并区间、`isShardBy` 等字段。RowKey 由维度编码拼接而成，每个 cuboid 在 HBase 里的行键大致是“cuboid 标识 + 各维度编码值”，维度列的编码方式（`date`、`integer`、`dict` 等）直接影响扫描范围和存储大小；标记为 `isShardBy` 的维度会参与行键打散，避免构建写入和热点查询集中在少数 HBase Region。
+
+RowKey 中靠前的维度应放必选维度和过滤最频繁的维度，这样查询时能用前缀缩小 HBase 扫描范围。
 
 查询时 SQL 针对模型中的事实表与维表关联关系编写，例如：
 
@@ -103,21 +107,29 @@ GROUP BY o.order_date, s.city_id;
 
 ## 构建过程与查询路由
 
-构建时 Kylin 从 Hive 抽取事实表和维表数据，维表会生成快照并用映射表关联；随后对维度编码、构建字典（精确去重还需要全局字典），再计算所有需要的 cuboid，输出成 HBase 的 HFile 后 bulk load 到 HBase，这一整套结果对应一个 segment。构建引擎可以是 MapReduce，也可以是 Spark：简单度量（SUM、COUNT、MIN、MAX）用 Spark 更快，带 COUNT DISTINCT、TOP_N 这类复杂度量时 MapReduce 更稳。cuboid 的计算算法分两类，`layer` 是逐层从父 cuboid 聚合子 cuboid，省内存但多轮落盘；`inmem` 把数据载入内存一次算出全部 cuboid，速度快但吃内存。Kylin 默认 `auto`，按维度数阈值选择，维度少时用内存算法，维度多时回退到逐层算法，也可以通过 `kylin.cube.algorithm` 强制指定。
+构建时 Kylin 从 Hive 抽取事实表和维表数据，维表会生成快照并用映射表关联；随后对维度编码、构建字典（精确去重还需要全局字典），再计算所有需要的 cuboid，输出成 HBase 的 HFile 后 bulk load 到 HBase，这一整套结果对应一个 segment。
+
+构建引擎可以是 MapReduce，也可以是 Spark：简单度量（SUM、COUNT、MIN、MAX）用 Spark 更快，带 COUNT DISTINCT、TOP_N 这类复杂度量时 MapReduce 更稳。cuboid 的计算算法分两类，`layer` 是逐层从父 cuboid 聚合子 cuboid，省内存但多轮落盘；`inmem` 把数据载入内存一次算出全部 cuboid，速度快但吃内存。
+
+Kylin 默认 `auto`，按维度数阈值选择，维度少时用内存算法，维度多时回退到逐层算法，也可以通过 `kylin.cube.algorithm` 强制指定。
 
 查询入口通过 JDBC 或 REST 接收 SQL，Query Server 用 Calcite 解析 SQL，根据 FROM 表、过滤列、分组维度和聚合函数匹配可用的 Cube 与 cuboid。查询维度必须被某个 cuboid 的维度集合覆盖；如果选中的 cuboid 维度比查询多，就要在查询时做一次上卷聚合，Kylin 会尽量选择额外维度最少的 cuboid。命中后把维度值按相同编码拼成扫描前缀，向 HBase 发范围扫描，再在内存中完成聚合、排序和分页。
 
-如果 SQL 找不到任何匹配的 Cube，默认会直接报错；Kylin 支持配置查询下推（Query Pushdown），在 `kylin.properties` 里配置 `kylin.query.pushdown.runner-class-name` 和 Hive/Spark SQL 的 JDBC 连接后，未命中 Cube 的查询可以转交给备份引擎执行。下推是兜底手段，延迟会回到秒级甚至更慢，不能把它当作预计算链路的一部分。监控查询命中了哪个 Cube、哪个 cuboid，以及下推比例，是发现模型漏配维度的有效办法。
+如果 SQL 找不到任何匹配的 Cube，默认会直接报错；Kylin 支持配置查询下推（Query Pushdown），在 `kylin.properties` 里配置 `kylin.query.pushdown.runner-class-name` 和 Hive/Spark SQL 的 JDBC 连接后，未命中 Cube 的查询可以转交给备份引擎执行。下推是兜底手段，延迟会回到秒级甚至更慢，不能把它当作预计算链路的一部分。
+
+监控查询命中了哪个 Cube、哪个 cuboid，以及下推比例，是发现模型漏配维度的有效办法。
 
 ## 增量构建与数据新鲜度
 
-按天分区的表通常使用增量构建：每天只构建新增日期范围的 segment，再按自动合并策略把小 segment 合成中等、大的 segment，避免 segment 太多拖慢查询规划。自动合并、`volatile_range`（最近几天不参与合并）和 `retention_range`（只保留最近多少天）都在 Cube 级别配置。历史数据修正或维表数据变更时，需要按时间范围重新构建或刷新对应 segment；由于维表是在构建时做快照的，维表字段更新后，旧 segment 里仍是旧值，必须刷新对应时间范围才能看到新维度值。
+按天分区的表通常使用增量构建：每天只构建新增日期范围的 segment，再按自动合并策略把小 segment 合成中等、大的 segment，避免 segment 太多拖慢查询规划。自动合并、`volatile_range`（最近几天不参与合并）和 `retention_range`（只保留最近多少天）都在 Cube 级别配置。
+
+历史数据修正或维表数据变更时，需要按时间范围重新构建或刷新对应 segment；由于维表是在构建时做快照的，维表字段更新后，旧 segment 里仍是旧值，必须刷新对应时间范围才能看到新维度值。
 
 数据延迟取决于构建调度：凌晨跑完离线任务才能构建当天的 segment，报表上午才能看到昨天的数据。Kylin 3.x 提供过基于 Kafka 的实时 OLAP 方案，由 Streaming Receiver 在内存里构建 cuboid、定期上传并落成 segment，查询时把实时部分与 HBase 历史部分合并；但这条链路要额外部署 Receiver、Coordinator 等组件，运维复杂度高，主流用法仍然是离线 T+1 或小时级。
 
 ## 维度膨胀与维护成本
 
-维度一多，cuboid 数量按指数增长，构建时间和 HBase 存储都会失控。建模时区分高频和低频查询维度，用聚合组隔离，善用必选、联合、层级维度；不要把所有维表字段都做成维度。
+维度增加会使 cuboid 数量按指数增长，扩大构建时间与 HBase 存储需求。建模时按高频、低频查询划分聚合组，并用必选、联合和层级维度裁剪组合，避免将所有维表字段都纳入维度。
 
 用户 ID、订单号这类高基数列作为维度，会让 cuboid 行数接近明细行数，失去预计算的意义，通常把它们做成去重度量，不放进维度。
 
@@ -131,7 +143,7 @@ GROUP BY o.order_date, s.city_id;
 
 ClickHouse、Presto 这类引擎近年来发展很快，按需计算、灵活支持临时 SQL、数据延迟低，配合物化视图和预聚合也能做高性能报表，但高并发扫描受集群资源约束，临时查询和重度报表往往互相影响。Kylin 的优势在于固定查询模式下延迟低、并发高：维度稳定、报表并发多的场景仍然很合适；劣势是灵活性差、运维组件多、数据延迟高、模型变更成本大。
 
-很多场景的实际选择是组合：实时查询和 ad-hoc 分析走 ClickHouse，固定报表和看板走预计算层。选型前先回答三个问题：查询模式是否稳定可枚举，延迟和并发要求有多高，数据能接受多长的延迟。如果报表 SQL 经常临时加维度、业务口径一周改几次，预计算的维护成本可能比收益更高；反之，几百个固定报表同时在线、要求亚秒级响应的场景，预计算的价值就很直接。
+实时查询与 ad-hoc 分析可由 ClickHouse 承接，固定报表与看板由预计算层承接。选型对照查询模式是否稳定可枚举、延迟与并发要求、可接受的数据新鲜度。报表 SQL 频繁新增维度、业务口径一周变更多次时，维护成本可能超过收益；几百个固定报表并发且要求亚秒级响应时，可重点评估预计算对延迟与并发的改善。
 
 ## 参考文档
 

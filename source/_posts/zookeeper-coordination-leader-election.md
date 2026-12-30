@@ -10,96 +10,190 @@ tags:
 cover: /img/covers/zookeeper-coordination-leader-election.svg
 ---
 
-一个定时对账任务部署在两个实例上，同一批数据被结算了两次。代码里写了“只有主节点才执行”的判断，但两个实例各自写了一个本地标记文件，都认为自己是主节点。分布式系统里，“谁是主”不能靠本地状态，需要一个所有节点都看得到、并且能感知对方存活的协调服务。ZooKeeper 就是这类场景里最常用的组件之一。
+定时任务部署两个实例后，各自保存一个本地主标记，仍可能同时处理同一批数据。ZooKeeper 可以通过共享候选节点决定谁执行，但“节点被删除”不等于“旧进程停止”。协调状态、会话状态与业务写入需要分开设计，选主只解决其中一层。
 
 <!-- more -->
 
-## 数据模型与节点类型
+## znode 与会话的数据模型
 
-ZooKeeper 在内存中维护一棵类似文件系统的树，每个节点叫 znode，用斜杠路径标识，例如 `/services/order/instance-0001`。每个 znode 能存少量数据和小批子节点，数据上限由 `jute.maxbuffer` 控制，默认约 1 MB，实际使用时建议只存几 KB 的配置或状态信息，否则读写和主从同步都会变慢。每个节点的 stat 元数据包含事务 zxid、数据版本 `version`、子节点版本 `cversion`、ACL 版本 `aversion`、时间戳以及 `ephemeralOwner` 等字段。客户端可以带版本号做条件更新，避免并发写覆盖。
+ZooKeeper 保存一棵路径树，每个 znode 包含少量数据、子节点和状态元数据。数据版本、子节点版本、创建和修改事务号可以用于检测并发变化。带版本写入或删除可以防止覆盖已经变化的状态，但版本属于具体节点，不应当作所有资源共享的业务版本。
 
-节点按生命周期分持久和临时：持久节点需要显式删除；临时节点绑定客户端会话，会话失效后由服务端自动删除，而且临时节点下面不能再创建子节点。再叠加创建顺序，就有四种组合，其中**临时顺序节点**是选主和分布式锁的基础：服务端会在路径前缀后追加一个 10 位单调递增序号，例如 `/election/candidate-0000000003`。ZooKeeper 3.5 还引入了容器节点和 TTL 节点，主要用于清理命名空间，和选主关系不大。
+数据和协议报文受大小限制，默认限制约一兆字节。协调数据应控制在小规模，放地址、角色或版本即可。把业务结果、大列表和消息正文写进去，会增加内存、网络复制和日志落盘负担，也让关键协调请求受到大请求拖累。
 
-## ZAB 协议与选主流程
+| 节点类型 | 生命周期 | 常见用途 |
+| --- | --- | --- |
+| 持久节点 | 显式删除前存在 | 命名空间与配置 |
+| 临时节点 | 绑定会话，过期后删除 | 成员存活状态 |
+| 持久顺序节点 | 持久且带序号 | 有明确清理策略的队列记录 |
+| 临时顺序节点 | 会话与序号组合 | 排队锁和业务选主 |
 
-ZooKeeper 的写请求全部交给 leader。leader 把事务包装成提案发给 follower，超过半数节点确认落盘后提交，再通知客户端结果；这套原子广播协议叫 ZAB（ZooKeeper Atomic Broadcast）。每次写操作都有一个全局递增的 64 位事务 ID，即 zxid：高 32 位是 epoch（leader 任期），低 32 位是任期内的计数器。每次选主产生新 leader 后 epoch 递增，旧 leader 恢复后携带旧 epoch 的提案会被拒绝，从而避免脑裂期间出现双主写入。
+临时节点不能创建子节点，父路径应为持久节点。短暂连接断开不会立刻清理临时节点，会话仍可在超时内恢复。会话过期后才失去旧临时节点，客户端重建连接时不能继续使用原路径宣称持有身份。
 
-集群启动或 leader 失联时进入选主，默认使用 Fast Leader Election。每个节点先投自己，投票信息包含 `(logicClock, epoch, lastZxid, myid)`。节点互相交换选票时按“任期新、zxid 大、myid 大”的优先级比较：优先选数据最新的节点，避免选出的 leader 缺少已提交事务；条件都相同时再按配置 id 决胜。获得超过半数票的节点成为 leader，其余节点成为 follower 或 observer；observer 不参与投票但能分担读请求。新 leader 还要和 follower 做数据同步，把落后的副本追上。
+顺序节点在父路径下追加固定宽度序号，排序可比较同一命名空间中的先后。父路径重建会改变序号生命周期，序号也有范围边界；不能假定它是跨集群、跨重建永久递增的业务令牌。协调路径应有明确的创建、权限和迁移规则。
 
-集群节点数选奇数即可：3 台容忍 1 台故障，5 台容忍 2 台；2 台的容错能力和 1 台一样，却更容易出现过半判断的麻烦。它的定位是 CP 系统：网络分区时少数派那一侧无法完成写和选主，对外不可用。它适合存配置、选主、元数据这类“少而关键”的状态，不适合当高吞吐注册中心或消息存储。
+## ZAB 与两种不同的选主
 
-## Watcher：一次性通知与羊群效应
+ZooKeeper 集群的 leader 负责协调写提案，达到法定数量确认后提交。事务号 zxid 的高位包含任期，低位包含任期内计数。新 leader 在恢复阶段与副本同步，旧任期不能继续独立取得合法的多数派提交，这保护了协调数据的写入顺序。
 
-客户端可以在 `getData`、`getChildren`、`exists` 上注册 watcher，节点变化时服务端推送事件。watcher 有三个特性：
+集群 leader 的选择考虑候选任期、最后事务进度与节点标识，选举轮次用于排除旧轮次消息。三台投票节点容忍一台故障，五台容忍两台；多数派丢失时不能继续正常提交写入。observer 可分担读取，但不增加投票容错数量。
 
-- 一次性的：触发一次后自动移除，想继续监听必须在回调里重新注册。
-- 只通知“变了”，不携带新值，回调里需要重新读取数据。
-- 事件按顺序投递，客户端会先看到 watch 事件再读到新数据，但两次读取之间节点可能又变了，不要把 watcher 当成完整的状态流。
+业务候选者的选主不是这次集群选举。多个应用实例仍通过正常客户端请求创建节点，比较最小序号。ZooKeeper leader 更换只改变集群内部协调者，不能据此直接宣布某个业务实例成为主；应用必须检查自己的候选状态。
 
-另外，短暂断连且在 `sessionTimeout` 内重连后，客户端会自动重注册 watch（但 `exists` 监听的节点若在断连期间创建又删除，该事件仍可能丢失）；发生 `SessionExpired` 后，旧会话的 watch 永久失效且不自动恢复，必须重建客户端并重新拉取状态，因此关键逻辑不能只靠 watcher。
+读取可以来自连接的副本，跨客户端观察存在传播差异，不能把所有普通读都当成全局最新快照。需要最新协调状态时，应使用相应的同步或版本协议。读到一个候选节点存在，也不能保证读之后它仍有效，更不能保证外部数据库认可这个身份。
 
-如果几百个实例同时 watch 同一个节点，节点一变化，所有实例被一起唤醒去查询和抢锁，这就是羊群效应（herd effect）。选主场景的解决办法是不 watch 公共节点，而是只 watch 排在自己前面的那个候选节点。
+## Watcher 与监听前驱的竞态
 
-## 用临时顺序节点实现选主
+### 通知只代表需要重读
 
-思路很直接：所有候选者往 `/election` 下创建临时顺序节点，取子节点列表排序；序号最小的是 leader；其余人只监听排在自己前面那个节点的删除事件，前驱消失后重新检查自己是否最小。这样第一个节点消失时只唤醒下一个候选人。
+3.4 的 watcher 是一次性通知，触发后要重新读取并注册。事件不带完整新值，多次变化可能只促成一次后续状态读取；它适合提醒检查状态，不适合保存完整的修改历史。回调执行长业务会阻塞其他事件，影响会话判断与选主响应。
+
+断连后恢复时，客户端会重注册有效会话的监听，但节点在断连期间创建又删除的存在性事件仍可能错过。会话过期后旧监听不再恢复。重连逻辑应重新拉取当前状态并重新决定角色，不能仅依赖“之前已经装过监听”。
+
+所有候选都监听最小节点，会在删除时一起醒来并争抢，形成羊群效应。每个候选只监听前驱，删除最小节点时主要唤醒后继。收到通知仍要重新列出候选并排序，因为通知与执行之间还可能发生更多变化。
+
+读取列表后、注册前驱监听前，前驱可能已经删除。存在性调用返回空时，应立即重查，而非等待删除回调。自己不在候选列表时应退出本轮竞争，不能继续用旧序号比较；共享父路径还应过滤非候选节点，避免辅助数据参与排序。
+
+## 单服务实验验证候选交接
+
+### 完整输入与断言
+
+实验使用 ZooKeeper 3.4.13、JDK 8 和 Maven，两个独立客户端会话创建临时顺序节点。先验证第一候选领先，再关闭其会话，检查第二候选收到前驱删除并成为最小节点。仅开放回环地址，开放 ACL 只用于这个独立实验。
+
+依赖保存为 `pom.xml`，程序保存为 `src/main/java/ElectionProbe.java`。
+
+```xml
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>demo</groupId><artifactId>election-probe</artifactId><version>1.0</version>
+  <properties><maven.compiler.source>1.8</maven.compiler.source><maven.compiler.target>1.8</maven.compiler.target></properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.apache.zookeeper</groupId><artifactId>zookeeper</artifactId><version>3.4.13</version>
+      <exclusions><exclusion><groupId>org.slf4j</groupId><artifactId>slf4j-log4j12</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-simple</artifactId><version>1.7.25</version></dependency>
+  </dependencies>
+  <build><plugins>
+    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-dependency-plugin</artifactId><version>2.10</version></plugin>
+  </plugins></build>
+</project>
+```
 
 ```java
-public void joinElection() throws Exception {
-    // 父路径 /election 需提前创建
-    String path = zk.create("/election/candidate-", localId.getBytes(),
-            ZooDefs.Ids.OPEN_ACL_UNSAFE, CreateMode.EPHEMERAL_SEQUENTIAL);
-    String me = path.substring(path.lastIndexOf('/') + 1);
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.apache.zookeeper.CreateMode;
+import org.apache.zookeeper.Watcher;
+import org.apache.zookeeper.ZooDefs;
+import org.apache.zookeeper.ZooKeeper;
+import org.apache.zookeeper.data.Stat;
 
-    while (true) {
-        List<String> children = zk.getChildren("/election", false);
-        Collections.sort(children); // 固定 10 位序号，字典序即数字序
-        int index = children.indexOf(me);
-        if (index < 0) {
-            throw new IllegalStateException("临时节点已消失，会话可能过期");
-        }
-        if (index == 0) {
-            onBecomeLeader();
-            return;
-        }
-        CountDownLatch latch = new CountDownLatch(1);
-        AtomicBoolean expired = new AtomicBoolean(false);
-        String prev = "/election/" + children.get(index - 1);
-        Stat stat = zk.exists(prev, e -> {
-            if (e.getState() == Watcher.Event.KeeperState.Expired) {
-                expired.set(true);
-                latch.countDown();
-            } else if (e.getType() == Watcher.Event.EventType.NodeDeleted
-                    || e.getState() == Watcher.Event.KeeperState.Disconnected) {
-                latch.countDown();
-            }
+public class ElectionProbe {
+    private static final String ROOT = "/election-lab";
+    private static ZooKeeper connect() throws Exception {
+        CountDownLatch ready = new CountDownLatch(1);
+        ZooKeeper zk = new ZooKeeper("127.0.0.1:2182", 6000, event -> {
+            if (event.getState() == Watcher.Event.KeeperState.SyncConnected) ready.countDown();
         });
-        if (stat == null) continue; // 前驱已删除，立即重查
-        latch.await();
-        if (expired.get()) throw new IllegalStateException("会话已过期");
+        if (!ready.await(10, TimeUnit.SECONDS)) {
+            zk.close();
+            throw new IllegalStateException("connect timeout");
+        }
+        return zk;
+    }
+    private static boolean leader(ZooKeeper zk, String path) throws Exception {
+        List<String> children = zk.getChildren(ROOT, false);
+        Collections.sort(children);
+        String mine = path.substring(path.lastIndexOf('/') + 1);
+        if (!children.contains(mine)) throw new IllegalStateException("candidate lost");
+        return children.get(0).equals(mine);
+    }
+    public static void main(String[] args) throws Exception {
+        ZooKeeper a = connect();
+        ZooKeeper b = null;
+        try {
+            b = connect();
+            a.create(ROOT, new byte[0], ZooDefs.Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
+            String first = a.create(ROOT + "/candidate-", new byte[0],
+                    ZooDefs.Ids.OPEN_ACL_UNSAFE, CreateMode.EPHEMERAL_SEQUENTIAL);
+            String second = b.create(ROOT + "/candidate-", new byte[0],
+                    ZooDefs.Ids.OPEN_ACL_UNSAFE, CreateMode.EPHEMERAL_SEQUENTIAL);
+            boolean aLeader = leader(a, first);
+            boolean bLeader = leader(b, second);
+            if (!aLeader || bLeader) throw new AssertionError("initial leader");
+            System.out.println("aLeader=" + aLeader + " bLeader=" + bLeader);
+            Stat own = b.exists(second, false);
+            if (own == null || own.getEphemeralOwner() == 0) throw new AssertionError("not ephemeral");
+            System.out.println("ephemeral=true");
+            CountDownLatch changed = new CountDownLatch(1);
+            Stat previous = b.exists(first, event -> {
+                if (event.getType() == Watcher.Event.EventType.NodeDeleted) changed.countDown();
+            });
+            if (previous == null) changed.countDown();
+            a.close();
+            a = null;
+            boolean deleted = changed.await(10, TimeUnit.SECONDS);
+            if (!deleted || !leader(b, second)) throw new AssertionError("handoff failed");
+            System.out.println("predecessorDeleted=true bLeader=true");
+            b.delete(second, -1);
+            b.delete(ROOT, -1);
+        } finally {
+            if (a != null) a.close();
+            if (b != null) b.close();
+        }
     }
 }
 ```
 
-这段代码省略了会话过期重连和异常处理，重点在“临时顺序节点 + 比较序号 + 监听前驱”。线上通常直接用 Curator 的 `LeaderSelector` 或 `InterProcessMutex`，它们处理了重连、重入、锁释放和回调重试。理解底层原理，才能看懂这些封装到底在兜什么底。
-
-验证时可以用 `zkCli` 看节点列表和 stat，确认顺序号以及临时节点的 `ephemeralOwner` 是否非零：
-
 ```bash
-zkCli.sh -server 127.0.0.1:2181
-[zk: 127.0.0.1:2181(CONNECTED) 0] ls /election
-[candidate-0000000001, candidate-0000000002]
-[zk: 127.0.0.1:2181(CONNECTED) 1] stat /election/candidate-0000000001
-# ephemeralOwner = 0x... 非 0 表示临时节点
+set -eu
+mvn -q package dependency:copy-dependencies
+data_dir=$(mktemp -d "$PWD/zk-data.XXXXXX")
+printf '%s\n' 'tickTime=2000' "dataDir=$data_dir" 'clientPort=2182' \
+  'clientPortAddress=127.0.0.1' 'maxClientCnxns=20' > "$data_dir/zoo.cfg"
+java -Dorg.slf4j.simpleLogger.defaultLogLevel=warn \
+  -cp 'target/classes:target/dependency/*' \
+  org.apache.zookeeper.server.ZooKeeperServerMain "$data_dir/zoo.cfg" \
+  > zk-server.log 2>&1 &
+server_pid=$!
+cleanup() {
+  kill "$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+  rm -rf "$data_dir"
+}
+trap cleanup EXIT
+kill -0 "$server_pid"
+java -Dorg.slf4j.simpleLogger.defaultLogLevel=warn \
+  -cp 'target/classes:target/dependency/*' ElectionProbe
 ```
 
-## 会话过期与双主风险
+本地 JDK 8 容器使用固定版本依赖，直接编译并启动真实的 ZooKeeper 3.4.13 单服务，实际输出为：
 
-最需要警惕的是会话过期不等于进程已经停止。网络抖动时客户端可能连不上 ZooKeeper，`sessionTimeout` 到期后临时节点被删，别的实例选上了新 leader；但老 leader 如果没察觉会话已失效，仍可能继续处理任务，出现双主。业务侧要让 leader 在执行关键操作前检查会话状态，或者用单调递增的 epoch/version 作为 fencing token 传给存储层，让存储层拒绝旧主写入。不能只依赖“我持有锁所以安全”。
+```text
+aLeader=true bLeader=false
+ephemeral=true
+predecessorDeleted=true bLeader=true
+```
 
-`sessionTimeout` 也不能随便调。服务端会把客户端请求的超时限制在 `2 × tickTime` 到 `20 × tickTime` 之间，tickTime 默认 2 秒，也就是 4 到 40 秒之间协商。设得太短，一次 Full GC 或网络抖动就丢掉会话、频繁重选；设得太长，故障感知变慢。一般设几秒到十几秒，并给 GC 停顿留余量。
+实测通过固定版本 jar 直接编译与启动，Maven 打包入口未完成。程序使用新建父路径并在结束时清理，不依赖具体序号文字。单个 ZooKeeper 服务只能验证节点和监听协议，无法验证多数派、ZAB 恢复、跨机网络分区或进程暂停。关闭会话也不等同于模拟会话自然超时，不能把这组结果写成集群容错测试。
 
-ZooKeeper 集群本身也要跨机架部署，监控连接数、延迟、磁盘同步耗时和快照大小；znode 数据过大或 watcher 过多都会拖慢它。把它当成“小而精的协调层”，只放少量关键元数据，就不会拿它去干数据库或注册中心大批量读写的活。
+完整业务选主器还需要在断连与过期时停止工作，并在恢复后重新核对身份。实验只演示有限时间内的两候选交接，没有持续的角色循环，不能直接作为生产选主器复制。等待超时会抛错并关闭客户端，不留下无限阻塞的工作线程。
+
+## 会话丢失、旧主写入与恢复
+
+客户端请求的会话超时会受到服务端上下限约束，常见范围为 tickTime 的二到二十倍。超时太短，GC 和网络抖动会导致频繁交接；太长则延后故障释放。应结合进程停顿和网络分布设置，不以某一次本地响应快慢决定超时。
+
+会话过期在服务端发生，客户端得知可能更晚。旧主暂停后恢复时，新的候选已经成为主，旧线程却仍可能完成数据库写入。每次写前读取节点也存在读取与写入之间的竞态，只检查客户端连接状态无法消除它。
+
+受保护资源应拒绝旧 fencing token，业务批次也要有唯一键或状态版本。取消工作线程只能阻止尚未发送的动作，无法撤销已经进入远程系统的请求。旧主恢复后需要查询业务结果，再决定重试或补偿，不能无条件重跑整个批次。
+
+集群日志盘和快照盘的延迟会影响协调请求，过大的 znode、监听数量和连接数量也会增加压力。部署需要跨故障域保留多数派，监控请求延迟、未完成请求与会话变化。恢复不能通过随意删候选父路径强行重选，这会破坏所有候选身份和令牌顺序。
+
+发布新版选主逻辑时，应先让旧工作排空，再交接候选身份，保留存储端的幂等与令牌校验。回滚也要避免旧版本重新使用已失效身份。协调服务保证共享状态的规则，业务系统仍须明确失败、重放和数据回滚的边界。
 
 ## 参考文档
 
@@ -107,4 +201,4 @@ ZooKeeper 集群本身也要跨机架部署，监控连接数、延迟、磁盘�
 - [ZooKeeper 3.4.13 Programmer's Guide — Watches](https://zookeeper.apache.org/doc/r3.4.13/zookeeperProgrammers.html#sc_zkDataMode_watches)
 - [ZooKeeper 3.4.13 Recipes and Solutions — Leader Election](https://zookeeper.apache.org/doc/r3.4.13/recipes.html#sc_leaderElection)
 - [ZooKeeper 3.4.13 Internals — Atomic Broadcast](https://zookeeper.apache.org/doc/r3.4.13/zookeeperInternals.html#sc_atomicBroadcast)
-- [ZooKeeper in 15 Minutes](https://dzone.com/articles/zookeeper-in-15-minutes)
+- [ZooKeeper: Wait-free Coordination for Internet-scale Systems](https://www.usenix.org/conference/usenix-atc-10/zookeeper-wait-free-coordination-internet-scale-systems)

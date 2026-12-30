@@ -10,86 +10,189 @@ tags:
 cover: /img/covers/spring-aop-transaction-pitfalls.svg
 ---
 
-测试时经常碰到这种情况：一个标了 `@Transactional` 的保存方法抛出了异常，数据库里却已经多了一条记录。代码看起来没问题，多半是事务注解根本没有生效，原因要从 Spring 的代理机制找。
+保存方法标了 `@Transactional`，抛异常后记录却仍然存在。排查需要区分三种情况：调用没经过事务代理、异常没有满足回滚规则、写入根本不属于当前事务。只检查注解和异常日志，容易把三个问题混在一起，甚至用扩大事务范围掩盖真正的调用边界。
 
 <!-- more -->
 
-## 代理机制：拦截器为什么没执行
+## 代理拦截器怎样建立事务
 
-Spring 的声明式事务建立在 AOP 之上。`@Transactional` 本身只是元数据，真正让它生效的是 `TransactionInterceptor`。容器启动时，`@EnableTransactionManagement`（Spring Boot 里由 `TransactionAutoConfiguration` 自动配置，一般不需要手写）会注册事务 Advisor 和一个自动代理创建器。Bean 初始化后，`AbstractAutoProxyCreator` 检查方法上有没有事务属性，有就生成代理对象放进容器。调用方注入到的是这个代理，调用方法时先经过 `TransactionInterceptor`，由它开启事务、执行目标方法、再提交或回滚。
+声明式事务把注解解析为事务属性，再由 `TransactionInterceptor` 执行。容器创建 Bean 后，符合事务 Advisor 的对象被包装成代理。外部调用经过代理时，拦截器选择事务管理器、获取或加入事务，再调用目标方法，最终根据返回和异常决定提交或回滚。
 
-问题就出在这里。类内部 `this.xxx()` 或者直接写方法名调用，`this` 指向目标对象本身，调用不会穿过代理，拦截器没有机会执行。同理，`@PostConstruct` 方法执行时 Bean 还没完成代理包装，也不会有事务。
+类内部的 `this.save()` 直接调用目标对象，不会重新经过代理。即使外层方法已经被代理，自调用也不会应用被调方法独立声明的传播规则。外层没有事务时，内层注解不起作用；外层已有事务时，内层数据库操作可能仍在外层事务中，这两种现象不能混为一谈。
 
-Spring Boot 2.0 起默认把 `spring.aop.proxy-target-class` 设为 `true`，统一使用 CGLIB 代理：生成目标类的子类并覆盖方法，在覆盖方法里织入拦截逻辑。这让没有接口的类也能被代理，但也带来限制：`final` 类不能被继承，`final`、`static`、`private` 方法不能被覆盖，标了注解也不会生效；接口上的注解在 CGLIB 模式下也不是万无一失，最好把注解写在实现类的方法上。JDK 动态代理则只代理接口中声明的方法。
+Spring Boot 2.0 默认采用基于类的代理，没有接口也可被代理。基于类的代理需要继承目标类，不能拦截无法覆盖的方法；JDK 代理则通过接口暴露调用。给方法加 `final`、在初始化回调中自调用，或者自己通过 `new` 创建对象，都会改变预期的拦截路径。
 
-## 注解不生效的几种情况
+把事务方法拆到独立 Bean，让调用跨过代理边界，通常比注入自身代理更容易验证。通过 `AopContext` 获取代理需要额外配置，还把业务代码绑定到 AOP。若本来就是一个明确的程序化事务边界，也可以使用 `TransactionTemplate`，但仍需使用管理实际数据源的事务管理器。
 
-平时碰到的问题大致有这几类：
+## 失效与提交需要分开判断
 
-1. **自调用**：同类里 `this.method()` 或直接调方法名。把被调方法拆到另一个 Bean，或者注入自身代理、使用 `AopContext.currentProxy()`（需要 `@EnableAspectJAutoProxy(exposeProxy = true)`）。后两种会让代码和 Spring 耦合，拆服务更干净。
-2. **非 public 方法**：Spring 中，事务属性解析默认只看 `public` 方法，`protected`、包可见、`private` 上的 `@Transactional` 会被直接忽略，启动时也不会报错。CGLIB 虽然能继承 `protected` 方法，但注解不会被解析，不要依赖这种未定义行为。
-3. **异常被吞**：方法里 `try/catch` 后没有继续抛出，拦截器看到正常返回，事务提交。
-4. **回滚规则不对**：默认只对 `RuntimeException` 和 `Error` 回滚，受检异常（比如 `IOException`、自定义 `Exception`）不会触发回滚，需要 `rollbackFor = Exception.class`。
-5. **传播行为理解错**：`REQUIRES_NEW` 会挂起外层事务、另开一个连接；如果外层已经锁住某行，内层又去更新同一行，就会自己等自己直到锁超时。
-6. **多数据源下用错事务管理器**：`@Transactional` 默认按类型查找唯一的事务管理器，有多个数据源又没有通过 `transactionManager` 属性（或在默认 `PlatformTransactionManager` 的 `@Bean` 定义上标注 `@Primary`）指定时，可能连事务管理器都没绑定上。
-7. **跨线程调用**：事务上下文挂在 `ThreadLocal`（`TransactionSynchronizationManager`）上，`@Async`、线程池或手工 `new Thread` 里执行的方法不会继承外层事务。
-8. **存储引擎不支持事务**：表是 MyISAM 或者走的是非事务表，注解再正确也回滚不了。现在少见，接手老库时仍然会遇到。
+| 场景 | 事务是否可能存在 | 检查方式 |
+| --- | --- | --- |
+| 同类自调用 | 取决于外层，内层属性不被拦截 | 当前线程事务状态、代理入口 |
+| 非 public 方法 | Spring 5.0 默认注解解析不支持 | 方法可见性与外部调用路径 |
+| 受检异常 | 事务存在，默认可能提交 | rollbackFor 与实际异常类型 |
+| 捕获异常后正常返回 | 可能提交，也可能已有回滚标记 | 是否跨过另一个事务代理 |
+| 多数据源或异步线程 | 可能绑定了另一份资源 | 管理器、连接与线程关联 |
 
-一段典型的自调用代码：
+默认回滚规则针对 RuntimeException 和 Error。受检异常即使被调用方看到，也不自动意味着回滚；`rollbackFor = Exception.class` 可以覆盖受检异常，但不应为了统一写法把异常分类和补偿策略全部抹平。实际传播出去的异常类型才决定拦截器采用哪条规则。
+
+目标方法内部捕获异常后返回，拦截器可能正常提交。另一个参与同一事务的 Bean 已经抛异常并被自己的拦截器标记回滚时，外层再捕获也不会消除标记。观察到“捕获后还是回滚”，需要找到最早设置回滚标记的代理调用。
+
+多个事务管理器需要明确选择名称，并检查 JDBC 操作是否使用同一个数据源。事务管理器管住数据源甲，Mapper 却访问数据源乙，注解可以正常执行而写入仍不受它控制。原生连接若绕过 Spring 资源获取方式，也可能不参与线程绑定的事务。
+
+## 用真实数据库操作复现四条路径
+
+### 依赖与完整程序
+
+实验使用 JDK 8、Spring Framework 5.0.8 和 H2 1.4.197。保存依赖为 `pom.xml`，程序为 `src/main/java/TxProbe.java`。H2 是本地内存数据库，只验证代理与回滚语义，不验证 MySQL 锁等待和连接池容量。
+
+```xml
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>demo</groupId><artifactId>tx-probe</artifactId><version>1.0</version>
+  <properties>
+    <maven.compiler.source>1.8</maven.compiler.source>
+    <maven.compiler.target>1.8</maven.compiler.target>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-context</artifactId><version>5.0.8.RELEASE</version></dependency>
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-jdbc</artifactId><version>5.0.8.RELEASE</version></dependency>
+    <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><version>1.4.197</version></dependency>
+  </dependencies>
+  <build><plugins>
+    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-dependency-plugin</artifactId><version>2.10</version></plugin>
+  </plugins></build>
+</project>
+```
 
 ```java
-@Service
-public class RefundService {
+import java.io.IOException;
+import javax.sql.DataSource;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-    @Resource
-    private RefundMapper refundMapper;
-
-    public void refund(RefundRequest req) {
-        // this 是目标对象，不是代理，saveRefund 上的 @Transactional 不会生效
-        this.saveRefund(req);
+@Configuration
+@EnableTransactionManagement(proxyTargetClass = true)
+public class TxProbe {
+    @Bean public DataSource dataSource() {
+        return new DriverManagerDataSource("jdbc:h2:mem:tx;DB_CLOSE_DELAY=-1", "sa", "");
     }
+    @Bean public JdbcTemplate jdbc(DataSource ds) { return new JdbcTemplate(ds); }
+    @Bean public DataSourceTransactionManager transactionManager(DataSource ds) {
+        return new DataSourceTransactionManager(ds);
+    }
+    @Bean public Writer writer(JdbcTemplate jdbc) { return new Writer(jdbc); }
 
-    @Transactional(rollbackFor = Exception.class)
-    public void saveRefund(RefundRequest req) {
-        refundMapper.insert(req.toRecord());
-        throw new IllegalStateException("模拟后续失败");
+    public static class Writer {
+        private final JdbcTemplate jdbc;
+        public Writer(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+        public void self() { save(1); }
+        @Transactional public void save(int id) {
+            write(id);
+            throw new IllegalStateException("stop");
+        }
+        @Transactional public void checked() throws IOException {
+            write(3);
+            throw new IOException("stop");
+        }
+        @Transactional(rollbackFor = Exception.class)
+        public void checkedRollback() throws IOException {
+            write(4);
+            throw new IOException("stop");
+        }
+        private void write(int id) {
+            System.out.println("id=" + id + " active="
+                    + TransactionSynchronizationManager.isActualTransactionActive());
+            jdbc.update("insert into entry(id) values (?)", id);
+        }
+    }
+    private static void check(JdbcTemplate jdbc, String label, int expected) {
+        int rows = jdbc.queryForObject("select count(*) from entry", Integer.class);
+        if (rows != expected) throw new AssertionError(label + " rows=" + rows);
+        System.out.println(label + " rows=" + rows);
+        jdbc.update("delete from entry");
+    }
+    public static void main(String[] args) throws Exception {
+        try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext(TxProbe.class)) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            jdbc.execute("create table entry(id int primary key)");
+            Writer writer = ctx.getBean(Writer.class);
+            try { writer.self(); } catch (IllegalStateException expected) { }
+            check(jdbc, "self", 1);
+            try { writer.save(2); } catch (IllegalStateException expected) { }
+            check(jdbc, "proxy", 0);
+            try { writer.checked(); } catch (IOException expected) { }
+            check(jdbc, "checked", 1);
+            try { writer.checkedRollback(); } catch (IOException expected) { }
+            check(jdbc, "checkedRollback", 0);
+        }
     }
 }
 ```
 
-把带事务的方法拆到另一个 Bean 后，注入进来的对象是代理，调用才会进入事务拦截器：
-
-```java
-@Service
-public class RefundRecordService {
-
-    @Resource
-    private RefundMapper refundMapper;
-
-    @Transactional(rollbackFor = Exception.class)
-    public void saveRefund(RefundRequest req) {
-        refundMapper.insert(req.toRecord());
-    }
-}
+```bash
+mvn -q package dependency:copy-dependencies
+java -cp 'target/classes:target/dependency/*' TxProbe
 ```
 
-## REQUIRED 与 REQUIRES_NEW 的区别
+本地 JDK 8 容器下载固定版本依赖后，直接编译同一程序，四个断言均执行通过。Maven 打包因仓库访问未完成，实际程序标准输出为：
 
-默认传播行为是 `Propagation.REQUIRED`：当前有事务就加入，没有就新建。加入同一个事务意味着内外层共享一个回滚标记，内层抛异常被外层 `catch` 住也没用：事务已经被标记为 rollback-only，外层提交时会抛出 `UnexpectedRollbackException`，日志里的信息是 "Transaction rolled back because it has been marked as rollback-only"。第一次遇到的人往往觉得奇怪，明明异常已经捕获了。要么让内层异常继续向上传播，要么把内层改成 `REQUIRES_NEW`。
+```text
+id=1 active=false
+self rows=1
+id=2 active=true
+proxy rows=0
+id=3 active=true
+checked rows=1
+id=4 active=true
+checkedRollback rows=0
+```
 
-`REQUIRES_NEW` 的代价是占用第二个数据库连接，并且内外层没有原子性。连接池不大、外层事务又持有行锁时，嵌套 `REQUIRES_NEW` 很容易把连接池耗尽，表现出来是请求全部卡在获取连接上，同时 MySQL 侧能看到大量锁等待。还有 `NESTED`，基于 savepoint 实现部分回滚，适合“主流程成功即可、子步骤失败只回滚自己”的场景；它要求底层驱动和存储支持 savepoint，回滚语义和新建事务也不同。
+这里同时检查事务状态和最终记录数。单独打印事务存在，只能证明当前线程绑定了事务，无法证明某个写入已加入；单独看到零记录，也可能是 SQL 没执行。更换数据源或代理配置后，应重跑四条路径，保留失败断言，避免测试只检查“抛出了异常”。
 
-`@Transactional(readOnly = true)` 主要是给驱动、连接池和 ORM 的优化提示，比如 Hibernate 可以跳过脏检查、某些驱动可走只读路由，但它不是权限控制，也不保证数据库真的拒绝写入。
+### 验证事务参与，避免测试假通过
 
-## 怎么确认事务真的生效
+自调用那次插入通过自动提交连接完成，后续抛异常时已经没有可回滚的本地事务。经过代理时，事务管理器把同一数据源的连接绑定到线程，JDBC 操作复用它，异常才会撤销插入。两条路径的区别发生在连接获取边界，不是异常是否足够严重。
 
-不要只盯着注解看。常用的验证办法有几种：
+测试方法自己带事务时，自调用可能借用测试事务，最终又被测试框架回滚，掩盖业务入口的缺陷。应当让测试从无事务的入口调用实际代理，并在调用结束后重新查询数据库。需要覆盖提交行为的用例，不能只依赖测试结束时的统一回滚。
 
-- 打开事务拦截器日志：`logging.level.org.springframework.transaction.interceptor=TRACE`，走代理的调用会打印 `Getting transaction for [com.example.RefundRecordService.saveRefund]`；如果这行日志不出现，说明调用绕过了代理。
-- 在方法里打印 `TransactionSynchronizationManager.isActualTransactionActive()` 和 `getCurrentTransactionName()`，确认当前线程上确实绑定了事务。
-- 用 `TransactionTemplate` 在测试里执行一段会抛异常的写入，确认事务管理器和数据源配置正确，再排查业务代码。
+测试只查到没有记录，也可能因为连接了不同数据库、清理提前发生，或写入语句根本没走到。记录实际写入点，使用独立业务键，并把成功提交用例与失败回滚用例放在一起。异步写入还应等待明确完成信号，不能在任务尚未执行时断言记录数为零。
 
-事务边界也要想清楚：事务只覆盖一次数据库连接上的本地操作，发 MQ 消息、调远程接口、写 Redis 都不在事务里。数据库回滚了，消息可能已经发出去了。这类跨系统一致性要靠本地消息表、重试、补偿或对账来解决，多标一个注解解决不了。
+方法级事务属性可以覆盖类级默认属性，但自调用时被调方法的属性没有新的拦截机会。把事务从方法挪到类上不能修复同类绕过代理的问题，还可能把原本无关的公开方法纳入事务，延长锁与连接的占用时间。
+
+注解放在实现类的公开方法上，更容易在不同代理方式下保持一致。改变为接口代理后，调用者应按接口使用 Bean；按具体实现类型查找可能失败。代理类型变化也要覆盖启动与注入测试，不能只检查数据库结果。
+
+事务超时也不是整个方法的硬截止时间，具体资源需要支持并应用超时。线程仍可能继续做计算或远程调用，数据库操作失败后不能在同一已回滚事务里盲目重试。重试应从清晰的新事务边界开始，并重新核对业务是否已经部分生效。
+
+数据库回滚失败、连接中断或提交结果不确定时，调用方必须保留业务标识并查询最终状态。把异常统一转成“保存失败”后立即重发，可能把已经提交的结果重复执行。代理修复解决本地边界，结果不确定仍需要幂等与对账。
+
+## 传播规则怎样改变失败边界
+
+### REQUIRED 与回滚标记
+
+默认 REQUIRED 加入已有事务，内外层通常共用同一物理事务。内层代理将事务标记为仅回滚后，外层即使捕获异常并继续返回，提交阶段也会出现 `UnexpectedRollbackException`。把异常记录下来再吞掉，不会恢复事务的可提交状态。
+
+REQUIRES_NEW 挂起外层资源并开启独立事务。内层成功后，外层回滚不会撤销内层写入；内层还可能需要第二个连接。外层持有行锁、内层更新同一行时，会等待外层释放，而外层又在等内层返回，最终依赖锁超时结束。
+
+NESTED 通常通过保存点回滚子步骤，是否支持取决于事务管理器、驱动和数据库。它与新事务不同：外层最终回滚仍会撤销整个物理事务。不要仅为了消除回滚异常就改传播级别，应先决定哪些业务结果允许独立提交。
+
+## 跨线程、远程副作用与恢复
+
+事务资源通常绑定当前线程，异步方法和线程池不继承外层事务。异步 Bean 自己经过代理可以开启另一份事务，却不属于父调用的原子范围。复制日志上下文或线程本地变量，不能复制数据库事务，也不能让两个线程安全地共用一个事务连接。
+
+只读属性主要提供优化提示，不是写权限控制。数据库、ORM 和驱动可能有不同处理，不能用它阻止错误写入。事务也不包含发消息、写缓存和远程扣款；数据库回滚后，外部操作可能已经成功，重试前必须查清业务状态。
+
+修复代理调用后，需要检查已有误提交数据，再通过业务键补偿或对账。缩短数据库事务，把外部动作放进本地消息表或明确的补偿流程，可以降低锁持有时间。回滚只负责撤销参与的本地写入，无法自动撤销已经对外产生的事实。
 
 ## 参考文档
 

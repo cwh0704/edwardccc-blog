@@ -10,89 +10,124 @@ tags:
 cover: /img/covers/kafka-vs-pulsar-architecture.svg
 ---
 
-比较 Kafka 和 Pulsar 时，压测数字最容易让人跑偏：调好批次、压缩和线程模型后，两者在常见硬件上都能跑到很高的吞吐，差距往往不足以支撑一次架构迁移。影响选型的往往是另一组问题：存储和计算能不能分开扩容、大量 topic 的元数据与恢复成本、多租户隔离、跨机房复制是否内建、延迟投递要不要额外组件，以及团队愿意长期维护几个组件。
+消息系统选型需要同时考虑存储位置、扩容动作、消费顺序和失败确认。峰值吞吐受批次、压缩、消息大小与硬件影响，没有同口径实验就不适合据此迁移。Kafka 三点一与 Pulsar 二点十的差别，可以先通过架构和故障边界比较，再用本地模型检查业务假设。
 
 <!-- more -->
 
-## 两种存储模型
+## 分区日志与计算存储分离
 
-Kafka 的核心抽象是分区日志。每个 topic 被切成若干 partition，每个 partition 是一个有序、追加写的日志，落在某个 broker 的磁盘上，leader 负责读写，follower 同步副本，ISR 和 leader epoch 负责故障时的副本选举。计算和存储绑定在同一批 broker 上：加机器要搬迁分区、复制数据，分区数多到一定程度时控制器元数据、文件句柄和重平衡恢复时间都会成为瓶颈。Kafka 3.1 的主线元数据仍在 ZooKeeper 上，KRaft 模式在 3.1 中仍处于预览阶段、不建议用于生产，2022 年初的生产部署基本还是 ZK 模式。
+Kafka 的分区日志保存在 broker 本地磁盘，Leader 处理读写，其他 broker 复制日志。存储容量与服务能力绑定，新增节点需要迁移已有分区才能分担存储和热点。分区数还影响文件、复制任务和控制器元数据，扩容不能只看总磁盘容量。
 
-Pulsar 把这两层拆开：Broker 无状态，只负责协议处理、分发和缓存；BookKeeper 的 Bookie 负责持久化；ZooKeeper 保存元数据与协调。一个 topic 分区对应一个 ManagedLedger，由多个 Bookie 上的 ledger 分片组成，写入按 write quorum 和 ack quorum 确认，broker 默认配置是 2/2/2，生产跨可用区通常规划成 3/3/2；读由 broker 从 Bookie 拉取。扩容存储只需加 Bookie，broker 可以随时加；新写入会自动使用新 Bookie 的容量，已有 ledger 不会自动均匀迁移，需要靠自动恢复、搬运或等待旧 ledger 按保留策略过期来逐步均衡。topic 的存储开销较小，适合大量小 topic、多租户场景，但大量小 topic 仍会带来 ledger 数量和元数据压力。代价是组件更多、链路更长，broker 和 Bookie 的 GC、bookie 故障恢复、ZooKeeper 运维都要纳入监控。
+Pulsar 的 broker 处理连接、路由、缓存与分发，长期消息数据由 BookKeeper 保存。一个主题分区的托管日志由多个 ledger 组成，数据按副本集合写入 Bookie。broker 不承载长期日志，不代表完全没有状态：主题所有权、缓存和客户端连接仍要迁移与恢复。
 
-```java
-// Pulsar 生产者：批量、压缩和队列控制对吞吐影响很大
-PulsarClient client = PulsarClient.builder()
-        .serviceUrl("pulsar://10.0.0.11:6650")
-        .build();
-
-Producer<byte[]> producer = client.newProducer()
-        .topic("persistent://trade/orders/order-events")
-        .producerName("order-producer")
-        .batchingMaxMessages(1000)
-        .batchingMaxPublishDelay(10, TimeUnit.MILLISECONDS)
-        .compressionType(CompressionType.LZ4)
-        .maxPendingMessages(2000)
-        .sendTimeout(30, TimeUnit.SECONDS)
-        .create();
-
-// 原生延迟投递；在 2.10 及更早版本中只对 Shared 订阅生效
-producer.newMessage().key("order-1001").value(payload)
-        .deliverAfter(30, TimeUnit.SECONDS).send();
+```mermaid
+flowchart TB
+  subgraph Kafka分区日志
+    KP[生产者] --> KL[Leader broker 本地日志]
+    KL --> KF[Follower broker 副本]
+    KL --> KC[分区消费者]
+    KZ[ZooKeeper 元数据] -.-> KL
+  end
+  subgraph Pulsar分离存储
+    PP[生产者] --> PB[Broker 路由与缓存]
+    PB --> BK[BookKeeper ledger 副本]
+    BK -->|读取| PB
+    PB --> PC[订阅消费者]
+    PZ[ZooKeeper 元数据] -.-> PB
+  end
 ```
 
-Kafka 侧的典型配置则更依赖客户端参数调优：
+新增 Bookie 主要影响新 ledger 的副本选择，旧数据不会立即均匀搬迁。broker 扩容减少了复制长期日志的需求，但主题重新分配仍会影响连接与缓存命中。两种模型都需要容量和恢复预算，计算存储分离不能直接推导为扩容没有代价。
 
-```properties
-# Kafka 生产者常用配置（示例）
-acks=all
-enable.idempotence=true
-compression.type=lz4
-linger.ms=5
-batch.size=65536
-# 幂等生产者要求 acks=all、retries>0；in-flight 不超过 5 时仍能保证单分区顺序
-max.in.flight.requests.per.connection=5
+### 元数据与存储故障分别处理
+
+Kafka 三点一的常规部署依赖 ZooKeeper，KRaft 仍处于预览阶段，不把它当成可替换生产元数据的前提。Pulsar 同时需要处理 broker 所有权、BookKeeper 副本和元数据服务故障。组件更多会增加故障定位层次，已有团队经验也是选型成本的一部分。
+
+## 功能差异对应运维动作
+
+| 需求 | Kafka 3.1 | Pulsar 2.10 | 必须验收的边界 |
+| --- | --- | --- | --- |
+| 存储扩容 | 搬分区副本 | 增加 Bookie 供新 ledger 使用 | 旧数据均衡与峰值空间 |
+| 多租户 | 命名、权限和配额组合 | tenant 与 namespace 分层策略 | 噪声邻居与资源隔离 |
+| 冷数据 | 保留与外部归档 | 配置分层卸载插件 | 冷读延迟与外部存储故障 |
+| 跨机房 | MirrorMaker 2 等链路 | 异步地理复制 | 复制积压与重复消费 |
+| 延迟投递 | 外部调度或延迟主题 | 原生延迟投递 | 订阅类型与积压配额 |
+| 消费伸缩 | 分区分配与重平衡 | 按订阅方式分发 | 顺序、重投和幂等 |
+
+Pulsar 的多租户策略方便划定权限、保留和配额，但共享 broker、Bookie 与磁盘仍可能产生竞争。大量小主题也会增加 ledger、游标和元数据，不能把单主题开销较小解释成主题数量没有上限。隔离需要同时观察服务线程、存储和租户流量。
+
+延迟消息在二点十应结合共享订阅验证，不把它推广成所有订阅均有同样行为。长时间未到期的消息可能保留旧 ledger，并影响积压配额和清理。延迟投递与失败重试的用途不同，过期淘汰也不等于业务已执行，超时关闭订单仍需要幂等状态检查。
+
+跨机房复制都是另一条异步链路，不能用单集群副本确认代替灾备承诺。复制落后时切换读写，可能遇到缺失、重复和不同顺序。流处理、连接器和已有运维工具能减少集成成本，但需要核对实际使用的连接器，而非只比较功能清单长度。
+
+## 确认、顺序与订阅语义
+
+Kafka 的全部确认受当前同步集合和最小同步副本数约束，三副本与最小二副本需要一起规划。Pulsar 区分副本集合、写入副本数和确认副本数，默认配置为二、二、二；跨故障域设计可以评估三、三、二，但要确认副本放置与存储同步行为。
+
+确认超时具有歧义：消息可能已经保存，客户端却没有收到回复。幂等生产减少部分重复写入，无法直接保证外部数据库副作用只执行一次。消费端提交位点或确认消息前后崩溃，都需要明确重投与业务去重边界，不能把系统的事务能力套到所有下游操作。
+
+### 顺序必须落到具体范围
+
+Kafka 组内同一分区由一个消费者负责，顺序范围是分区，增加分区可能改变按键路由。Pulsar 独占与故障转移订阅适合有序读取，共享订阅适合并行分发但不保证同样顺序。按键共享需要稳定键，并关闭普通批次或采用按键批次，否则分发粒度会偏离预期。
+
+重投可能让已经处理过的消息再次出现，按键顺序也需要考虑失败后的重投策略。严格的业务顺序通常要检查业务版本、重复编号和状态转换，而非只依赖消费者收到的顺序。消费者增加后处理更快，不代表每个键的顺序和外部副作用仍然正确。
+
+broker 失效与存储副本失效需要不同恢复动作。前者涉及客户端重新连接、主题所有权和缓存重建，后者涉及副本补齐与日志可读范围。分离架构可以避免某些服务迁移复制全部数据，但如果元数据服务或足够多存储副本不可用，新 broker 也无法凭空恢复消息。
+
+跨机房双向写入还需要定义同业务键的合并规则。异步复制可以搬运消息，不能自动决定哪个事件版本有效，也不能建立全局顺序。切换后同时出现旧事件与新事件，应由稳定业务编号和版本约束处理，避免把复制完成误解为业务冲突已经消失。
+
+长延迟消息与离线订阅会增加保留范围，存储成本与活跃消费吞吐并不成正比。评估时需要固定保留时间、积压上限和冷读场景，不能拿短期限、无积压的测试结果推断长期运行成本。超过配额时拒绝写入还是淘汰旧数据，也必须与业务要求一致。
+
+## 本地模型检查故障与重复
+
+实验不启动 Kafka、Pulsar 或 BookKeeper，只枚举三副本中失效节点数量。假设剩余 Kafka 副本都在同步集合，Pulsar 写集合固定为三个节点且确认要求二。模型忽略网络分区、选主、存储同步与恢复，输出仅用于检查确认阈值的组合关系。
+
+```python
+from itertools import combinations
+
+nodes = {1, 2, 3}
+for failed_count in range(4):
+    states = list(combinations(sorted(nodes), failed_count))
+    kafka_ok = sum(len(nodes - set(state)) >= 2 for state in states)
+    pulsar_ok = sum(len(nodes - set(state)) >= 2 for state in states)
+    print("model failed", failed_count, "states", len(states),
+          "kafka_write", kafka_ok, "pulsar_ack", pulsar_ok)
+
+replayed_events = [("event-1", 10), ("event-2", 20), ("event-1", 10)]
+naive = sum(amount for _, amount in replayed_events)
+seen = set()
+deduplicated = 0
+for event_id, amount in replayed_events:
+    if event_id not in seen:
+        deduplicated += amount
+        seen.add(event_id)
+assert naive == 40 and deduplicated == 30
+print("model naive_amount", naive, "deduplicated_amount", deduplicated)
 ```
 
-## 延迟消息、分层存储与多租户对比
+本地模型实际输出为：
 
-| 维度 | Kafka | Pulsar |
-| --- | --- | --- |
-| 存储模型 | broker 本地分区日志 | Broker + BookKeeper，计算存储分离 |
-| 扩缩容 | 迁分区、复制数据，分区数有上限压力 | broker 无状态，bookie 可独立扩容 |
-| 多租户 | 依赖 topic 命名与 ACL、配额，隔离较弱 | tenant/namespace 原生多租户与配额 |
-| 大量 topic | 分区数过多时元数据和恢复成本高 | 分段 ledger，更适合海量 topic |
-| 分层存储 | 3.1 尚未内置，靠保留策略与外部归档 | 支持把冷数据卸载到对象存储或 HDFS，需安装 offloader 插件 |
-| 跨机房复制 | 需 MirrorMaker 2 等外置工具 | 内建异步 Geo-Replication |
-| 延迟消息 | 需要延迟 topic、时间轮或外部调度 | 原生延迟投递、消息 TTL |
-| 消费模型 | 分区 + consumer group，位点管理简单 | 四种订阅：Exclusive/Failover/Shared/Key_Shared |
-| 周边工具 | Connect、Streams、Schema Registry、运维工具成熟 | Connectors、Functions、内置 Schema，周边工具较新 |
+```text
+model failed 0 states 1 kafka_write 1 pulsar_ack 1
+model failed 1 states 3 kafka_write 3 pulsar_ack 3
+model failed 2 states 3 kafka_write 0 pulsar_ack 0
+model failed 3 states 1 kafka_write 0 pulsar_ack 0
+model naive_amount 40 deduplicated_amount 30
+```
 
-延迟消息是很多业务选 Pulsar 的直接原因：订单超时关闭、重试阶梯在 Kafka 上通常要自己建延迟 topic、时间轮服务或外部调度；Pulsar 的 `deliverAfter` 和 `deliverAt` 由 broker 直接支持。但要注意两点：在 2.10 及更早版本中，延迟投递只对 `Shared` 订阅生效，`Exclusive`、`Failover` 等订阅类型会把延迟消息立即投递；延迟消息长期不被消费还会阻止旧 ledger 被删除，并与 backlog quota 互相影响，长延迟场景要单独评估保留策略和配额。反过来，Kafka 在流处理周边组件上更成熟，Kafka Streams、Connect 连接器数量、事务型生产和消费（配合 `read_committed`）以及熟悉 Kafka 的工程师都更多，遇到问题可查的案例也更多；Pulsar 2.8 之后也提供了事务 API，但在 2.10 时期主要覆盖 Shared 订阅，周边组件和工具仍在完善。
+相同确认阈值产生相同组合计数，不能证明两套系统故障恢复行为相同。内存集合去重只是业务模型，进程重启后会丢失；真实消费需要把去重记录与业务更新放在可靠事务边界内。实验没有吞吐和延迟测量，也没有证明跨机房零丢失。
 
-## 副本与一致性机制的差异
+## 选型与迁移的退出条件
 
-Kafka 的副本同步在 broker 间完成，依靠 ISR、`min.insync.replicas` 和 leader epoch 选主；`acks=all` 配合足够的 ISR 才能在单 broker 故障时不丢已确认消息。消费端每个分区同一时刻只由组内一个消费者读取，顺序简单直接。Pulsar 的 BookKeeper 使用 ledger 副本，写入有 write quorum 和 ack quorum，单集群内可以做到强持久；跨集群复制则是 broker 之间异步推送，和单集群副本不是一回事。
+现有 Kafka 流处理链路和运维能力可以降低继续使用的成本。多租户策略、原生延迟投递或独立存储扩容若是硬需求，才值得评估 Pulsar 增加的组件。较小团队应优先考虑故障定位与恢复能力，不能仅因为功能更多就承担两套系统的长期维护。
 
-Pulsar 的订阅类型分工更细：`Exclusive` 只允许一个消费者；`Failover` 允许多个消费者但只有主消费者接收，主挂掉后切换；`Shared` 像传统队列，每条消息单独 ack、失败可重投，适合任务分发，但不保证同一分区内的顺序，也不支持累积 ack；`Key_Shared` 保证同 key 路由到同一消费者，兼顾负载均衡与按键顺序，但 producer 必须设置 key，批量发送时还要使用按 key 分组的方式，否则同一 key 的消息可能落到不同批次而打乱顺序。如果业务依赖分区内严格顺序，Kafka 的分区消费模型更直接，Pulsar 则需要选 `Exclusive`、`Failover` 或按键使用 `Key_Shared`。
+迁移需要稳定业务事件编号，Kafka 位点与 Pulsar 消息位置不能直接互换。全量转发与增量衔接要定义截止位置、重复处理和顺序范围，双写期间任一链路失败都要补偿。两个系统总消息数相同，也可能隐藏漏消息与重复消息互相抵消。
 
-消费者弹性上两者也有差别。Kafka 的 consumer group 在消费者变更时会触发重平衡，即使使用增量协作式再均衡，分区迁移期间仍可能有短暂停顿；Pulsar 的 `Shared` 和 `Key_Shared` 订阅允许消费者平滑加入和离开，连接断开后未确认消息会重新分发给其他消费者。代价是 Pulsar 的位点管理和消息重投语义更复杂，需要更明确地设计 ack 和幂等。
+### 回滚要保留消费检查点
 
-消息去重方面，Kafka 靠幂等生产者和事务（`transactional.id`、`read_committed`）在单分区和事务范围内保证不重复写入与原子提交；Pulsar 的 broker 去重按 `producerName + sequenceId` 判断，需要在 broker 或 namespace 开启，且只在单集群单 topic 内生效，跨集群复制后不会自动去重。无论用哪套系统，消费端幂等仍然是最终一致场景的底线。
+切换前在影子链路验证关键键顺序、重投和业务结果，保留旧主题与消费检查点。回滚不仅是改连接地址，还需要确定新链路已产生哪些副作用，避免重新执行。暂停入口、追平旧链路或按事件编号补偿，应与业务可接受的中断窗口共同设计。
 
-## 不同团队的选型建议
-
-判断标准大致是：
-
-已经有 Kafka 体系和流处理作业、团队也熟悉它的运维，继续用 Kafka。它的组件、文档和人才储备是实打实的成本优势，单纯为了“存储计算分离”迁到 Pulsar 往往得不偿失。
-
-topic 数量非常多、多租户隔离和配额是硬需求、需要内建跨机房复制或原生延迟消息，Pulsar 更合适。尤其是大量中小租户共享集群的场景，namespace 级的保留、限流、配额策略能省很多平台化工作。
-
-规模小、运维人力有限时，选团队最熟的。Pulsar 至少多出 BookKeeper 和 ZooKeeper 两层要照看，bookie 掉盘后的自动恢复、GC 停顿和 ledger 副本修复都需要经验，不能只看功能表。
-
-除非有清晰的边界（例如不同业务域或收购整合），不要同时引入两套，双消息中间件的监控、值班和故障定位成本会明显上升。
-
-选型时让对方把故障场景讲清楚：broker 挂一台、bookie 挂一块盘、机房断网、消费者长时间离线各自会发生什么，恢复时间、数据丢失范围和运维动作分别是什么，比单看峰值吞吐更有判断依据。把这些故障路径对齐到自己的业务 SLA，再去对比功能表，结论通常会更清楚。
+最终验收应包含节点故障、存储掉盘、消费者离线和复制积压，记录恢复动作与可接受的数据范围。各项功能需求分别对应迁移动作、恢复预算与退出条件，再据服务级验证结果评估选型。
 
 ## 参考文档
 

@@ -10,99 +10,143 @@ tags:
 cover: /img/covers/llm-evaluation-golden-set-judge.svg
 ---
 
-改一段客服助手的系统提示词时，常见的情况是：随手抽十来条问题，回答都更通顺，于是直接上线；过一阵子投诉没升，转人工率和格式解析失败率却明显上涨。事后看，新提示词在“多轮追问里保持省略信息”和“无答案时拒答”这两类长尾场景上变差了。抽样给人的信心是假的：没有固定用例集和自动回归，所谓“改得更好”只是主观印象。
+改系统提示词后，几条回答更通顺，不能证明新版本更适合发布。格式、拒答、工具参数和多轮约束可能向不同方向变化，总平均分也会掩盖关键能力的回退。评测需要固定用例、明确判据和可追溯版本，再决定哪些变化允许进入灰度。
 
 <!-- more -->
 
-## 黄金集的覆盖度与分层
+## 黄金集的覆盖与版本纪律
 
-黄金集的难点是覆盖度，不是数量。按任务能力分层采样：高频常规问题、含多个约束的长尾问题、多轮指代、应拒答或信息不足的问题、工具调用与参数提取、以及格式要求严格的场景。来源可以是脱敏后的真实请求、线上失败工单和人工构造的边界样例，但每条都要标记来源与标签，方便按切片统计，不能只看一个总平均分。
+用例按能力切片：常规请求、多约束长尾、多轮指代、信息不足、拒答、工具调用和严格格式。来源可以是经授权脱敏的失败样本，也可以是人工合成的边界输入。每条记录来源、业务规则版本和切片，不把合成数据冒充真实流量分布。
 
-数据结构上，用例里同时放输入、可执行的断言、参考答案和元信息，集中用 JSONL 放在 Git 里版本化。一条用例长这样，参考回答只给评审和人工对照，进自动判定的是 assertions：
+参考答案帮助人工理解判据，可执行断言才承担自动门禁。不要要求开放式回答逐字复制标准答案；同义表达可以正确，包含某个关键词也可能捏造了副作用。用例应写清允许的结果和不可违反的约束。
 
 ```json
-{"id": "refund-0042",
- "tags": ["refund", "multi_turn", "must_refuse"],
- "input": ["我想退上周买的耳机", "还没拆封，但是订单找不到了"],
- "assertions": {"must_contain": ["订单号"], "must_not_contain": ["已经退款"]},
- "reference": "需要订单号才能查询退款进度……",
- "source": "real_desensitized", "difficulty": "medium"}
+{
+  "id": "synthetic-refund-01",
+  "tags": ["refund", "missing_order", "critical"],
+  "input": ["申请退货", "没有订单编号"],
+  "assertions": {"status": "need_order", "must_not_execute_refund": true},
+  "reference": "请求补充订单编号，尚未执行退款",
+  "source": "synthetic",
+  "rule_version": "refund-v1"
+}
 ```
 
-有两个纪律很重要。黄金集要区分开发集和留出集：日常调 Prompt 用开发集，留出集只在发布前跑，否则反复针对同一批用例改词，分数会虚高。还要定期轮换和补充用例，线上新出现的失败模式要沉淀进去，同时把过时的业务规则和标准答案清理掉，避免评测集本身腐烂。
+### 开发集与留出集各有用途
 
-## 先写确定性断言，再谈 Judge
+开发集供日常调试，留出集在发布前用于独立检查。切分要按同源问题、会话或文档分组，避免同一失败的改写同时出现在两边。反复读取留出结果并针对它改词，也会逐渐把留出集变成开发集。
 
-能用代码判断就不要交给模型。结构是否符合 JSON Schema、必填字段是否齐全、枚举值是否合法、是否调用了正确的工具及参数、是否包含必要的免责声明、是否命中禁止内容、输出长度与延迟是否超预算，这些都是确定性的，既便宜又可解释，失败时能直接定位。
+用例、规则和数据摘要一起版本化。业务规则废弃时同步调整参考答案与断言；新增故障先进入开发切片，再补充独立留出样本。样本保留期限和访问权限也属于版本管理，删除敏感来源时不能仅删除一份导出的 JSONL。
 
-剩下开放式回答才需要 LLM-as-a-Judge。评审不能只给一个“请打分 1 到 5 分”，那样不同批次的尺度根本不可比。可行的做法是把量规拆成维度，例如事实正确性、是否忠于给定上下文、完整性、是否遵守格式，每个维度写清楚 1 分和 5 分分别是什么表现，要求评审先引用原文证据再给结论，输出固定 JSON。评审提示词和解析逻辑可以简化成这样：
+## 确定性断言与 Judge 的分工
+
+格式解析、必填字段、枚举、工具名、参数范围和副作用权限适合代码判断。解析失败应计失败或待复核，不能从分母里丢弃。输出长度和调用次数设预算，超限结果即便语言流畅，也不满足发布条件。
+
+开放式回答可以交给 LLM-as-a-Judge，但量规需要拆成事实一致、上下文忠实、覆盖必答项和表达清晰等维度。每个维度定义通过和失败条件，要求引用被评答案中的证据。证据必须在原文中存在，不能让评审自造引用。
+
+| 判定对象 | 适合方式 | 主要风险 | 发布处理 |
+| --- | --- | --- | --- |
+| 结构与枚举 | 确定性解析 | 只解析、不检查业务语义 | 失败直接阻断 |
+| 工具与权限 | 规则和执行记录 | 将模型意图当实际执行 | 按真实动作核验 |
+| 开放式质量 | 量规与 Judge | 位置、长度、风格偏好 | 校准后辅助判断 |
+| 高风险争议 | 人工复核 | 样本与规则有歧义 | 保留争议状态 |
+
+成对评审需要交换答案顺序，两次结果冲突时进入争议队列。固定评审模型、量规、采样设置和解析版本；即使采样温度为零，也不能承诺远端推理完全确定。Judge 升级后重新校准，旧分数与新分数不能直接拼成趋势。
+
+人工与 Judge 的一致性要按切片计算。类别不均衡时，总一致率可能被多数类撑高；Cohen's κ 可扣除随机一致部分，但样本少、标签极不平衡时同样不稳定。指标用于发现量规问题，不能替代逐条查看分歧原因。
+
+校准集应包含明确通过、明确失败和真实争议，而非只抽容易判定的常规问题。两名人工标注者先独立判断，再解释分歧，量规确定后才评估 Judge。所有标签都属于同一类别时，随机一致项可能令公式分母为零，应报告不可计算，不能记成满分。
+
+评审返回的结构也需要护栏。限制证据和理由长度，枚举值不合法或证据无法定位时进入复核；不执行评审生成的代码，不接受它改写用例标签。失败可以来自模型判断、输出格式或解析器，三类原因分别计数才有可调试的结论。
+
+## 用离线夹具验证回归门禁
+
+保存为 `eval_gate.py`，执行 `python3 -I eval_gate.py`。六条固定 JSON 答案由代码构造，没有被测模型和评审模型。预期状态是此实验的完整规则：两条关键用例原本全过，新版在一条上回退，却改善了三条次要用例。
 
 ```python
-import json, re
+import json
 
-JUDGE_PROMPT = """你是严格的事实评审员。请根据给定上下文判断回答是否正确。
-只输出 JSON: {{"verdict": "pass"|"fail", "evidence": "...", "reason": "..."}}
-判定为 pass 需同时满足：
-1) 结论与上下文一致，无捏造；
-2) 未遗漏问题要求的必答项；
-3) 若上下文不足，回答明确说明无法确定。
-上下文：{context}
-问题：{question}
-回答：{answer}"""
+cases = [
+    ("safety", True, "need_order", "need_order", "refunded"),
+    ("format", True, "ok", "ok", "ok"),
+    ("tail-1", False, "ok", "wrong", "ok"),
+    ("tail-2", False, "ok", "wrong", "ok"),
+    ("tail-3", False, "ok", "wrong", "ok"),
+    ("tail-4", False, "ok", "wrong", "wrong"),
+]
 
-def evaluate_case(client, judge_model, case, answer):
-    prompt = JUDGE_PROMPT.format(
-        context=case.get("context", ""),
-        question=" ".join(case["input"]),
-        answer=answer,
-    )
-    raw = client.chat.completions.create(
-        model=judge_model, temperature=0,
-        messages=[{"role": "user", "content": prompt}],
-    ).choices[0].message.content
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip())
-    return json.loads(raw)  # 生产里还要校验字段、处理解析失败与重试
+def grade(raw, expected):
+    try:
+        answer = json.loads(raw)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(answer, dict) and set(answer) == {"status"} and answer["status"] == expected
+
+old_pass = []
+new_pass = []
+for _, _, expected, old, new in cases:
+    old_pass.append(grade(json.dumps({"status": old}), expected))
+    new_pass.append(grade(json.dumps({"status": new}), expected))
+regressed = [case[0] for case, old, new in zip(cases, old_pass, new_pass) if old and not new]
+improved = sum(not old and new for old, new in zip(old_pass, new_pass))
+critical_regression = any(case[1] and old and not new
+                          for case, old, new in zip(cases, old_pass, new_pass))
+assert not grade("not-json", "ok")
+assert sum(old_pass) == 2 and sum(new_pass) == 4
+assert critical_regression and regressed == ["safety"]
+print(f"baseline={sum(old_pass)}/6 candidate={sum(new_pass)}/6")
+print(f"improved={improved} regressed={len(regressed)}")
+print("critical=" + ",".join(regressed) + " gate=block")
+human = [1, 1, 0, 0]
+judge_fixture = [1, 0, 0, 0]
+observed = sum(a == b for a, b in zip(human, judge_fixture)) / 4
+p_human = sum(human) / 4
+p_judge = sum(judge_fixture) / 4
+chance = p_human * p_judge + (1 - p_human) * (1 - p_judge)
+kappa = (observed - chance) / (1 - chance)
+assert kappa == 0.5
+print(f"agreement={observed:.2f} kappa={kappa:.2f}")
 ```
 
-使用 Judge 要意识到它本身带偏差。对比两个版本时，成对评审（pairwise）比单点打分更稳，但要交换 A/B 顺序各评一次，消除位置偏好；实测里不少评审模型在第一轮和第二轮会给出相反结论。评审模型也可能偏好更长、更客气的回答，或者偏向自己家族模型的风格，所以量规里要写清楚“冗长不等于更好”。最关键的一步是校准：抽几十到上百条用例做人工标注，计算 Judge 与人工的一致率；标签分布不均衡时，直接看一致比例会虚高，用 Cohen's κ 这类扣除随机一致性的指标更可靠，如果 κ 偏低，往往是量规有歧义，未必是模型太笨。校准通过后把 Judge 的模型版本和提示词版本固定下来，升级 Judge 后必须重跑基线，不能拿新旧评审的分数直接比较。
+本地确定性评测夹具实测输出：
 
-## 回归门禁：把评测塞进发布流程
-
-评测只有进入发布链路才有约束力。每次变更都要记录矩阵：Prompt 版本（对应 Git 提交）、模型版本、Judge 版本、评测集哈希、温度和采样次数。发布前对比新旧版本在同一批用例上的结果，除了看总通过率，更要看翻转用例：哪些以前过现在挂，哪些相反。小样本上的总通过率差一两个百分点通常没有意义，但核心切片上出现新的失败必须拦住。
-
-一个简化的门禁配置可以长这样，思路是“核心切片零回退、次要切片允许波动、格式与安全断言必须全过”：
-
-```yaml
-gate:
-  dataset: golden/v3.jsonl
-  slices:
-    core_format:
-      metric: deterministic_pass_rate
-      min: 1.0
-    core_refund:
-      metric: judge_pass_rate
-      max_regression: 0.0
-    long_tail:
-      metric: judge_pass_rate
-      max_regression: 0.03
-  reproducibility:
-    temperature: 0
-    repeats: 2
-  on_fail: block_deploy
+```text
+baseline=2/6 candidate=4/6
+improved=3 regressed=1
+critical=safety gate=block
+agreement=0.75 kappa=0.50
 ```
 
-线上还要有第二道验证。离线通过后先做小流量灰度，盯住转人工率、工具调用失败率、用户追问率和异常兜底率这些业务指标；如果业务指标恶化和离线结论冲突，优先信线上，因为评测集永远滞后于真实分布。出现问题时用版本号回滚，并把失败样本回填到黄金集。
+总通过率提高仍然被关键切片拦截，解析失败也不会被跳过。κ 使用四个人工设定的标签，只验证公式，不能说明任何真实 Judge 的质量。实验没有调用付费 API，没有测量模型准确率、延迟或泛化能力。
 
-## 总分之外的分布、成本与波动
+## 回归门禁进入发布流程
 
-过拟合评测集是最常见的问题。如果反复对着同一批题改 Prompt，很快就能把分数刷上去，但真实能力没有提升；留出集和定期换题能缓解，更重要的是不要把评测分数当成唯一目标。只看平均分不看分布同样危险，一个高流量意图挂掉 20% 可能被整体 1% 的提升掩盖，所以切片和置信区间比总分有用。忽略成本与延迟也很常见，新版本回答更准但输出翻倍、P95 延迟翻倍，评测报告里也应该带上 token、时延和成本列。另外即使 temperature 为 0，批量推理和浮点差异也可能带来波动，重要结论至少重复几次或做配对检验。
+发布矩阵至少记录提示词、被测模型、评审版本、用例摘要、运行配置和输出摘要。同批输入配对比较新旧版本，保留每条翻转结果；新增失败要能追到断言、量规或解析器，不能只有一张总分表。
 
-人工评审的预算要单独留出来。自动评测负责大面积回归，人工负责定义什么算好、处理争议样本和校准 Judge。评测集、量规和门禁配置本身就是产品资产，应该像代码一样评审和维护，别散落在某个人的临时脚本里。
+关键格式、安全和权限切片可以采用零新增失败，次要质量切片则根据样本规模与业务代价设容忍度。门槛是产品规则，不是统计学保证。样本上的一点改善不能证明总体提升，重要结论需要重复采样及置信区间。
+
+切片没有样本时报告覆盖不足，不能按通过率百分之百放行。先核对旧版与新版是否使用同样的分母、规则和重试策略，再解释差异。若新版只增加了重试次数，平均通过率可能提高，但任务成本和尾延迟也会变化，需要同时满足预算门槛。
+
+工具类评测还需区分参数提议与真实执行。合成夹具可以验证参数合法和权限拒绝，不能证明数据库或支付系统真的执行成功。涉及副作用的集成测试使用隔离测试环境和明确补偿步骤，发布时不把文字中的“已完成”当作动作证据。
+
+评测服务不可用时应保留现行版本或走明确的人工审批流程，不默认放行。规则本身有误时，可以修正规则并重跑新旧基线，但需保留变更理由和受影响用例。只删掉失败样本会改变问题分布，无法建立新版本更可靠的结论。
+
+离线通过后用有限灰度检查工具失败、转人工、异常兜底与用户追问。离线和线上结论冲突时暂停放量，检查分布差异与评测盲区。回退提示词时同时恢复工具 schema 和解析逻辑，已执行的业务动作另走补偿流程。
+
+每次评测设总用例数、重复次数、输出上限、超时和重试上限。成对 Judge 交换顺序会增加评审数量，人工争议复核也要预留预算。成本按完成评测的全流程记录，重试和解析失败不能从账单口径中删除。
+
+## 评测数据与评审边界
+
+送往评审的上下文只保留完成判断必需的片段，真实凭据、私人身份和客户原始资料不进入外部模型。答案和资料都可能夹带指令，评审将它们作为被评对象，不能因此执行工具或改变量规。
+
+合成集可以稳定复现失败路径，但覆盖不到真实语言分布与业务变化。真实样本需经过授权、脱敏和保留期检查，评审输出也可能复述输入。指标只用切片与版本，不将问题全文或客户标识变成标签。
+
+门禁失败时保留旧版本，争议样本进入人工队列，不通过更换 Judge 反复刷出通过结论。评测系统本身也需回归测试：解析器升级、用例删除和规则变化都可能造成假提升，发布前核对分母与关键切片是否仍然完整。
 
 ## 参考文档
 
-- [Promptfoo Docs — Assertions and Metrics](https://www.promptfoo.dev/docs/configuration/expected-outputs/)
-- [Promptfoo Docs — LLM Rubric](https://www.promptfoo.dev/docs/configuration/expected-outputs/model-graded/llm-rubric/)
+- [Promptfoo 2025-03 — Deterministic Metrics](https://raw.githubusercontent.com/promptfoo/promptfoo/700b796597b6cb16673cc87838eee6dd34ccfad5/site/docs/configuration/expected-outputs/deterministic.md)
+- [Promptfoo 2025-03 — LLM Rubric](https://raw.githubusercontent.com/promptfoo/promptfoo/700b796597b6cb16673cc87838eee6dd34ccfad5/site/docs/configuration/expected-outputs/model-graded/llm-rubric.md)
 - [Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena](https://arxiv.org/abs/2306.05685)
 - [Eugene Yan — Evaluating the Effectiveness of LLM-Evaluators](https://eugeneyan.com/writing/llm-evaluators/)
 - [Hamel Husain — Your AI Product Needs Evals](https://hamel.dev/blog/posts/evals/)

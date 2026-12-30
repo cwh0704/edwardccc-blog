@@ -2,8 +2,10 @@
 
 目标地址：
 
-- 稳定地址：<https://edwardccc.pages.dev>
-- 自定义域名：<https://edwardccc.is-a.dev>（等待 is-a.dev PR 合并）
+- 主域名：<https://edwardccc.is-a.dev>（HTTPS 可访问）
+- 备用地址：<https://edwardccc.pages.dev>
+
+2026-12-30 发布前检查确认两个地址均返回 HTTPS 200。域名注册 PR 仍由账号本人维护，本站发布流程不修改该 PR；发布后需另行核对正文版本与图表渲染，而非仅检查首页状态码。
 
 ## 架构
 
@@ -22,7 +24,7 @@ Cloudflare Pages 项目 edwardccc
   └── edwardccc.is-a.dev  ──CNAME──►  edwardccc.pages.dev
 ```
 
-## 当前状态（2026-12-16）
+## 初次部署记录（2026-12-16）
 
 - Icarus Cyberpunk 新版本已部署到生产：<https://edwardccc.pages.dev>。
 - GitHub Actions 自动构建 + 部署已跑通；`main` 分支每次提交都会发布。

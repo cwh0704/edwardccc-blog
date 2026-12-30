@@ -19,7 +19,9 @@ cover: /img/covers/vector-index-incremental-updates.svg
 
 业务表和向量库分属两个系统，在请求线程里依次写入都会留下缺口：先提交数据库再调向量库，中途超时漏掉索引；先写向量库再提交事务，回滚后出现源库不存在的幽灵数据。事务性 Outbox 把待重建的文档 ID 写进同一事务，再由 worker 轮询或 CDC 读取 WAL 投递。
 
-Debezium 的 Outbox Event Router 约定 `id`、`aggregatetype`、`aggregateid`、`type`、`payload` 等列，以 `id` 去重、`aggregateid` 作消息 key 让同一文档有序。PostgreSQL 逻辑解码需 `wal_level=logical`，`pgoutput` 从 10 起内置；复制槽停摆时仍保留 WAL，需监控落后量并设置 `max_slot_wal_keep_size`。轮询方案用 `FOR UPDATE SKIP LOCKED` 分批领取。
+Debezium 的 Outbox Event Router 约定 `id`、`aggregatetype`、`aggregateid`、`type`、`payload` 等列，以 `id` 去重、`aggregateid` 作消息 key 让同一文档有序。PostgreSQL 逻辑解码需 `wal_level=logical`，`pgoutput` 从 10 起内置；复制槽停摆时仍保留 WAL，需监控落后量并设置 `max_slot_wal_keep_size`。
+
+轮询方案用 `FOR UPDATE SKIP LOCKED` 分批领取。
 
 ```sql
 CREATE TABLE embedding_outbox (
@@ -90,9 +92,13 @@ COMMIT;
 
 ## 过滤查询遇到墓碑和旧段
 
-带条件的检索会叠加两个问题：候选不够，墓碑又占名额。pgvector 在过滤严格或刚删除后可能返回少于 `LIMIT` 的行；0.8.0 起的迭代索引扫描会在初始候选不足时继续沿图搜索，直到凑够结果或触及 `hnsw.max_scan_tuples`（默认 20000）和 `work_mem * hnsw.scan_mem_multiplier` 的限制，默认关闭，需在事务里设置 `hnsw.iterative_scan`。`relaxed_order` 召回更好但顺序可能略偏，需要严格排序时用物化 CTE 包一层。过滤选择性高时，按租户分区或建部分索引更划算。
+带条件的检索会叠加两个问题：候选不够，墓碑又占名额。pgvector 在过滤严格或刚删除后可能返回少于 `LIMIT` 的行；0.8.0 起的迭代索引扫描会在初始候选不足时继续沿图搜索，直到凑够结果或触及 `hnsw.max_scan_tuples`（默认 20000）和 `work_mem * hnsw.scan_mem_multiplier` 的限制，默认关闭，需在事务里设置 `hnsw.iterative_scan`。
 
-Qdrant 的过滤和删除标记都会减少可返回的点；新写入进入没有 HNSW 的可追加段，优化器跟不上时还要扫描未索引段，`prevent_unoptimized` 或 `indexed_only` 可挡住未索引数据，代价是新内容延迟可见。Milvus 在 sealed segment 上结合 delta log 位图过滤，一致性级别决定刚删除的数据能否被看到，删除确认可单独用 strong。Elasticsearch 的 kNN 应把条件放进 `knn.filter`；Lucene 在单段过滤后文档数不超过 `num_candidates` 时退化为暴力扫描。
+`relaxed_order` 召回更好但顺序可能略偏，需要严格排序时用物化 CTE 包一层。过滤选择性高时，按租户分区或建部分索引更划算。
+
+Qdrant 的过滤和删除标记都会减少可返回的点；新写入进入没有 HNSW 的可追加段，优化器跟不上时还要扫描未索引段，`prevent_unoptimized` 或 `indexed_only` 可挡住未索引数据，代价是新内容延迟可见。Milvus 在 sealed segment 上结合 delta log 位图过滤，一致性级别决定刚删除的数据能否被看到，删除确认可单独用 strong。
+
+Elasticsearch 的 kNN 应把条件放进 `knn.filter`；Lucene 在单段过滤后文档数不超过 `num_candidates` 时退化为暴力扫描。
 
 先看返回条数是否等于 `limit`，再看同一过滤集在删除前后的延迟与首名分数；条数不足多半是墓碑或未合并段，延迟突升常来自 compaction 或 vacuum。
 

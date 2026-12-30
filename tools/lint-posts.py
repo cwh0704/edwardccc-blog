@@ -10,6 +10,7 @@ Usage:
 import argparse
 import collections
 import hashlib
+import json
 import pathlib
 import re
 import sys
@@ -30,7 +31,7 @@ HARD_STYLE = [
     (r'综上所述|总而言之|总的来说|由此可见|不难发现|不难看出|值得注意的是|需要注意的是|值得一提的是|换句话说|也就是说|简而言之|简单来说', '模板连接词'),
     (r'一句话', '一句话'),
     (r'这说明|这意味着', '这说明/这意味着'),
-    (r'(?m)^\s*(?:首先|其次|再次|最后|第一|第二|第三|其一|其二)[，、,]?', '段首机械序数'),
+    (r'(?m)^\s*(?:首先|其次|再次|最后|第[一二三](?![次方])|其一|其二)[，、,]?', '段首机械序数'),
     (r'一方面|另一方面', '一方面/另一方面'),
     (r'(?m)如下[：:]|示例如下|示例代码如下|^下面(?:先|从|给|是|看|来|这)', '下面/如下提示语'),
     (r'我们来看|下面我们|接下来我们|让我们', '教学口吻我们'),
@@ -53,8 +54,8 @@ WARN_STYLE = [
     (r'记住|要记住', '记住', 2),
     (r'一定要|(?<!业)务必', '一定要/务必', 2),
     (r'？', '问号', 2),
-    (r'(?<!自)我(?!们|国)', '我', 2),
-    (r'你', '你', 4),
+    (r'(?<!自)我(?!们|国)', '我', 1),
+    (r'你', '你', 3),
 ]
 
 BANNED_WORDS = re.compile(r'科拓|Keytop|Ruijie|锐捷|城市级物联感知|集团停车经营决策', re.I)
@@ -63,6 +64,18 @@ HINDSIGHT_RE = re.compile(r'在当时的|当时还是|当时提供|当时默认|
 STRAY_HTML_COMMENT_RE = re.compile(r'<!--(?!\s*more\s*-->).*?-->', re.S)
 PLACEHOLDER_CODE_RE = re.compile(r'\b(TODO|FIXME|pass\s*#|省略|此处略)\b|^\s*\.\.\.\s*$', re.M)
 REF_LINE_RE = re.compile(r'^\s*-\s+\[([^\]]+)\]\((https?://[^)\s]+)\)\s*$')
+IMAGE_RE = re.compile(r'!\[([^\]]*)\]\(([^\s)]+)(?:\s+[\"\'][^)]*[\"\'])?\)')
+IMAGE_SOURCES_PATH = ROOT / 'source' / 'img' / 'article-sources.json'
+
+
+def is_ascii_diagram(lang: str, code: str) -> bool:
+    if lang.strip().lower() not in ('', 'text', 'plaintext', 'ascii'):
+        return False
+    first = code.lstrip().split('\n', 1)[0]
+    # Preserve real terminal tables, compiler locations and filesystem trees.
+    if first.startswith(('error:', '$ ', '┌─')) or (re.fullmatch(r'\+[-+]+\+', first) and first.count('+') >= 3):
+        return False
+    return bool(re.search(r'\+[-]{3,}|\s[-─]{2,}>\s|[├└]─>|(?:^|\n)\s*[├└]─\s*(?:\d+[.]|原子|当前快照|static field)|^\[普通向量 RAG\]|^未分片', code))
 
 
 def check_url_specificity(url: str):
@@ -147,10 +160,24 @@ def audit_post(path: pathlib.Path, strict_quality: bool = False):
         errs.append('<!-- more --> must appear before first ##')
 
     nocode = strip_fenced(main)
-    if re.search(r'!\[.*?\]\(.*?\)', nocode):
-        errs.append('disallowed inline image in body')
+    images = list(IMAGE_RE.finditer(nocode))
+    image_sources = json.loads(IMAGE_SOURCES_PATH.read_text(encoding='utf-8')) if IMAGE_SOURCES_PATH.exists() else {}
+    for image in images:
+        alt, url = image.groups()
+        if not alt.strip():
+            errs.append('image requires descriptive alt text')
+        source = image_sources.get(url, {})
+        if not (source.get('source_url') and source.get('license') and source.get('complete') is True):
+            errs.append(f'image requires verified source, license and complete=true: {url}')
+        if not re.match(r'https?://', url):
+            asset = ROOT / 'source' / urllib.parse.unquote(url.split('?', 1)[0]).lstrip('/')
+            if not asset.is_file():
+                errs.append(f'missing article image: {url}')
+        source_url = source.get('source_url', '')
+        if source_url.startswith(('http://', 'https://')) and source_url not in ref:
+            errs.append(f'image source page must appear in references: {source_url}')
 
-    prose = re.sub(r'`[^`\n]*`', '', nocode)
+    prose = re.sub(r'`[^`\n]*`', '', IMAGE_RE.sub('', nocode))
     if re.search(r'https?://', prose):
         errs.append('disallowed external URL in prose')
     if BANNED_WORDS.search(main):
@@ -171,6 +198,10 @@ def audit_post(path: pathlib.Path, strict_quality: bool = False):
     if len(code_blocks) < 1:
         errs.append('no fenced code blocks')
     for idx, (lang, code) in enumerate(code_blocks, 1):
+        if is_ascii_diagram(lang, code):
+            errs.append(f'ASCII diagram in block #{idx}; replace with Mermaid or a complete SVG image')
+        if lang.strip().lower() == 'plantuml':
+            errs.append(f'raw PlantUML block #{idx} is not rendered; export a complete SVG locally first')
         if not lang.strip():
             warns.append(f'code block #{idx} missing language tag')
         is_semgrep = lang.strip().lower() in ('yaml', 'yml') and ('pattern-either:' in code or 'pattern:' in code)
@@ -213,15 +244,15 @@ def audit_post(path: pathlib.Path, strict_quality: bool = False):
             for y in re.findall(r'/(20[12]\d)/', u):
                 if int(y) > year:
                     errs.append(f'ref URL year {y} > post year {year}: {u}')
-        if not (3 <= len(urls) <= 8):
-            errs.append(f'reference count {len(urls)} outside 3-8')
+        if not (4 <= len(urls) <= 6):
+            errs.append(f'reference count {len(urls)} outside 4-6')
         if len(urls) != len(set(urls)):
             errs.append('duplicate reference URLs')
         if len(domains) < 2 and len(urls) >= 2:
             errs.append('references must span >=2 domains')
 
     # 6. P2 quality metrics
-    prose_no_h = re.sub(r'^#{1,6}\s+.*$', '', re.sub(r'<!--\s*more\s*-->', '', nocode), flags=re.M)
+    prose_no_h = re.sub(r'^#{1,6}\s+.*$', '', re.sub(r'<!--\s*more\s*-->', '', IMAGE_RE.sub('', nocode)), flags=re.M)
     prose_no_tbl = '\n'.join(l for l in prose_no_h.splitlines() if not (l.strip().startswith('|') and l.strip().endswith('|')))
     hanzi = len(re.findall(r'[\u4e00-\u9fff]', prose_no_tbl))
     paras = [
@@ -231,7 +262,9 @@ def audit_post(path: pathlib.Path, strict_quality: bool = False):
     ]
     max_para = max(paras) if paras else 0
     has_table = sum(1 for l in nocode.splitlines() if l.strip().startswith('|') and l.strip().endswith('|')) >= 3
-    has_ascii = any(re.search(r'[┌┐└┘├┤┬┴┼─│▼▲→←]{3,}|-->|<--|\+---', c[1]) for c in code_blocks)
+    has_ascii = any(is_ascii_diagram(lang, code) for lang, code in code_blocks)
+    has_mermaid = any(lang.strip().lower() == 'mermaid' for lang, _ in code_blocks)
+    has_image = bool(images)
 
     if len(main) < 1800:
         errs.append(f'body too short: {len(main)} chars < 1800')
@@ -240,8 +273,8 @@ def audit_post(path: pathlib.Path, strict_quality: bool = False):
             warns.append(f'P2 quality: hanzi={hanzi} < 1600')
         if max_para > 300:
             warns.append(f'P2 quality: wall-of-text paragraph {max_para} chars > 300')
-        if not (has_table or has_ascii):
-            info.append('P2 tip: consider adding a comparison table or ASCII diagram')
+        if not (has_table or has_mermaid or has_image):
+            info.append('P2 tip: consider adding a comparison table, Mermaid diagram or complete sourced image')
         if hanzi >= 2400 and len(h3s) == 0:
             info.append('P2 tip: long post without ### subheadings')
 
@@ -255,6 +288,8 @@ def audit_post(path: pathlib.Path, strict_quality: bool = False):
         'max_para': max_para,
         'has_table': has_table,
         'has_ascii': has_ascii,
+        'has_mermaid': has_mermaid,
+        'has_image': has_image,
         'main': main,
     }
     return errs, warns, info, metrics
@@ -300,14 +335,14 @@ def main():
         hz = sorted(m['hanzi'] for m in metrics_list)
         avg_hz = sum(hz) // len(hz)
         h3_posts = sum(1 for m in metrics_list if m['h3'] > 0)
-        vis_posts = sum(1 for m in metrics_list if m['has_table'] or m['has_ascii'])
-        wall_posts = sum(1 for m in metrics_list if m['max_para'] >= 300)
+        vis_posts = sum(1 for m in metrics_list if m['has_table'] or m['has_mermaid'] or m['has_image'])
+        wall_posts = sum(1 for m in metrics_list if m['max_para'] > 300)
         print(
             f'\nChecked {len(metrics_list)} post(s): errors={total_err}, warnings={total_warn}, duplicates={len(dups)}\n'
             f'Hanzi: min={hz[0]} med={hz[len(hz)//2]} avg={avg_hz} max={hz[-1]} | '
             f'with_h3={h3_posts} | with_table_or_diagram={vis_posts} | with_300+_para={wall_posts}'
         )
-    sys.exit(1 if total_err else 0)
+    sys.exit(1 if total_err or (args.strict_quality and total_warn) else 0)
 
 
 if __name__ == '__main__':

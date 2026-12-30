@@ -1,0 +1,2326 @@
+{
+  "reviewed_posts": 204,
+  "proposed_posts": 178,
+  "accepted_posts": 178,
+  "edits": 635,
+  "style_edits": 584,
+  "technical_edits": 51,
+  "failures": [],
+  "technical_flags": [
+    {
+      "slug": "agent-memory-short-long-vector",
+      "concern": "复合 score 排序未匹配向量索引，不足以从文内直接确定一定全表扫描；需结合过滤条件与实际执行计划核对读取路径，不能仅通过润色改写成另一种确定计划。",
+      "evidence": "如果直接按加权后的复合表达式 `score` 排序，优化器无法利用索引，只能退化成全表扫描再排序。"
+    },
+    {
+      "slug": "ai-backend-stability-timeout-retry-fallback",
+      "concern": "缺少客户端逻辑操作号时，仅凭租户与请求体哈希如何区分重试和有意再次发起的同内容请求，文内没有说明；需先确定幂等语义和记录窗口。",
+      "evidence": "客户端传了就用传的值，没传就由服务端按“租户 + 规范化请求体哈希”推导。"
+    },
+    {
+      "slug": "ai-coding-assistants-boundaries",
+      "concern": "把已知漏洞、维护活跃度与许可证核验一并归给所列扫描工具，文内没有对应扫描配置或输出；需核对能力覆盖及人工审批承担的部分。",
+      "evidence": "Java 项目则通过 OWASP Dependency-Check 或 Trivy 扫描新增坐标的已知漏洞、维护活跃度与许可证合规性"
+    },
+    {
+      "slug": "ai-platform-kserve-ray",
+      "concern": "transformer 增加一次转发与 GPU 利用率翻倍之间缺少部署、计算路径和测量口径；需明确是否使用 GPU、统计对象及基线，不能凭现有文字给出倍数修正。",
+      "evidence": "KServe 的 transformer 会把请求转发一次，延迟和 GPU 利用率都可能翻倍"
+    },
+    {
+      "slug": "api-idempotency-design",
+      "concern": "前文已将一次性 Token 原子删除，后文却认为超过 TTL 后第二个请求可能通过；删除后的 Token、重新申请的 Token 与幂等记录租约是否混用，需要技术澄清。",
+      "evidence": "如果业务执行时间超过 Token 的 TTL，第二个请求可能通过校验，TTL 要明显长于接口超时时间；"
+    },
+    {
+      "slug": "cdh-architecture-components",
+      "concern": "单盘故障后 DataNode 是否继续运行需要故障容忍配置和可用卷条件，文内未给这些前提；应核对后再限定故障范围。",
+      "evidence": "JBOD 下某块盘坏了只会影响该盘上的副本，DataNode 不会整体下线"
+    },
+    {
+      "slug": "clickhouse-2025-features-performance",
+      "concern": "排序键包函数就无法定位 granule 的结论缺少对应版本、表定义和 EXPLAIN 输出；应核对实际表达式可否剪枝，不能将该个案直接写成普遍规则。",
+      "evidence": "一是对排序键 `ts` 包了函数，主键索引无法定位 granule，只能扫更多分区；"
+    },
+    {
+      "slug": "clickhouse-cluster-shard-replica",
+      "concern": "表格前文将异步队列写到本地目录，随后将节点宕机直接等同文件丢失；需区分节点暂时不可用、磁盘损坏和目录被删除，并核对持久化前提。",
+      "evidence": "发起节点宕机将丢失待转发目录中的文件"
+    },
+    {
+      "slug": "clickhouse-materialized-view-realtime-agg",
+      "concern": "先回填再创建视图之间没有给出停写或稳定水位条件，无法仅凭现有文字确认并发写入没有遗漏；需明确回填与增量衔接窗口。",
+      "evidence": "稳妥流程是先建目标表，用 `INSERT INTO target SELECT ... FROM source` 补齐历史数据，确认行数后再创建物化视图，此后只往源表写。"
+    },
+    {
+      "slug": "clickhouse-storage-compute-separation",
+      "concern": "TTL 段落先以 part 为判断单位，随后要求整月数据都过期，却未说明一个 part 是否覆盖整月；需核对 part 的时间范围，不能直接把分区月份当作删除单元。",
+      "evidence": "它的前提是 TTL 判断以整个 part 为单位，`toYYYYMM` 按月分区配 90 天保留意味着只有整个月的数据都过期，part 才会被删掉"
+    },
+    {
+      "slug": "context-engineering-memory-compression",
+      "concern": "本地模拟日志只展示水位与压缩过程，没有实际服务端缓存或计费输出；“后续增量支付”以及删除历史消息后缓存完全归零，需要结合受保护静态前缀与具体缓存实现单独验证。严格前缀相等要求未作风格修改。",
+      "evidence": "压缩只发生在第 18 轮这一次，随后第 19 轮起缓存前缀立刻在新的 12.6K 基准上重新稳定下来，后续多轮只需按增量支付尾部新增 token 的计算开销。"
+    },
+    {
+      "slug": "data-lake-iceberg-hudi-delta",
+      "concern": "文内展示的输出是提交历史，没有三者执行耗时、数据量与配置对照，无法据此确认 Hudi MOR 写入延迟最低；应补充可核验口径或将性能判断另行验证。",
+      "evidence": "对照执行耗时可以发现三者取向非常鲜明：同等更新量下，Hudi MOR 写入延迟最低"
+    },
+    {
+      "slug": "ebpf-cilium-cloud-native-network-security",
+      "concern": "文内没有展示 Hubble 回放的具体输入或命令，需区分策略审计、历史流查询与重放执行是否属于同一能力，保留为技术核验项。",
+      "evidence": "Hubble 的审计或回放能力"
+    },
+    {
+      "slug": "ebpf-observability-pixie",
+      "concern": "同 Pod、同时间窗的慢请求聚合只能从文内确定相关性，尚无请求级关联或数据库执行计划支持“锁定”根因；需核对 HTTP 与 SQL 是否属于同一调用，再判断索引或计划问题。",
+      "evidence": "两者差值仅 200 ms 左右，基本可以锁定问题出在数据库查询计划或联合索引缺失上"
+    },
+    {
+      "slug": "elasticsearch-vector-search-intro",
+      "concern": "需明确这里比较的是原始余弦相似度还是 Elasticsearch 映射后的分数；文内先说明 _score 做了映射，后续又将余弦范围写成非负区间，融合尺度的口径尚不清楚。",
+      "evidence": "BM25 分数没有固定上界，随查询和语料变化，余弦相似度一般在 0 到 1 之间"
+    },
+    {
+      "slug": "flink-cdc-mysql-warehouse",
+      "concern": "Source 的 schema 变更输出类型与 includeSchemaChanges 调用方式没有可见示例，需按文内指定版本核对是否确实产生 SchemaChangeEvent，而非另一种 DDL 表达；不能在 style-only 修改中替换 API。",
+      "evidence": "Flink CDC 2.x 的 Source 虽然解析 DDL，并在 DataStream API 中通过 `includeSchemaChanges(true)` 发出 `SchemaChangeEvent` 供业务代码处理"
+    },
+    {
+      "slug": "go-1-22-1-23-features",
+      "concern": "PGO 收益被推广为接口抽象较厚的微服务通常可获得的吞吐区间，表格还把堆布局收益列为所有服务升级即获得。需区分特定样本统计、CPU 周期与吞吐指标，并补齐适用负载；本轮不凭文风改写收益结论。",
+      "evidence": "正文写“仅开启 PGO 通常就能换来 2% 到 14% 的吞吐提升”；表格适用边界写“所有 Go 服务升级工具链即获得”。"
+    },
+    {
+      "slug": "go-goroutine-from-java",
+      "concern": "Java 线程栈、上下文切换和 Goroutine 切换成本使用通用默认值及量级比较，未限定操作系统、JVM 参数与基准条件。尤其开线程必须通过线程池限制的表述混合了运行机制与工程建议，需技术核对。",
+      "evidence": "引言写“Java 线程栈默认按 1MB 预留”“开线程必须通过线程池限制并发度”；正文写线程切换“耗时在微秒量级”、Goroutine 切换“耗时落在百纳秒级”。"
+    },
+    {
+      "slug": "graalvm-native-image-intro",
+      "concern": "毫秒级启动、RSS 下降一个量级及强行原生化只会降低峰值性能均未给出对应应用、构建参数和对照实验。文风修订保留这些原有技术口径，仍需证据确定其适用范围。",
+      "evidence": "收益段写“可执行文件启动就是几十毫秒级，RSS 往往比 JVM 模式低一个量级”；选型段写“强行原生化只会让峰值性能下降、排障变难”。"
+    },
+    {
+      "slug": "graphrag-knowledge-graph",
+      "concern": "查询模式表将固定秒数区间标为典型响应延迟，缺少模型、语料规模、并发、缓存及实际或预期输出状态，不能据此直接比较模式的服务性能。表格不可变，本轮只标记。",
+      "evidence": "检索模式表列出 Basic Search“1~3 秒”、Local Search“3~6 秒”、Global Search“15~45 秒”、DRIFT / LazyGraphRAG“8~20 秒”。"
+    },
+    {
+      "slug": "hbase-rowkey-region-split",
+      "concern": "major compaction 的合并范围写成整个 Region 的全部 HFile，需核对与按列族分 Store 的存储边界是否一致；同篇已说明不同列族有独立的刷写和 compaction。",
+      "evidence": "写入路径写“major compaction 则把一个 Region 的所有 HFile 合成一个”；后文写“每个列族有独立的 MemStore、刷写和 compaction”。"
+    },
+    {
+      "slug": "high-concurrency-rate-limit-async",
+      "concern": "普通 Future 的取消被用于说明真正中断任务，但未写出任务必须响应中断的条件。需区分取消状态、尝试中断和阻塞调用实际退出，不能把替换 Future 类型当作中断保证。",
+      "evidence": "正文写“要真正中断任务，得用 ExecutorService.submit 返回的普通 Future”；同组 java-threadpool-parameters 写“任务若忽略中断，仍可能继续访问下游”。"
+    },
+    {
+      "slug": "hive-partition-bucket-orc",
+      "concern": "倾斜处理将 NULL 过滤与替换随机值并列为通用动作，未限定 join 类型、分组语义或空值业务规则。需确认该处理不会改变查询结果，再决定是否保留技术建议。",
+      "evidence": "数据倾斜段写“处理思路是先把 NULL 过滤或替换成随机值，热点 key 做两阶段聚合或拆表”。"
+    },
+    {
+      "slug": "http-restful-api-design",
+      "concern": "幂等方法可以放心重试的结论未区分请求副作用与并发资源版本变化。需对照本文 If-Match 条件，明确 PUT、DELETE 重试是否需要保持同一前置条件，避免将方法幂等性等同于无条件业务安全。",
+      "evidence": "幂等段写“GET、PUT、DELETE 可以放心重试”；并发修改段同时要求 PUT、PATCH 带 If-Match，并在版本变化时返回 412。"
+    },
+    {
+      "slug": "java-virtual-threads-spring-boot",
+      "concern": "原生方法占用载体与通过扩充载体池补偿被放在同一结论中，后文又将原生方法归为 pinning。需区分可补偿阻塞与固定载体线程，核对扩池是否覆盖所列全部情况。",
+      "evidence": "调度段写“很多文件系统操作、Object.wait() 和原生方法仍然会占住载体线程；JDK 会通过临时扩充载体线程池来兜底”；后文写“原生方法和 JNI 调用也会 pin 住载体线程”。"
+    },
+    {
+      "slug": "jvm-full-gc-troubleshooting",
+      "concern": "短采样窗口内 Metaspace 和压缩类空间稳定被用来直接排除类加载器泄漏，证据跨度不足以支撑排除。需补类卸载、加载器持有关系或更长基线；本轮不更改排查结论。",
+      "evidence": "jstat 解读写“M（Metaspace）和 CCS（压缩类空间）纹丝不动，可以直接排除动态代理类或类加载器泄漏”。"
+    },
+    {
+      "slug": "jvm-memory-gc-basics",
+      "concern": "弱引用回收表述缺少可达性前提，容易被理解为仍有强引用的对象也在任意 GC 中回收。需保留引用强度与对象可达性之间的准确条件，不宜仅用更克制的措辞替代。",
+      "evidence": "引用分类段写“弱引用只要发生 GC 就回收”；前段则说明从 GC Roots 出发不可达的对象才可能被回收。"
+    },
+    {
+      "slug": "kafka-kraft-mode-migration",
+      "concern": "Controller 数量必须为奇数被写成硬要求，需区分仲裁部署建议与协议限制；同一机架等于没有高可用也混合了单机与机架级故障范围。应据目标部署条件核对，未在文风提案中机械弱化必须或等于。",
+      "evidence": "细节列表写“Controller 数量必须是奇数”“三个节点放在同一台宿主机或同一机架等于没有高可用”。"
+    },
+    {
+      "slug": "kafka-partition-replica-consumer-group",
+      "concern": "自动提交被描述为后台推进位点，并直接推导同步业务处理一半崩溃会丢消息，未区分 poll 线程与异步业务处理；与同组可靠性文章的条件不一致，需按目标客户端版本核对。",
+      "evidence": "本文写“offset 会在后台提交”“业务处理到一半进程崩溃，这批 offset 可能已经提交”；kafka-reliability-delivery-semantics 写自动提交发生在 poll() 调用过程中，并将提前提交风险限定到异步线程池处理后继续 poll()。"
+    },
+    {
+      "slug": "kuberay-distributed-inference-autoscaling",
+      "concern": "请求数阈值被直接推导为控制连续批次规模并防止 KV 溢出，未给输入输出长度、token 预算或推理引擎准入条件。需区分 Serve 派发限额和引擎显存容量，不能仅靠克制措辞修正 OOM 保证。",
+      "evidence": "扩缩器段写 target_ongoing_requests 与 max_ongoing_requests 联动“既能控制单副本的动态批处理规模，又能防止显存 KV Cache 溢出引发抢占重算”；后文又称暂缓派发可避免所有在途请求集体雪崩。"
+    },
+    {
+      "slug": "kubernetes-cost-optimization-finops",
+      "concern": "驱逐顺序按 QoS 类别直接排列，未包含优先级与相对超用等条件；与同组基础工作负载文章明确反对绝对 QoS 顺序的口径不一致。需统一技术条件，表格和结论未作风格性修正。",
+      "evidence": "本文写“BestEffort 最先，其次是超出 requests 的 Burstable Pod，最后才是 Guaranteed 和未超 requests 的 Pod”；kubernetes-pod-deployment-service 写驱逐还比较优先级与相对超用，QoS 不能当成绝对驱逐顺序。"
+    },
+    {
+      "slug": "kubernetes-inplace-pod-resize",
+      "concern": "引言将固定 CPU requests 直接关联 CFS 限流，未提供 CPU limits 或对应节流证据。需区分调度预留、竞争份额和运行时限额，再确定原地调整针对的瓶颈。",
+      "evidence": "引言写“CPU requests 长期写死在 500m，大促流量一来被 CFS 频繁限流”；同组 kubernetes-probes-limits-hpa 区分 requests 的份额权重与 limits 的运行上限。"
+    },
+    {
+      "slug": "kubernetes-inplace-pod-resize",
+      "concern": "超过节点总 allocatable、非 Linux 等条件被统一归为 API Server 返回 422/403 的准入拒绝，需核对与 kubelet 判断 Deferred/Infeasible 的职责划分。应保留具体错误和对象状态证据，未在本轮改写这段技术结论。",
+      "evidence": "回滚段写这些条件会让 API Server“直接返回 422/403”“spec 和 conditions 均保持不变”；后文另有 kubelet 接收期望值后标记 PodResizePending 与 Infeasible 的路径。"
+    },
+    {
+      "slug": "kubernetes-probes-limits-hpa",
+      "concern": "PDB 配置被承诺为任意时刻至少存在一个允许中断额度，但未限定当前健康副本与预算状态。需要验证副本不健康或发布进行中时的额度，不能将静态副本下限当作持续可驱逐保证。",
+      "evidence": "实践段写 minReplicas 与 maxUnavailable/minAvailable 组合可“保证任意时刻至少留出 1 个允许中断配额”；前文给出 ALLOWED DISRUPTIONS 为 0 时驱逐被拒的路径。"
+    },
+    {
+      "slug": "kubernetes-storage-pv-pvc-statefulset",
+      "concern": "带外确认列表将关机、重启或网络隔离并列为旧进程不能继续写存储的证明，但网络隔离范围未定义。需明确存储写路径与旧进程状态的 fencing 证据，避免仅隔离控制面连接后强制释放序号。",
+      "evidence": "恢复列表要求确认节点“彻底关机、重启或被网络隔离，确保旧进程不可能再向存储写入”；前段明确断开 apiserver 的节点仍可能继续写存储并持有锁。"
+    },
+    {
+      "slug": "kylin-precomputation-olap",
+      "concern": "引言不扫描明细的断言没有限定命中 Cube，而后文允许未匹配查询下推到明细引擎。需统一命中路径和兜底路径的范围，避免让毫秒级响应表述覆盖下推查询。",
+      "evidence": "引言写“Kylin 不扫描明细数据”；查询路由段写未命中 Cube 可下推 Hive/Spark SQL，后文明确可能回退到 Hive 明细扫描且耗时陡增。"
+    },
+    {
+      "slug": "langchain-chain-tool-memory",
+      "concern": "调试和结尾要求记录完整渲染 prompt、原始响应与工具参数，但未说明敏感字段、脱敏、权限或保留期。需明确日志采集范围；本轮只改措辞，不在没有输入分类证据时替换隐私结论。",
+      "evidence": "正文建议 print 渲染后的完整消息并将渲染 prompt 记入调试日志；结尾要求记录“渲染后的 prompt、模型原始响应、token 用量和工具调用参数”。"
+    },
+    {
+      "slug": "local-llm-ollama-llamacpp",
+      "concern": "引言将局域网暴露写成服务默认行为，与正文回环监听及主动设置 OLLAMA_HOST 的条件直接冲突。需统一默认绑定口径，不在风格修订中改写监听事实。",
+      "evidence": "引言写“服务默认暴露在局域网里却没有鉴权”；正文写“Ollama 默认只监听 127.0.0.1:11434”，设置 OLLAMA_HOST=0.0.0.0 后才供其他机器访问。"
+    },
+    {
+      "slug": "local-llm-ollama-llamacpp",
+      "concern": "本地部署保证数据不出内网的结论缺少出口约束和相关路径验证。部署位置与数据隔离承诺应分开，尤其本文还涉及模型拉取、代理及请求日志；没有证据时不把保证换成另一种肯定结论。",
+      "evidence": "选型段首句写“本地部署能保证数据不出内网、调用不受外部限流”；同段另提醒完整 prompt 日志可能将敏感文档落盘。"
+    },
+    {
+      "slug": "minio-object-storage",
+      "concern": "覆盖单个对象键被概括为多数对象存储上不是原子替换，需核对目标系统的对象级覆盖原子性，并区分单对象替换、读后写一致性与跨对象事务。未作技术修复。",
+      "evidence": "覆盖同一个对象键虽然能成功，但在多数对象存储上不是原子替换；MinIO 对单对象的读后写和 list 提供强一致视图，并发覆盖同一 Key 的最终内容仍取决于请求到达顺序，业务上更稳妥的做法是每次写新 Key、用元数据指向当前版本。"
+    },
+    {
+      "slug": "multi-active-data-conflict-crdt",
+      "concern": "将 HLC 描述为把真实时钟偏差限制在有界范围内，可能混淆逻辑时间戳排序与物理时钟同步；需核对 HLC 算法与系统对偏差的外部约束。",
+      "evidence": "它不会消除真实时钟偏差，只能把偏差限制在有界范围内；时间戳比较仍要配确定性 tie-break，例如副本 ID 或值，否则同一时间戳下不同副本可能选出不同结果。"
+    },
+    {
+      "slug": "multi-model-routing-fallback-llm-gateway",
+      "concern": "将上下文超长与参数非法、策略拒绝一并归为换供应商也不会成功，需核对目标模型不同上下文上限及错误语义，避免把某个目标的限制写成跨目标的普遍条件。",
+      "evidence": "参数非法、上下文超长、内容策略拒绝不应重试，换供应商也不会成功；内容安全拒绝尤其不适合绕过一家去问另一家。"
+    },
+    {
+      "slug": "mysql-explain-slow-query",
+      "concern": "行构造器范围优化的支持不必然覆盖示例中的行值不等式及隐含联合索引前缀；需核对 MySQL 5.7 对该查询形态实际使用的 key_len 和范围计划。",
+      "evidence": "上面的行值比较能利用 `(status, created_at, id)` 这个隐含顺序做范围定位，MySQL 5.7 也支持行构造器的范围优化；它不能跳页，适合信息流和导出场景。"
+    },
+    {
+      "slug": "mysql-replication-principles",
+      "concern": "将 NOW() 与 UUID() 同列为 STATEMENT 复制的不确定函数，需核对 binlog 对语句时间戳的记录与回放处理，避免混淆两类函数。",
+      "evidence": "`STATEMENT` 记录原始 SQL，体积小，但 `NOW()`、`UUID()`、不带 `ORDER BY` 和 `LIMIT` 的更新这类不确定语句在从库执行可能得到不同结果，主从不一致风险高。"
+    },
+    {
+      "slug": "mysql-transaction-isolation",
+      "concern": "唯一索引被称为并发插入冲突和死锁的最终防线，需区分业务唯一性保证与死锁检测、回滚及重试；唯一约束本身也参与加锁，不宜无条件扩展为死锁防护。",
+      "evidence": "并发插入冲突和死锁的最终防线仍然是唯一索引。"
+    },
+    {
+      "slug": "netty-bio-reactor-thread-model",
+      "concern": "同一 Channel 的回调串行不等于共享 handler 实例跨 Channel 的成员变量无需同步；需核对 handler 是否共享、执行器绑定与通道重注册的限定。",
+      "evidence": "因此同一个 Channel 的 `ChannelHandler` 回调始终串行执行，在 handler 里使用成员变量不需要额外加锁。"
+    },
+    {
+      "slug": "postgresql-mvcc-vs-mysql",
+      "concern": "普通 VACUUM 回收可复用空间与表文件缩小不是同一口径；需核对该例是否需要 VACUUM FULL 或尾部截断条件，避免将磁盘占用下降写成普通 VACUUM 的普遍结果。",
+      "evidence": "在 PostgreSQL 里对同一行反复执行 `UPDATE`，再看表大小，常见现象是行数没变、磁盘占用却涨了几倍，直到 `VACUUM` 才降下来；同样的操作放在 InnoDB 里，表空间通常很稳定。"
+    },
+    {
+      "slug": "prometheus-grafana-monitoring",
+      "concern": "未配置 for 与瞬时告警没有及时触发之间的因果关系疑似颠倒；需核对规则求值、持续门槛与 Alertmanager 通知等待，不能在文风修改中推测性修复。",
+      "evidence": "常见原因是监控只采了主机指标，没有线程池、连接池和 GC 指标；告警规则里又没写 `for`，瞬时抖动恢复后只留下一条没来得及触发的记录。"
+    },
+    {
+      "slug": "pulsar-multi-active-replication",
+      "concern": "将 retention 小于故障窗口直接等同于未复制消息永久丢失，需区分复制游标 backlog、已确认消息 retention、TTL 和 backlog quota 的清理语义。",
+      "evidence": "监控上要看每个远端集群的复制 backlog、复制速率和存储水位，retention 一旦小于故障窗口就会永久丢失未复制的数据。"
+    },
+    {
+      "slug": "ranger-kerberos-multi-tenant",
+      "concern": "Hive doAs 关闭被描述为 Ranger 只能看到 hive 用户，需核对 Hive 授权插件的会话身份与 HDFS 执行身份是否被混用，并明确认证模式及插件路径。",
+      "evidence": "如果关了，Hue 或 Beeline 以用户身份连上 HiveServer2 后，查询都会以 hive 服务账号执行，Ranger 只能看到 hive 用户，行过滤和权限判断全部失真。"
+    },
+    {
+      "slug": "realtime-warehouse-2025-flink-paimon-starrocks",
+      "concern": "lookup changelog 被描述为在读取时按需合并文件生成，与本组其他文章所述提交或合并阶段回查旧值存在口径差异，需按实际 Paimon 版本和连接器核对生成阶段。",
+      "evidence": "`changelog-producer` 默认是 `none`，下游需要流读完整变更时设成 `lookup`，Paimon 会在读取时按需合并文件生成完整 changelog，适合继续喂给下游 Flink；如果上游输入本身就是完整 binlog，`input` 成本更低；`full-compaction` 延迟更高，适用于不需要分钟级延迟的场景。"
+    },
+    {
+      "slug": "realtime-warehouse-kafka-flink-clickhouse",
+      "concern": "将跨分区时不能依赖 FINAL 去重作为无条件限制，需核对 ClickHouse 22.x 的 FINAL 跨分区行为及相关设置；后台 merge 的分区边界与查询 FINAL 的范围应分别说明。",
+      "evidence": "这里按 `toYYYYMM(event_time)` 分区时，同一订单的跨月更新会落在不同分区，`argMax` 查询仍然正确，但不能依赖 `FINAL` 去重；如果要用 `FINAL`，分区键就要改成和实体绑定，比如对订单表按 `cityHash64(order_id) % N` 分区。"
+    },
+    {
+      "slug": "redis7-functions-multi-part-aof",
+      "concern": "Multi-Part AOF 的收益解释把文件重命名和 fsync 成本与整个文件大小直接关联，需核对文件管理与刷盘机制；不按文风润色推定修复。",
+      "evidence": "拆分之后，重写不再需要重命名一个可能几十 GB 的单文件，增量文件和基础文件分别管理，fsync 一个增量文件也不会让整个大文件进入同步路径。"
+    },
+    {
+      "slug": "rust-backend-axum-tokio",
+      "concern": "薄链接时优化与符号剥离被一起归因为运行期分支预测收益，正文没有区分两项配置的作用或提供对应验证，需单独核对。",
+      "evidence": "发布构建建议在 `Cargo.toml` 显式打开薄链接时优化与符号剥离，容器镜像体积和运行期分支预测都会受益。"
+    },
+    {
+      "slug": "saga-outbox-distributed-transaction",
+      "concern": "把整个处理链路纳入 Kafka 事务作为消费端幂等的例外，但未解释业务数据库写入怎样纳入同一事务范围；需澄清 Kafka 内部与外部业务状态的边界。",
+      "evidence": "Kafka 的幂等生产者、事务和 `acks=all` 能减少 broker 侧的重复和丢失，但端到端仍然依赖消费端幂等，除非整个处理链路都纳入 Kafka 事务。"
+    },
+    {
+      "slug": "sentinel-rate-limiting-degrade",
+      "concern": "来源规则段将 default 解释为仅作用于默认来源，需核对该版本规则中 default 的聚合范围；此解释直接影响来源限流的排查。",
+      "evidence": "不指定来源时 `limitApp=default` 只对默认来源生效，排查“规则配了为什么没拦”时先确认这一点。"
+    },
+    {
+      "slug": "sglang-prefix-cache-structured-output",
+      "concern": "语法层面必然符合 Schema 的保证未限定支持的约束范围、输出完成或中断条件；需按所用约束后端核对，不以润色新增支持能力。",
+      "evidence": "这样生成的文本在语法层面必然符合 Schema，不需要写复杂的后处理去截取 JSON。"
+    },
+    {
+      "slug": "spark-gpu-vectorized-execution",
+      "concern": "将单位 GPU 单价直接与节省的 CPU 核时总差价比较，量纲与前文总成本公式不一致；需核对 GPU 使用时长如何进入成本比较。算例仍应保持假设标签。",
+      "evidence": "如果 GPU 单价低于被省下的核时差价，这笔账才划算。"
+    },
+    {
+      "slug": "spark-on-yarn-resource-scheduling",
+      "concern": "前文默认 overhead 按堆比例与下限取较大值，取整算例却直接使用下限；该请求值与已给默认公式不一致，需技术复核而非改动不可变数值。",
+      "evidence": "队列的 `yarn.scheduler.minimum-allocation-mb` 和分配增量通常按 1 GiB 或 512 MiB 配置，4 GiB 堆加默认 384 MiB 开销得到 4480 MiB 的请求，可能被向上取整成 5 GiB 甚至更大，白白浪费配额；显式设置 `memoryOverhead=1g` 让请求落在整数上，也方便核算节点容量。"
+    },
+    {
+      "slug": "spark-performance-skew-shuffle-memory",
+      "concern": "组内对同版本倾斜连接优化的支持类型存在冲突：此文声称支持 ShuffledHashJoin，AQE 专题和 YARN 篇仅描述 SortMergeJoin。需统一版本与连接类型范围，不能靠文风改写补定论。",
+      "evidence": "Spark 3.0 起，AQE 就能在运行期拆分 `SortMergeJoin` 的倾斜分区，对 `ShuffledHashJoin` 的倾斜拆分从 Spark 3.2 起支持；同时 Spark 3.2 起 AQE 本身默认开启，`spark.sql.adaptive.skewJoin.enabled` 也默认开启。"
+    },
+    {
+      "slug": "spark-rdd-dag-stage",
+      "concern": "将缓存与 checkpoint 一并描述为截断血缘，需区分缓存避免重复计算和真正改变恢复依赖的作用，防止误设故障重算边界。",
+      "evidence": "代价是血缘链太长时，失败重算代价会很大，需要 `checkpoint` 或缓存来截断。"
+    },
+    {
+      "slug": "spring-ai-java-llm",
+      "concern": "注册 dispose 回调被描述为保证所有断连都立即中止上游 HTTP 流；现有示例没有验证断连检测时机、取消传播和模型端生成停止，需分别核对这些状态。",
+      "evidence": "把 `subscription::dispose` 同时挂到 `onCompletion`、`onTimeout` 和 `onError` 三个回调上，就能保证无论客户端正常结束还是异常断连，上游 HTTP 流都会立刻中止。"
+    },
+    {
+      "slug": "spring-mybatis-first-crud",
+      "concern": "示例将关闭 SSL 与编码配置并列为连接串建议，未限定隔离测试范围或说明传输保护取舍；需单独确认是否仅适用于本地示例，不在风格提案中改动行内配置。",
+      "evidence": "纯 XML 工程里的 `jdbc.properties` 除了账号密码，最好把编码与时区参数显式写全，例如在 MySQL 5.1 驱动连接串上附带 `useUnicode=true&characterEncoding=utf8&useSSL=false`，避免中文插入变成问号或启动日志刷屏 SSL 警告。"
+    },
+    {
+      "slug": "starrocks-mpp-materialized-view",
+      "concern": "Runtime filter 的生成侧写为探测侧，需核对 join 中生成过滤器与被过滤的两侧角色；该方向直接影响执行链路理解。",
+      "evidence": "Runtime filter 在执行时用探测侧的真实数据生成 Bloom Filter 或 min/max，直接过滤掉大量不匹配的扫描行，多表 join 时收益非常明显；colocate join 则要求关联键和分桶方式匹配，适合几张表经常按同一键关联的场景。"
+    },
+    {
+      "slug": "technology-selection-framework",
+      "concern": "对比表同时被标作实测与测试环境示例数据。现有采集脚本仅列查询延迟，未提供三引擎写入、磁盘与节点恢复指标的完整采集路径；需确认实测记录和示例数字归属，保留原标签，不补造结果。",
+      "evidence": "围绕上述日增 800 GB 日志与明细查询需求，挑选 ClickHouse、Elasticsearch 与 Apache Doris 三套候选方案，在同等规格测试集群（3 台 16 核 64 GB 内存 NVMe 节点 + 对象存储冷层，导入 7 天脱敏采样流量约 5.6 TB 原始 JSON）下跑统一 PoC，实测核心指标汇总成对比表（测试环境示例数据）："
+    },
+    {
+      "slug": "technology-selection-framework",
+      "concern": "仅凭压缩比直接外推存储与机器成本都高出同一倍数，缺少机器计价、计算负载与恢复成本口径；风格提案保留原数量，但该成本结论仍需核对。",
+      "evidence": "Elasticsearch 的单条明细点查和全文检索体验最好，但在 800 GB/日 的体量下，1.4:1 的压缩比直接把存储与机器成本拉高了四倍以上，且多维聚合 P99 超出 1.5 秒红线、冻结层涉及商业许可边界，因此直接淘汰。"
+    },
+    {
+      "slug": "trace-metric-correlation",
+      "concern": "将 spanmetrics 位于 tail_sampling 前等同于看到全部 span，未明确入口已丢弃 span 的情形；需限定上游采样前提，避免将采样流量误当真实总流量。",
+      "evidence": "processor 的顺序直接影响结果：`spanmetrics` 放在 `tail_sampling` 前面，看到的是全部 span，算出来的指标反映真实流量；如果反过来，尾部采样只放行错误、慢请求和 5% 基线，`spanmetrics` 聚合出的“总调用量”只是采样后的数量，拿来算错误率会失真。"
+    },
+    {
+      "slug": "vector-index-incremental-updates",
+      "concern": "命名向量的总体使用被统一限定到指定新版本及多向量开关，可能混用了命名向量、已有集合新增向量配置与回填能力；需先澄清具体功能范围，不在文风审查中猜改版本。",
+      "evidence": "命名向量需要 1.18 及以上版本且集合已启用多向量，回填期间更新和删除同样要暂停。"
+    },
+    {
+      "slug": "vllm-pagedattention-throughput",
+      "concern": "将超过训练长度的上下文配置概括为不会报错，需核对所述版本启动校验和允许覆盖条件，并与请求超过配置上限被拒绝的路径分开。",
+      "evidence": "上下文设得比模型训练长度还大，不会报错，但输出质量可能下降；`max-model-len` 应该按业务需要和模型能力取小值，不必直接拉满。"
+    },
+    {
+      "slug": "xxl-job-distributed-scheduling",
+      "concern": "超时段将任务超时判断归给调度中心，又混入 HTTP 调用超时；需核对任务配置超时、执行器线程中断和中心调用超时分别由谁执行，避免混用期限。",
+      "evidence": "调度中心根据配置的超时时间判断任务超时并标记失败，但 HTTP 调用超时并不等于执行器里的线程真的停下来，长任务可能还在后台运行，这时调度中心又派发了重试，就会出现同一任务并发执行。"
+    }
+  ],
+  "posts": [
+    {
+      "slug": "a2a-multi-agent-protocol",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1928,
+      "after_hanzi": 1915,
+      "max_para": 122,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "agent-architecture-react-plan-multi",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1762,
+      "after_hanzi": 1687,
+      "max_para": 215,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "agent-memory-short-long-vector",
+      "style_edits": 4,
+      "technical_edits": 1,
+      "edits": 5,
+      "before_hanzi": 2035,
+      "after_hanzi": 2070,
+      "max_para": 223,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "agent-observability-trajectory-tool-calls",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1704,
+      "after_hanzi": 1734,
+      "max_para": 227,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "agentic-engineering-demo-to-production",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1686,
+      "after_hanzi": 1661,
+      "max_para": 173,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "ai-backend-stability-timeout-retry-fallback",
+      "style_edits": 3,
+      "technical_edits": 1,
+      "edits": 4,
+      "before_hanzi": 1720,
+      "after_hanzi": 1792,
+      "max_para": 218,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "ai-coding-assistant-workflow",
+      "style_edits": 5,
+      "technical_edits": 0,
+      "edits": 5,
+      "before_hanzi": 1922,
+      "after_hanzi": 1834,
+      "max_para": 218,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "ai-coding-assistants-boundaries",
+      "style_edits": 5,
+      "technical_edits": 1,
+      "edits": 6,
+      "before_hanzi": 2045,
+      "after_hanzi": 1845,
+      "max_para": 197,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "ai-gateway-multi-llm-api",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1920,
+      "after_hanzi": 1887,
+      "max_para": 212,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "ai-platform-kserve-ray",
+      "style_edits": 3,
+      "technical_edits": 1,
+      "edits": 4,
+      "before_hanzi": 1842,
+      "after_hanzi": 1838,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "api-gateway-auth-rate-limit",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1905,
+      "after_hanzi": 1876,
+      "max_para": 217,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "api-idempotency-design",
+      "style_edits": 2,
+      "technical_edits": 3,
+      "edits": 5,
+      "before_hanzi": 1900,
+      "after_hanzi": 1958,
+      "max_para": 187,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "cache-consistency-patterns",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1937,
+      "after_hanzi": 1893,
+      "max_para": 190,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "canal-mysql-binlog",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1846,
+      "after_hanzi": 1853,
+      "max_para": 210,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "cdh-architecture-components",
+      "style_edits": 2,
+      "technical_edits": 1,
+      "edits": 3,
+      "before_hanzi": 1842,
+      "after_hanzi": 1801,
+      "max_para": 210,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "chaos-engineering-fault-drills",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1670,
+      "after_hanzi": 1653,
+      "max_para": 218,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "cilium-service-mesh",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1951,
+      "after_hanzi": 1944,
+      "max_para": 148,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "clickhouse-2025-features-performance",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1631,
+      "after_hanzi": 1602,
+      "max_para": 215,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "clickhouse-cluster-shard-replica",
+      "style_edits": 3,
+      "technical_edits": 1,
+      "edits": 4,
+      "before_hanzi": 1732,
+      "after_hanzi": 1735,
+      "max_para": 211,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "clickhouse-materialized-view-realtime-agg",
+      "style_edits": 2,
+      "technical_edits": 2,
+      "edits": 4,
+      "before_hanzi": 1806,
+      "after_hanzi": 1835,
+      "max_para": 211,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "clickhouse-mergetree-basics",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1704,
+      "after_hanzi": 1689,
+      "max_para": 216,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "clickhouse-query-optimization",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1962,
+      "after_hanzi": 1967,
+      "max_para": 129,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "clickhouse-storage-compute-separation",
+      "style_edits": 2,
+      "technical_edits": 1,
+      "edits": 3,
+      "before_hanzi": 1969,
+      "after_hanzi": 1935,
+      "max_para": 243,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "cloud-native-data-stack-clickhouse-operator",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1944,
+      "after_hanzi": 1946,
+      "max_para": 167,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "code-review-engineering-standards",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1939,
+      "after_hanzi": 1936,
+      "max_para": 197,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "context-engineering-memory-compression",
+      "style_edits": 3,
+      "technical_edits": 1,
+      "edits": 4,
+      "before_hanzi": 2253,
+      "after_hanzi": 2276,
+      "max_para": 182,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "data-architecture-2026-lakehouse-mesh",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1631,
+      "after_hanzi": 1649,
+      "max_para": 207,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "data-governance-metadata-lineage",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1772,
+      "after_hanzi": 1731,
+      "max_para": 213,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "data-lake-iceberg-hudi-delta",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2007,
+      "after_hanzi": 2003,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "data-quality-airflow-dolphinscheduler",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1601,
+      "after_hanzi": 1625,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "data-warehouse-layering-ods-dwd",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1723,
+      "after_hanzi": 1726,
+      "max_para": 198,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "ddd-bounded-context-aggregate",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1928,
+      "after_hanzi": 1921,
+      "max_para": 212,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "delta-hudi-iceberg-selection",
+      "style_edits": 5,
+      "technical_edits": 0,
+      "edits": 5,
+      "before_hanzi": 1837,
+      "after_hanzi": 1785,
+      "max_para": 202,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "distributed-transactions-2pc-tcc",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1994,
+      "after_hanzi": 2007,
+      "max_para": 212,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "docker-images-containers-dockerfile",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 2010,
+      "after_hanzi": 2012,
+      "max_para": 145,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "duckdb-embedded-olap",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1854,
+      "after_hanzi": 1854,
+      "max_para": 126,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "ebpf-bpftrace-network-troubleshooting",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1794,
+      "after_hanzi": 1759,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "ebpf-cilium-cloud-native-network-security",
+      "style_edits": 3,
+      "technical_edits": 1,
+      "edits": 4,
+      "before_hanzi": 1720,
+      "after_hanzi": 1730,
+      "max_para": 216,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "ebpf-intro-kernel-observability",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1656,
+      "after_hanzi": 1681,
+      "max_para": 205,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "ebpf-observability-pixie",
+      "style_edits": 4,
+      "technical_edits": 2,
+      "edits": 6,
+      "before_hanzi": 2193,
+      "after_hanzi": 2190,
+      "max_para": 211,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "elasticsearch-vector-search-intro",
+      "style_edits": 1,
+      "technical_edits": 1,
+      "edits": 2,
+      "before_hanzi": 2024,
+      "after_hanzi": 2025,
+      "max_para": 214,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "embedding-model-selection",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1922,
+      "after_hanzi": 1836,
+      "max_para": 209,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "feature-store-realtime-features",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1980,
+      "after_hanzi": 1946,
+      "max_para": 202,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "finops-ai-era-cost-optimization",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1844,
+      "after_hanzi": 1786,
+      "max_para": 260,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "flink-cdc-mysql-warehouse",
+      "style_edits": 2,
+      "technical_edits": 1,
+      "edits": 3,
+      "before_hanzi": 1749,
+      "after_hanzi": 1775,
+      "max_para": 217,
+      "protected_unchanged": false,
+      "inline_code_removals": [
+        "`SchemaChangeEvent`"
+      ]
+    },
+    {
+      "slug": "flink-vs-spark-streaming",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1959,
+      "after_hanzi": 1969,
+      "max_para": 135,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "full-link-gray-release",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 2030,
+      "after_hanzi": 1998,
+      "max_para": 217,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "function-calling-agent-basics",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1628,
+      "after_hanzi": 1670,
+      "max_para": 249,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "git-branch-merge-notes",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2576,
+      "after_hanzi": 2527,
+      "max_para": 204,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "go-1-22-1-23-features",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2168,
+      "after_hanzi": 2114,
+      "max_para": 206,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "go-concurrency-channel-select-context",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1755,
+      "after_hanzi": 1740,
+      "max_para": 214,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "go-goroutine-from-java",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2211,
+      "after_hanzi": 2110,
+      "max_para": 191,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "gpu-scheduling-kubernetes-operator",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 2011,
+      "after_hanzi": 2001,
+      "max_para": 173,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "gpu-utilization-mig-sharing-batching",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1881,
+      "after_hanzi": 1881,
+      "max_para": 157,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "graalvm-native-image-intro",
+      "style_edits": 4,
+      "technical_edits": 5,
+      "edits": 9,
+      "before_hanzi": 1908,
+      "after_hanzi": 1818,
+      "max_para": 297,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "graphrag-knowledge-graph",
+      "style_edits": 4,
+      "technical_edits": 3,
+      "edits": 7,
+      "before_hanzi": 2627,
+      "after_hanzi": 2602,
+      "max_para": 209,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "hadoop-hdfs-mapreduce-basics",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1846,
+      "after_hanzi": 1812,
+      "max_para": 216,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "hbase-rowkey-region-split",
+      "style_edits": 2,
+      "technical_edits": 1,
+      "edits": 3,
+      "before_hanzi": 1621,
+      "after_hanzi": 1659,
+      "max_para": 177,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "high-concurrency-rate-limit-async",
+      "style_edits": 4,
+      "technical_edits": 1,
+      "edits": 5,
+      "before_hanzi": 2301,
+      "after_hanzi": 2255,
+      "max_para": 218,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "hikaricp-vs-druid",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1637,
+      "after_hanzi": 1615,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "hive-partition-bucket-orc",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1943,
+      "after_hanzi": 1945,
+      "max_para": 234,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "http-restful-api-design",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1722,
+      "after_hanzi": 1647,
+      "max_para": 217,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "iceberg-production-lakehouse",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1890,
+      "after_hanzi": 1838,
+      "max_para": 206,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "inference-cost-governance",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2172,
+      "after_hanzi": 2064,
+      "max_para": 208,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "istio-sidecar-traffic-management",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1797,
+      "after_hanzi": 1733,
+      "max_para": 208,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "istio-traffic-split-circuit-breaker",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1879,
+      "after_hanzi": 1817,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "java-17-21-record-sealed-virtual-threads",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1722,
+      "after_hanzi": 1727,
+      "max_para": 205,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "java-virtual-threads-spring-boot",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1679,
+      "after_hanzi": 1629,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "jvm-bytecode-classloading",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 2057,
+      "after_hanzi": 2061,
+      "max_para": 211,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "jvm-full-gc-troubleshooting",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2166,
+      "after_hanzi": 2104,
+      "max_para": 210,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "jvm-g1-tuning-gc-logs",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1925,
+      "after_hanzi": 1922,
+      "max_para": 132,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "jvm-gc-g1-vs-zgc",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1734,
+      "after_hanzi": 1699,
+      "max_para": 216,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "jvm-memory-gc-basics",
+      "style_edits": 2,
+      "technical_edits": 1,
+      "edits": 3,
+      "before_hanzi": 1772,
+      "after_hanzi": 1818,
+      "max_para": 206,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kafka-cluster-partition-reassignment",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1950,
+      "after_hanzi": 1921,
+      "max_para": 121,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kafka-kraft-mode-migration",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1840,
+      "after_hanzi": 1781,
+      "max_para": 298,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kafka-partition-replica-consumer-group",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1675,
+      "after_hanzi": 1675,
+      "max_para": 226,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kafka-reliability-delivery-semantics",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2107,
+      "after_hanzi": 2058,
+      "max_para": 217,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kafka-vs-pulsar-architecture",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1986,
+      "after_hanzi": 1959,
+      "max_para": 132,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kuberay-distributed-inference-autoscaling",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2206,
+      "after_hanzi": 2097,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kubernetes-cost-optimization-finops",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1650,
+      "after_hanzi": 1627,
+      "max_para": 216,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kubernetes-inplace-pod-resize",
+      "style_edits": 4,
+      "technical_edits": 2,
+      "edits": 6,
+      "before_hanzi": 2017,
+      "after_hanzi": 2006,
+      "max_para": 255,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kubernetes-probes-limits-hpa",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2221,
+      "after_hanzi": 2193,
+      "max_para": 230,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kubernetes-storage-pv-pvc-statefulset",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2016,
+      "after_hanzi": 1958,
+      "max_para": 200,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kudu-impala-realtime-analytics",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1665,
+      "after_hanzi": 1643,
+      "max_para": 215,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "kylin-precomputation-olap",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 2237,
+      "after_hanzi": 2217,
+      "max_para": 218,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "langchain-chain-tool-memory",
+      "style_edits": 4,
+      "technical_edits": 1,
+      "edits": 5,
+      "before_hanzi": 1680,
+      "after_hanzi": 1654,
+      "max_para": 220,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "llm-app-architecture-gateway-orchestration",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2153,
+      "after_hanzi": 2054,
+      "max_para": 218,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "llm-app-prompt-api-basics",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1747,
+      "after_hanzi": 1742,
+      "max_para": 217,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "llm-observability-token-latency-cost",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1811,
+      "after_hanzi": 1757,
+      "max_para": 217,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "local-inference-quantization-vram",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1861,
+      "after_hanzi": 1849,
+      "max_para": 121,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "local-llm-ollama-llamacpp",
+      "style_edits": 4,
+      "technical_edits": 2,
+      "edits": 6,
+      "before_hanzi": 1962,
+      "after_hanzi": 1899,
+      "max_para": 220,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "mcp-protocol-intro",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1718,
+      "after_hanzi": 1691,
+      "max_para": 211,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "mcp-security-permissions-sandbox",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2046,
+      "after_hanzi": 1971,
+      "max_para": 207,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "mcp-server-spring-ai-go",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1985,
+      "after_hanzi": 1973,
+      "max_para": 172,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "minio-object-storage",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1729,
+      "after_hanzi": 1665,
+      "max_para": 216,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "mq-selection-kafka-pulsar-rocketmq",
+      "style_edits": 5,
+      "technical_edits": 0,
+      "edits": 5,
+      "before_hanzi": 1739,
+      "after_hanzi": 1695,
+      "max_para": 199,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "multi-active-data-conflict-crdt",
+      "style_edits": 3,
+      "technical_edits": 1,
+      "edits": 4,
+      "before_hanzi": 2325,
+      "after_hanzi": 2346,
+      "max_para": 216,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "multi-level-cache-architecture",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2241,
+      "after_hanzi": 2221,
+      "max_para": 215,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "multi-model-routing-fallback-llm-gateway",
+      "style_edits": 5,
+      "technical_edits": 0,
+      "edits": 5,
+      "before_hanzi": 1779,
+      "after_hanzi": 1779,
+      "max_para": 207,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "multi-tenant-ai-platform-quota-isolation",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1709,
+      "after_hanzi": 1687,
+      "max_para": 203,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "mysql-explain-slow-query",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1698,
+      "after_hanzi": 1658,
+      "max_para": 209,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "mysql-high-availability-mha-mgr",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1772,
+      "after_hanzi": 1715,
+      "max_para": 215,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "mysql-index-basics",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1949,
+      "after_hanzi": 1945,
+      "max_para": 119,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "mysql-locks-gap-lock-deadlock",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1617,
+      "after_hanzi": 1644,
+      "max_para": 203,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "mysql-replication-principles",
+      "style_edits": 5,
+      "technical_edits": 0,
+      "edits": 5,
+      "before_hanzi": 2109,
+      "after_hanzi": 2091,
+      "max_para": 229,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "mysql-sharding-global-id-scale",
+      "style_edits": 5,
+      "technical_edits": 0,
+      "edits": 5,
+      "before_hanzi": 2431,
+      "after_hanzi": 2407,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "mysql-transaction-isolation",
+      "style_edits": 4,
+      "technical_edits": 1,
+      "edits": 5,
+      "before_hanzi": 1645,
+      "after_hanzi": 1649,
+      "max_para": 235,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "netty-bio-reactor-thread-model",
+      "style_edits": 4,
+      "technical_edits": 1,
+      "edits": 5,
+      "before_hanzi": 1857,
+      "after_hanzi": 1863,
+      "max_para": 256,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "observability-2026-otel-ai-anomaly",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 2015,
+      "after_hanzi": 2009,
+      "max_para": 131,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "oceanbase-distributed-database-intro",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1804,
+      "after_hanzi": 1746,
+      "max_para": 203,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "oceanbase-migration-compatibility",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1981,
+      "after_hanzi": 1895,
+      "max_para": 184,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "openai-api-retry-rate-limit-cost",
+      "style_edits": 5,
+      "technical_edits": 0,
+      "edits": 5,
+      "before_hanzi": 1805,
+      "after_hanzi": 1718,
+      "max_para": 188,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "openresty-lua-gray-release",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 2024,
+      "after_hanzi": 2025,
+      "max_para": 134,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "paimon-streaming-lakehouse",
+      "style_edits": 7,
+      "technical_edits": 0,
+      "edits": 7,
+      "before_hanzi": 2238,
+      "after_hanzi": 2176,
+      "max_para": 214,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "platform-engineering-ai-developer-portal",
+      "style_edits": 6,
+      "technical_edits": 0,
+      "edits": 6,
+      "before_hanzi": 1652,
+      "after_hanzi": 1637,
+      "max_para": 193,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "platform-engineering-backstage-golden-path",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 2030,
+      "after_hanzi": 2012,
+      "max_para": 150,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "platform-engineering-idp",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1874,
+      "after_hanzi": 1890,
+      "max_para": 129,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "postgresql-mvcc-vs-mysql",
+      "style_edits": 6,
+      "technical_edits": 0,
+      "edits": 6,
+      "before_hanzi": 1966,
+      "after_hanzi": 1974,
+      "max_para": 223,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "prometheus-grafana-monitoring",
+      "style_edits": 5,
+      "technical_edits": 0,
+      "edits": 5,
+      "before_hanzi": 1601,
+      "after_hanzi": 1674,
+      "max_para": 193,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "prompt-engineering-few-shot-structured-output",
+      "style_edits": 6,
+      "technical_edits": 0,
+      "edits": 6,
+      "before_hanzi": 2067,
+      "after_hanzi": 1960,
+      "max_para": 210,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "pulsar-compute-storage-separation",
+      "style_edits": 5,
+      "technical_edits": 0,
+      "edits": 5,
+      "before_hanzi": 1779,
+      "after_hanzi": 1725,
+      "max_para": 191,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "pulsar-multi-active-replication",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1866,
+      "after_hanzi": 1812,
+      "max_para": 212,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "rabbitmq-exchange-reliability",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1960,
+      "after_hanzi": 1961,
+      "max_para": 122,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "rag-basics-retrieval-augmented-generation",
+      "style_edits": 7,
+      "technical_edits": 0,
+      "edits": 7,
+      "before_hanzi": 2125,
+      "after_hanzi": 2062,
+      "max_para": 214,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "rag-chunking-hybrid-retrieval-rerank",
+      "style_edits": 6,
+      "technical_edits": 0,
+      "edits": 6,
+      "before_hanzi": 1748,
+      "after_hanzi": 1707,
+      "max_para": 218,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "rag-evaluation-metrics",
+      "style_edits": 7,
+      "technical_edits": 0,
+      "edits": 7,
+      "before_hanzi": 2046,
+      "after_hanzi": 1832,
+      "max_para": 197,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "ranger-kerberos-multi-tenant",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1838,
+      "after_hanzi": 1780,
+      "max_para": 200,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "realtime-warehouse-2025-flink-paimon-starrocks",
+      "style_edits": 5,
+      "technical_edits": 0,
+      "edits": 5,
+      "before_hanzi": 2005,
+      "after_hanzi": 2010,
+      "max_para": 218,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "realtime-warehouse-flink-paimon",
+      "style_edits": 5,
+      "technical_edits": 0,
+      "edits": 5,
+      "before_hanzi": 1941,
+      "after_hanzi": 1938,
+      "max_para": 217,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "realtime-warehouse-kafka-flink-clickhouse",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1601,
+      "after_hanzi": 1636,
+      "max_para": 236,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "reasoning-model-calling-cost",
+      "style_edits": 6,
+      "technical_edits": 0,
+      "edits": 6,
+      "before_hanzi": 1633,
+      "after_hanzi": 1643,
+      "max_para": 210,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "redis-big-key-hot-key",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1934,
+      "after_hanzi": 1943,
+      "max_para": 130,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "redis-cluster-slots-migration",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1605,
+      "after_hanzi": 1637,
+      "max_para": 220,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "redis-persistence-rdb-aof",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1911,
+      "after_hanzi": 1903,
+      "max_para": 124,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "redis7-functions-multi-part-aof",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1802,
+      "after_hanzi": 1772,
+      "max_para": 210,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "redis7-multi-level-cache",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1883,
+      "after_hanzi": 1851,
+      "max_para": 216,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "resilience-circuit-breaker-bulkhead",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2092,
+      "after_hanzi": 2020,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "rust-backend-axum-tokio",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2251,
+      "after_hanzi": 2190,
+      "max_para": 211,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "rust-backend-high-concurrency-gateway",
+      "style_edits": 6,
+      "technical_edits": 0,
+      "edits": 6,
+      "before_hanzi": 2114,
+      "after_hanzi": 2037,
+      "max_para": 215,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "rust-infrastructure-cli-proxy",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1938,
+      "after_hanzi": 1951,
+      "max_para": 146,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "rust-tokio-task-cancellation",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2025,
+      "after_hanzi": 1938,
+      "max_para": 201,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "saga-outbox-distributed-transaction",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1936,
+      "after_hanzi": 1920,
+      "max_para": 199,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "sentinel-rate-limiting-degrade",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1756,
+      "after_hanzi": 1704,
+      "max_para": 282,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "sglang-prefix-cache-structured-output",
+      "style_edits": 4,
+      "technical_edits": 1,
+      "edits": 5,
+      "before_hanzi": 1665,
+      "after_hanzi": 1649,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "sharding-intro-shardingsphere",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1735,
+      "after_hanzi": 1705,
+      "max_para": 210,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "skywalking-opentracing-distributed-tracing",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2115,
+      "after_hanzi": 2015,
+      "max_para": 220,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "small-language-model-edge-inference",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1852,
+      "after_hanzi": 1849,
+      "max_para": 195,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "snowflake-distributed-id-clock-drift",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 1938,
+      "after_hanzi": 1954,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "software-supply-chain-sbom-signing",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1900,
+      "after_hanzi": 1901,
+      "max_para": 162,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spark-4-ansi-variant",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 2664,
+      "after_hanzi": 2624,
+      "max_para": 220,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spark-aqe-adaptive-query-execution",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1968,
+      "after_hanzi": 1966,
+      "max_para": 162,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spark-catalyst-columnar-storage",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1901,
+      "after_hanzi": 1885,
+      "max_para": 220,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spark-gpu-vectorized-execution",
+      "style_edits": 3,
+      "technical_edits": 1,
+      "edits": 4,
+      "before_hanzi": 1730,
+      "after_hanzi": 1693,
+      "max_para": 251,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spark-on-kubernetes-submit",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1852,
+      "after_hanzi": 1857,
+      "max_para": 149,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spark-on-yarn-resource-scheduling",
+      "style_edits": 3,
+      "technical_edits": 1,
+      "edits": 4,
+      "before_hanzi": 1674,
+      "after_hanzi": 1674,
+      "max_para": 217,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spark-performance-skew-shuffle-memory",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1848,
+      "after_hanzi": 1830,
+      "max_para": 233,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spark-rdd-dag-stage",
+      "style_edits": 2,
+      "technical_edits": 1,
+      "edits": 3,
+      "before_hanzi": 1684,
+      "after_hanzi": 1680,
+      "max_para": 215,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spring-ai-java-llm",
+      "style_edits": 3,
+      "technical_edits": 1,
+      "edits": 4,
+      "before_hanzi": 2216,
+      "after_hanzi": 2235,
+      "max_para": 217,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spring-boot-3-jakarta-migration",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1998,
+      "after_hanzi": 1991,
+      "max_para": 230,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spring-boot-autoconfiguration",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 2014,
+      "after_hanzi": 2010,
+      "max_para": 160,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spring-circular-dependency-three-level-cache",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1643,
+      "after_hanzi": 1603,
+      "max_para": 216,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spring-cloud-alibaba-nacos",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1750,
+      "after_hanzi": 1688,
+      "max_para": 209,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spring-cloud-eureka-ribbon-feign",
+      "style_edits": 1,
+      "technical_edits": 0,
+      "edits": 1,
+      "before_hanzi": 1877,
+      "after_hanzi": 1857,
+      "max_para": 144,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spring-mybatis-first-crud",
+      "style_edits": 3,
+      "technical_edits": 1,
+      "edits": 4,
+      "before_hanzi": 2056,
+      "after_hanzi": 2086,
+      "max_para": 202,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "spring-transaction-propagation-rollback",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1686,
+      "after_hanzi": 1663,
+      "max_para": 259,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "starrocks-mpp-materialized-view",
+      "style_edits": 4,
+      "technical_edits": 1,
+      "edits": 5,
+      "before_hanzi": 1913,
+      "after_hanzi": 1806,
+      "max_para": 212,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "stream-batch-unified-flink-paimon-starrocks",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1963,
+      "after_hanzi": 1969,
+      "max_para": 152,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "technology-selection-framework",
+      "style_edits": 9,
+      "technical_edits": 6,
+      "edits": 15,
+      "before_hanzi": 2401,
+      "after_hanzi": 2401,
+      "max_para": 198,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "text-to-sql-engineering",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1626,
+      "after_hanzi": 1636,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "token-embedding-text-vector",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1627,
+      "after_hanzi": 1626,
+      "max_para": 203,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "trace-metric-correlation",
+      "style_edits": 3,
+      "technical_edits": 1,
+      "edits": 4,
+      "before_hanzi": 2020,
+      "after_hanzi": 1899,
+      "max_para": 211,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "vector-database-milvus-pgvector",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 1787,
+      "after_hanzi": 1739,
+      "max_para": 219,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "vector-db-milvus-qdrant-pgvector",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 2163,
+      "after_hanzi": 2176,
+      "max_para": 205,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "vllm-pagedattention-throughput",
+      "style_edits": 3,
+      "technical_edits": 0,
+      "edits": 3,
+      "before_hanzi": 2584,
+      "after_hanzi": 2605,
+      "max_para": 225,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "vllm-production-kv-cache-routing",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1658,
+      "after_hanzi": 1621,
+      "max_para": 206,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "wasm-backend-edge-intro",
+      "style_edits": 4,
+      "technical_edits": 0,
+      "edits": 4,
+      "before_hanzi": 1622,
+      "after_hanzi": 1608,
+      "max_para": 207,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "wasm-component-model-intro",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 2131,
+      "after_hanzi": 2109,
+      "max_para": 158,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    },
+    {
+      "slug": "xxl-job-distributed-scheduling",
+      "style_edits": 2,
+      "technical_edits": 0,
+      "edits": 2,
+      "before_hanzi": 2060,
+      "after_hanzi": 1989,
+      "max_para": 211,
+      "protected_unchanged": true,
+      "inline_code_removals": []
+    }
+  ],
+  "technical_manifest": "tools/style-audit/technical-corrections.json",
+  "technical_manifest_sha256": "6a10674a2fe985bda11cd1d4037cb3c3fdf8dd835d145071a3a5176f86d03510",
+  "status": "validated"
+}

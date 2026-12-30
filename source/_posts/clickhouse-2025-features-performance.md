@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/clickhouse-2025-features-performance.svg
 ---
 
-从 23.x 升级到 25.x 的集群，脚本和依赖未必会出问题，倒是原来勉强能跑的查询在新版本和更大的数据量面前更容易变慢。一个典型例子是查询里写了 `toStartOfDay(ts) = ...`，把排序键包在函数里，数据量一上去就只能整分区扫描。借 25.x 的版本变化，把近两年几个值得关注的类型和性能特性，以及调优时实际用得上的排查入口重新梳理一遍。
+从 23.x 升级到 25.x 的集群，脚本和依赖未必会出问题，倒是原来勉强能跑的查询在新版本和更大的数据量面前更容易变慢。一个典型例子是查询里写了 `toStartOfDay(ts) = ...`，把排序键包在函数里，数据量一上去就只能整分区扫描。围绕 25.x 的版本变化，整理 JSON 类型、并行副本、投影与删除更新的适用条件，并结合慢查询说明索引检查、扫描量和后台任务的排查入口。
 
 <!-- more -->
 
@@ -46,7 +46,11 @@ WHERE page = 'home'
 
 ## 并行副本、投影与删除更新
 
-**并行副本（parallel replicas）** 解决的是“单条查询扫描能力受限于单个节点”的问题。ReplicatedMergeTree 的每个分片有多副本时，可以让多个副本共同承担同一条查询的扫描，最后汇总部分聚合结果。它适合扫描量大、过滤后结果小的分析查询；如果 join 或聚合状态很大，节点间传输会吃掉收益。这个能力默认关闭，开启需要同时满足几个条件：查询侧设置 `max_parallel_replicas` 和 `allow_experimental_parallel_reading_from_replicas = 1`（新版本也接受别名 `enable_parallel_replicas`），并指定 `cluster_for_parallel_replicas` 集群名；还需要开启新 analyzer。它不支持带 `FINAL` 的查询，和 projection 也不能同时使用，小查询或复杂 join 反而可能更慢，可以用 `parallel_replicas_min_number_of_rows_per_replica` 限制参与副本数。上线前要用真实查询对比：
+**并行副本（parallel replicas）** 解决的是“单条查询扫描能力受限于单个节点”的问题。ReplicatedMergeTree 的每个分片有多副本时，可以让多个副本共同承担同一条查询的扫描，最后汇总部分聚合结果。它适合扫描量大、过滤后结果小的分析查询；如果 join 或聚合状态很大，节点间传输会吃掉收益。
+
+这个能力默认关闭，开启需要同时满足几个条件：查询侧设置 `max_parallel_replicas` 和 `allow_experimental_parallel_reading_from_replicas = 1`（新版本也接受别名 `enable_parallel_replicas`），并指定 `cluster_for_parallel_replicas` 集群名；还需要开启新 analyzer。
+
+它不支持带 `FINAL` 的查询，和 projection 也不能同时使用，小查询或复杂 join 反而可能更慢，可以用 `parallel_replicas_min_number_of_rows_per_replica` 限制参与副本数。上线前要用真实查询对比：
 
 ```sql
 SELECT toStartOfHour(ts) AS h, count() AS cnt
@@ -71,7 +75,9 @@ ALTER TABLE events MATERIALIZE PROJECTION p_page_hour;
 
 投影会带来成倍的存储和写入开销，`MATERIALIZE` 在大表上也是一次很重的后台任务（本质是 mutation），适合维度固定、查询模式集中的表，不建议当作万能索引给每张表都加。过滤条件或聚合表达式和投影定义对不上时，优化器也不会选它。
 
-**轻量删除与更新权衡** 是另一处需要厘清的部分。`DELETE FROM ... WHERE ...` 走的是轻量删除，只给命中行写入隐藏的 `_row_exists` 掩码列，等后续后台 merge 时再物理清理，相比早期 `ALTER TABLE ... DELETE` 直接触发 mutation 重写整批 part 便宜得多；但高频小批量删除仍会增加读取过滤和合并成本。至于数据更新，在 25.1 到 25.6 阶段面向少量列修正仍主要使用 `ALTER TABLE ... UPDATE` 这类异步 mutation，它会重写涉及的整列数据，更适合低频批量订正；若业务需要按主键持续更新状态，常见做法是改用 `ReplacingMergeTree`（配合版本列与 `FINAL` 或查询侧去重），或者直接按分区重导。点查和频繁逐行更新依然不要交给 ClickHouse。
+**轻量删除与更新权衡** 是另一处需要厘清的部分。`DELETE FROM ... WHERE ...` 走的是轻量删除，只给命中行写入隐藏的 `_row_exists` 掩码列，等后续后台 merge 时再物理清理，相比早期 `ALTER TABLE ... DELETE` 直接触发 mutation 重写整批 part 便宜得多；但高频小批量删除仍会增加读取过滤和合并成本。
+
+至于数据更新，在 25.1 到 25.6 阶段面向少量列修正仍主要使用 `ALTER TABLE ... UPDATE` 这类异步 mutation，它会重写涉及的整列数据，更适合低频批量订正；若业务需要按主键持续更新状态，常见做法是改用 `ReplacingMergeTree`（配合版本列与 `FINAL` 或查询侧去重），或者直接按分区重导。点查和频繁逐行更新依然不要交给 ClickHouse。
 
 ## 慢查询：先看索引，再谈参数
 
@@ -94,15 +100,19 @@ WHERE ts >= '2025-07-01 00:00:00'
   AND ts <  '2025-07-02 00:00:00';
 ```
 
-这里顺便纠正一个常见误解：ClickHouse 默认会开启 `optimize_move_to_prewhere`，自动把合适条件下的过滤从 `WHERE` 挪到 `PREWHERE`，并按列大小或统计信息排顺序，所以并不是只有手写 `PREWHERE` 才会提前过滤。显式写 `PREWHERE` 主要是为了控制过滤顺序，在自动搬移没选中或表达式较复杂时确保先读小列；是否生效可以用 `EXPLAIN PLAN actions = 1` 看 Prewhere info 确认。
+这里顺便纠正一个常见误解：ClickHouse 默认会开启 `optimize_move_to_prewhere`，自动把合适条件下的过滤从 `WHERE` 挪到 `PREWHERE`，并按列大小或统计信息排顺序，所以并不是只有手写 `PREWHERE` 才会提前过滤。
 
-调优时我固定看三个入口：`EXPLAIN indexes = 1` 看选中的 granule 比例和用了哪些索引；`system.query_log` 看 `read_rows`、`read_bytes`、`query_duration_ms` 和 ProfileEvents 里哪一步耗时；`system.parts` 看分区下 active part 数量是否异常、有没有大量小 part。`uniqExact` 若看板接受千分之几误差，可以改用 `uniq`，或建一张 `AggregatingMergeTree` 物化视图存 `uniqState`，查询时合并 `uniqMerge`。但物化视图的写入路径和过滤条件会增加写入开销，要连同写入吞吐一起评估；如果只是偶尔跑一次的分析查询，直接扫描原始表反而是更好的选择。
+显式写 `PREWHERE` 主要是为了控制过滤顺序，在自动搬移没选中或表达式较复杂时确保先读小列；是否生效可以用 `EXPLAIN PLAN actions = 1` 看 Prewhere info 确认。
+
+调优时我固定看三个入口：`EXPLAIN indexes = 1` 看选中的 granule 比例和用了哪些索引；`system.query_log` 看 `read_rows`、`read_bytes`、`query_duration_ms` 和 ProfileEvents 里哪一步耗时；`system.parts` 看分区下 active part 数量是否异常、有没有大量小 part。
+
+`uniqExact` 若看板接受千分之几误差，可以改用 `uniq`，或建一张 `AggregatingMergeTree` 物化视图存 `uniqState`，查询时合并 `uniqMerge`。但物化视图的写入路径和过滤条件会增加写入开销，要连同写入吞吐一起评估；如果只是偶尔跑一次的分析查询，直接扫描原始表反而是更好的选择。
 
 ## 升级前核对默认值
 
 新特性好用，但升级时最容易忽略的是默认行为和设置项变化。较稳妥的做法是先在测试集群用真实查询回放，对比 `system.query_log` 里的扫描行数和耗时，再灰度切流量；升级期间关注 merge 队列和 mutation 堆积，滚动升级时可以用 `compatibility` 设置临时贴近旧版本默认值，但不要长期依赖它。新类型和新语法也要看生态工具版本，客户端驱动、ORM 和备份工具未必第一时间适配 JSON 子列或新设置项。
 
-分区设计还是原来那套原则，不要因为支持了新类型就去打破：按高基数字段（比如 uid）做分区会让分区数量暴涨，元数据加载变慢，按天或按月分区配合合理的 ORDER BY 才是基本盘。评估一个特性是否值得开启时，先问它优化的是扫描、合并还是写入路径，再看自己的瓶颈在哪一侧；不加区分地打开所有新开关，往往只是把问题从查询延迟转移到后台合并和存储空间上。
+分区数量需要与数据基数、元数据加载和查询范围匹配。按 uid 等高基数字段分区会增加分区数量与元数据开销，按天或按月分区配合合适的 ORDER BY，可按查询条件限制扫描范围。启用新特性前，明确其影响的是扫描、合并还是写入路径，并核对当前瓶颈与后台合并、存储空间的开销。
 
 ## 参考文档
 

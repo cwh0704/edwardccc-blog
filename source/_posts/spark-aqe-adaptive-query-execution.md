@@ -10,68 +10,135 @@ tags:
 cover: /img/covers/spark-aqe-adaptive-query-execution.svg
 ---
 
-一条在测试环境跑得很顺的 SQL，换到生产数据量后既慢又容易 OOM。看物理计划：Shuffle 分区还是默认的 200 个，Join 是 SortMergeJoin，可右表只有几十 MB。问题出在 Catalyst 生成物理计划时主要依赖表和列统计信息；统计缺失、过期，或者过滤后的数据量在运行前根本算不出来，静态优化器只能按估算值"猜"。Spark 3.0 引入的 AQE（Adaptive Query Execution）把一部分决策推迟到 Shuffle 完成后，用真实的运行期统计再优化一次；从 Spark 3.2 开始 `spark.sql.adaptive.enabled` 默认开启。
+同一条 SQL 的过滤后数据量差异很大，静态计划却一直使用相同的 Shuffle 分区数和连接策略。补齐统计能改善估算，运行前仍无法准确获知每个分区的实际大小。AQE 把部分决策推迟到数据物化以后，利用运行期信息重写尚未执行的计划。
 
 <!-- more -->
 
-## AQE 的执行模型
+## Query Stage 是重规划的边界
 
-Spark SQL 的执行流程先由 Catalyst 生成初始物理计划，AQE 则把它按 Exchange（Shuffle）边界切成若干个 Query Stage。每个 Query Stage 先执行上游的 map 侧并物化 Shuffle 数据，同时收集 `MapOutputStatistics`（各分区的大小、行数、记录叶节点统计等），然后 `AdaptiveSparkPlanExec` 用这些统计重新优化剩余计划，再进入下一阶段。
+Spark 3.2 默认开启 `spark.sql.adaptive.enabled`。AQE 将物理计划按 Exchange 边界组织为 Query Stage，先执行可运行的阶段，收集实际输出统计，再规划其余部分。已经完成的 map 输出不会因为策略改变就消失，优化仍需要付出前一阶段的成本。
 
-这个模型也划定了 AQE 的作用范围：它只在 Exchange 边界上重新规划，并且要先把 map 输出物化下来。没有 Shuffle 的窄依赖链路不会在运行期重新切分任务；输入文件切分造成的倾斜也不在它的处理范围内。初始分区数仍由 `spark.sql.shuffle.partitions` 决定，也可以用 `spark.sql.adaptive.coalescePartitions.initialPartitionNum` 单独指定；AQE 拿到 Map Output 后只会合并相邻的小分区，不会凭空把初始分区拆得更多。
+Shuffle 的 map 输出统计包含各 reduce 分区的字节量；其他运行期统计来自物化后的阶段。不能把它当成任意叶节点的完整行数和分布直方图。重规划获得的是特定执行边界上的信息，源文件切分和进入 Exchange 前的长尾任务仍需单独处理。
 
-```properties
-# Spark 3.2 常用 AQE 配置（示例）
-spark.sql.adaptive.enabled=true
-spark.sql.adaptive.coalescePartitions.enabled=true
-# 合并分区的目标大小，默认 64MB
-spark.sql.adaptive.advisoryPartitionSizeInBytes=64MB
-# 3.2 默认是 true：优先保证并行度，会忽略上面的目标大小；要按目标大小合并需改成 false
-spark.sql.adaptive.coalescePartitions.parallelismFirst=false
-# 倾斜 Join 优化，默认开启
-spark.sql.adaptive.skewJoin.enabled=true
-spark.sql.adaptive.skewJoin.skewedPartitionFactor=5
-# 3.2 的配置名是 skewedPartitionThresholdInBytes，默认 256MB
-spark.sql.adaptive.skewJoin.skewedPartitionThresholdInBytes=256MB
-# 合并分区后优先本地读取 map 输出，减少一次网络拉取
-spark.sql.adaptive.localShuffleReader.enabled=true
-# 初始 Shuffle 分区数仍是上限，需要给足
-spark.sql.shuffle.partitions=400
+```mermaid
+flowchart LR
+  A[初始物理计划] --> B[执行 Exchange 上游]
+  B --> C[物化输出与运行期统计]
+  C --> D[重写未执行计划]
+  D --> E[执行剩余阶段]
+  E --> F[最终结果与最终计划]
 ```
 
-这里有个容易忽略的细节：3.2 为了兼容旧作业，新增了 `coalescePartitions.parallelismFirst` 并默认为 `true`。此时调度器不以 64MB 为目标，而是按集群默认并发度算一个更小的目标值，并把最小分区大小设为 1MB（`minPartitionSize`），结果就是作业仍然开出一堆小任务；只有手动设为 `false`，`advisoryPartitionSizeInBytes` 才会真正主导合并结果。
+### 初始计划不能代替最终计划
 
-## 运行期重写的三处决策
+执行前 `EXPLAIN` 中的 `isFinalPlan=false` 表示尚未完成自适应规划。要判断优化是否发生，需要对同一个查询触发 action，再检查最终执行计划。重新构造一条 SQL 并打印，只能得到新查询的初始计划，容易误判 AQE 没有生效。
 
-**动态合并小分区。** 初始 Shuffle 分区数由 `spark.sql.shuffle.partitions` 决定，许多作业沿用默认的 200，有的调大到几千，结果大量分区只有几 MB。AQE 在 map 阶段完成后拿到每个分区的实际大小，把相邻的小分区合并成较少的 reduce 分区。注意它**只会合并、不会拆分**：如果初始分区数太少导致每分区数据量过大，AQE 也无能为力，这时候仍要调大初始分区数。`advisoryPartitionSizeInBytes` 只是目标值，不是硬上限，实际分区大小会因合并策略略有偏差。3.2 的 local shuffle reader 在合并后尽量直接读本地 map 输出，不再做一次额外网络拉取；如果 map 输出已经不在本地（比如节点被回收），仍会退回到远端读取。
+AQE 只调整策略，不改变 SQL 的结果语义。聚合顺序变化可能影响浮点数的尾部误差，所以金额实验使用整数或定点类型。比较计划时同时核对结果，不能只因任务数量减少就接受改动。
 
-**Join 策略动态切换。** 规划阶段，如果优化器估算某一侧小于 `spark.sql.autoBroadcastJoinThreshold`（默认 10MB），就选 BroadcastHashJoin；估算错误时，可能明明只有几十 MB 的表走了 SortMergeJoin，或者相反把大表错误广播导致 driver OOM。AQE 在拿到真实 Shuffle 统计后，可以把 SortMergeJoin 转成 BroadcastHashJoin。3.2 起 AQE 有自己的广播阈值 `spark.sql.adaptive.autoBroadcastJoinThreshold`（默认沿用静态阈值），还支持在所有分区都很小时把 SortMergeJoin 转成 ShuffledHashJoin（受 `maxShuffledHashJoinLocalMapThreshold` 控制，默认 0 即关闭）。
+## 小分区合并如何改变 reduce 读取
 
-另外，AQE 的 `DemoteBroadcastHashJoin` 规则会在发现待关联一侧绝大多数分区为空（非空分区比例低于 `spark.sql.adaptive.nonEmptyPartitionRatioForBroadcastJoin`，默认 0.2）时，阻止该 Join 转为 BroadcastHashJoin，改走 SortMergeJoin 直接跳过空分区，避免白做广播开销；不过静态阶段依据统计直接选定的广播连接，如果广播端实际远大于估算，driver OOM 的风险并没有完全消失，显式 `BROADCAST` Hint 也不会被 AQE 覆盖。动态切换让初始统计不准时仍有机会走对计划，但也带来一个副作用：同一份 SQL 在不同数据量、不同运行中可能生成不同计划，性能排查时要看最终执行的计划，而不是只看 `explain` 的初始输出。
+初始 Shuffle 分区数来自 `spark.sql.shuffle.partitions`，也可以由 `coalescePartitions.initialPartitionNum` 覆盖。map 侧依然按初始布局写出文件，AQE 根据字节统计把相邻分区交给较少的读取任务。减少的是后续调度和读取分片，已经完成的 map 工作不会被省掉。
 
-**倾斜 Join 自动拆分。** 当一个 Shuffle 分区的数据量超过中位数的 `skewedPartitionFactor` 倍，并且绝对大小超过 `skewedPartitionThresholdInBytes` 时，AQE 会把倾斜分区拆成若干子分区分别处理，必要时只复制另一侧对应的 key，避免单个 task 拖慢整个 stage。它作用于 Shuffle 类的 Join（3.2 起 SortMergeJoin 和 ShuffledHashJoin 都支持），对纯聚合倾斜无效。实际经验是：两个阈值要一起满足才会触发，某些倾斜分区只有几十 MB 时不会触发；如果倾斜非常严重（一个 key 占了一半数据），拆分后仍可能有一个子分区较慢，必要时还得配合加盐或业务隔离。
+合并受目标分区大小与最小大小约束。Spark 3.2 的 `coalescePartitions.parallelismFirst` 默认是 `true`，会优先并行度并忽略默认的 64MB 建议大小；设置成 `false` 才更直接地按建议大小合并。建议值也不等于每个最终任务的硬上限。
 
-```sql
--- 示例：AQE 下观察物理计划；EXPLAIN 中 AdaptiveSparkPlan 的 isFinalPlan=false 表示尚未执行
-EXPLAIN FORMATTED
-SELECT s.shop_id, COUNT(DISTINCT o.order_id) AS order_cnt, SUM(o.pay_amount) AS pay_amt
-FROM dwd_trade_order o
-JOIN dim_shop s ON o.shop_id = s.shop_id
-WHERE o.dt = '2022-06-08' AND o.status = 'PAID'
-GROUP BY s.shop_id;
+| 参数 | Spark 3.2 默认值 | 实际约束 |
+| --- | --- | --- |
+| `adaptive.enabled` | `true` | 自适应总开关 |
+| `coalescePartitions.enabled` | `true` | 合并相邻的小分区 |
+| `coalescePartitions.parallelismFirst` | `true` | 优先保留并行度 |
+| `advisoryPartitionSizeInBytes` | `64MB` | 合并与倾斜拆分的建议大小 |
+| `skewJoin.skewedPartitionFactor` | `5` | 相对中位数的倾斜条件 |
+| `skewJoin.skewedPartitionThresholdInBytes` | `256MB` | 倾斜的绝对大小条件 |
+
+普通合并只减少分区，无法修复初始分区过少。倾斜连接另有拆分机制，不能把两者合成“所有大分区都可以拆”。输入存在不可切分的大文件时，读取瓶颈也出现在 AQE 获得统计之前。
+
+合并后的任务会读取一组连续分区，字节总量接近建议值即可，没有必要保持每个任务完全一样大。过大的建议值可能降低并行度并增加单任务内存，过小又保留大量调度开销。调试时要看最终分区规格与任务数，不能仅凭参数已经设置就认定生效。
+
+多个交换节点共同参与连接时，需要协调读取分区布局，否则相同键可能落入不匹配的任务。自适应计划处理的是一组相关交换节点的读取安排，不能只拿一侧的分区数量推算连接并发。最终计划中每个阶段的关系比单个节点数字更有解释力。
+
+## 连接切换与倾斜拆分
+
+运行期发现一侧小于 `spark.sql.adaptive.autoBroadcastJoinThreshold`，可能将 SortMergeJoin 转成 BroadcastHashJoin。该阈值默认沿用静态广播阈值，静态阈值默认 10MB。转换可以节省后续排序，但若前置 Shuffle 已经物化，无法获得一开始就广播的全部收益。
+
+`localShuffleReader` 在不再需要原有分区布局时尝试就近读取输出，典型场景是连接改为广播。它不承诺合并分区后一定消除远程读取；文件所在节点丢失时，也需要从可用位置读取或重算。广播大小还需按展开后的哈希表估计，不能只比较磁盘压缩字节。
+
+显式广播 hint 可能限制优化器的选择。非空分区比例等规则也会抑制不合适的广播转换，不能断言“小于阈值一定广播”。`maxShuffledHashJoinLocalMapThreshold` 默认是零，若要优先选择 ShuffledHashJoin，需要同时满足局部分区大小与建议大小约束。
+
+Spark 3.2 的倾斜连接优化面向 SortMergeJoin。分区要同时超过中位数的倍数与绝对阈值才被识别为倾斜；拆分按 map 输出块组织，并按连接语义复制匹配侧的数据。一个巨大 map 块仍可能无法充分拆开，复制也会增加读取成本。
+
+拆分要保持匹配结果完整，所以连接类型和复制方向有约束。纯聚合、窗口热点不能直接套用连接倾斜优化；对单个超级 key，需要考虑预聚合、拆热点或两阶段计算。通过加盐改变 key 时，还要保证第二次归并和维表扩展语义正确。
+
+当大部分分区为空，中位数可能很小，相对阈值不足以过滤噪声，绝对阈值仍必须满足。降低阈值虽然容易让测试触发拆分，也可能使正常分区被反复复制。生产验收要统计热点键的占比、拆分次数和额外读取量，不能只确认倾斜标记出现。
+
+广播转换的收益还取决于小表是否能稳定装入内存。多个并发查询各自广播不同版本的小表，会叠加缓存和构建开销；统计字节低于阈值也不保证内存安全。遇到这种回归，应先限制广播并发或恢复排序连接，再评估阈值，避免依赖一次成功运行。
+
+## 本地验证小分区合并
+
+### 同一份输入检查计划与结果
+
+使用 Spark 3.2.0、Scala 2.12 和 JDK 8，运行本地两个工作线程。输入是完整 schema 的确定性内存数据，输出用 `collect` 校验，不需要 Hive、Kafka 或外部表。保存为 `aqe.scala`，只调整合并相关参数，不混入连接或性能跑分。
+
+```scala
+import org.apache.spark.sql.Row
+import org.apache.spark.sql.types._
+import org.apache.spark.sql.functions._
+
+spark.sparkContext.setLogLevel("ERROR")
+spark.conf.set("spark.sql.shuffle.partitions", "32")
+spark.conf.set("spark.sql.adaptive.enabled", "true")
+spark.conf.set("spark.sql.adaptive.coalescePartitions.enabled", "true")
+spark.conf.set("spark.sql.adaptive.coalescePartitions.parallelismFirst", "false")
+spark.conf.set("spark.sql.adaptive.advisoryPartitionSizeInBytes", "64MB")
+val schema = StructType(Seq(
+  StructField("order_id", LongType, false),
+  StructField("shop_id", IntegerType, false),
+  StructField("amount", LongType, false)
+))
+val input = (0 until 2000).map(i => Row(i.toLong, i % 4, 1L))
+val orders = spark.createDataFrame(
+  spark.sparkContext.parallelize(input, 4), schema)
+def query() = orders.groupBy("shop_id").agg(sum("amount").as("total"))
+val adaptive = query()
+println("INITIAL=" + adaptive.queryExecution.executedPlan.toString)
+val actual = adaptive.collect().toSeq.sortBy(_.getInt(0))
+val finalPlan = adaptive.queryExecution.executedPlan.toString
+println("FINAL=" + finalPlan)
+assert(finalPlan.contains("isFinalPlan=true"))
+assert(finalPlan.contains("coalesced"))
+println("ROWS=" + actual.mkString(","))
+spark.conf.set("spark.sql.adaptive.enabled", "false")
+val baseline = query().collect().toSeq.sortBy(_.getInt(0))
+assert(actual == baseline)
+println("SAME_RESULT=" + (actual == baseline))
 ```
 
-想看实际执行后的最终计划，`EXPLAIN` 不够，要去 Spark UI 的 SQL 详情里看每个 Query Stage 的 final plan，或者调高 `spark.sql.adaptive.logLevel` 观察优化日志。
+```bash
+/opt/spark/bin/spark-shell --master 'local[2]' \
+  --conf spark.ui.enabled=false -i aqe.scala < /dev/null
+```
 
-## AQE 覆盖不到的情况
+本地容器尝试在限时内未完成，合并断言尚未获得实测确认。本地测试环境预期输出只列计划特征和确定性结果，执行耗时不作为比较对象。
 
-AQE 只在 Join 和 Shuffle 分区上做运行期调整，有些问题它管不到。聚合倾斜和窗口倾斜只拖慢单个 task，倾斜 Join 优化对 `GROUP BY` 超级 key 或窗口函数分布不均不起作用，需要预先聚合、拆分热点或做两阶段聚合。分区数方面，coalesce 只合不拆，`spark.sql.shuffle.partitions` 仍是初始并行度上限，几 TB 数据只给 200 个初始分区，AQE 也变不出更多并行度。
+```text
+INITIAL: AdaptiveSparkPlan isFinalPlan=false
+INITIAL: Exchange hashpartitioning(shop_id, 32)
+FINAL: AdaptiveSparkPlan isFinalPlan=true
+FINAL: AQEShuffleRead coalesced
+ROWS=[0,500],[1,500],[2,500],[3,500]
+SAME_RESULT=true
+```
 
-窄依赖和文件倾斜发生在进入 AQE 之前。分区读取数由文件大小和 split 决定，某个超大不可切分文件或数据分布不均的文件会让 task 在优化前就慢下来，调 `spark.sql.files.maxPartitionBytes` 或先合并小文件更直接。Structured Streaming 同样不在覆盖范围内：Spark 3.2 的 AQE 面向批处理查询，流作业的微批优化仍靠手动分区和状态管理。
+预期结果中，四个店铺各有五百条单位金额记录，打开和关闭 AQE 时金额一致。`coalesced` 用于确认本次小分区合并，性能收益、广播转换与倾斜拆分需另设用例验证。若断言失败，应保留完整计划，检查 Exchange 是否存在、配置是否作用于同一会话。
 
-还有几个容易忽略的限制。显式 `BROADCAST` Hint 的优先级高于动态决策；对已缓存的数据，AQE 只能在缓存边界之外重新规划，缓存前后的计划要分开测试；计划随运行期统计变化，复现问题得去 Spark UI 看每个 Query Stage 的最终计划、Shuffle 读写大小和任务耗时分布。调参时一次只改一个配置并记录输入规模，否则很难判断收益来自 AQE 还是数据本身的变化。
+## 失效边界与回滚判断
 
-判断一个作业要不要依赖 AQE，先看两件事：统计信息能不能补齐、Shuffle 之后的数据量是否稳定可预测。如果表统计很准、数据分布固定，AQE 带来的收益有限，先把 `spark.sql.shuffle.partitions`、Join 顺序和倾斜 key 理顺更划算；统计缺失、数据量波动大、过滤后规模变化明显的离线作业，开启 AQE 往往能省掉一轮手工调参。
+Structured Streaming 查询不使用这套批查询 AQE。状态分区、窗口清理和流输出提交需要按流执行模型设计，不能拿离线合并参数直接迁移。已缓存的数据同样要区分缓存构建阶段与读取缓存后的阶段，输入变化可能被缓存遮住。
+
+executor 丢失会使 Shuffle 输出失效，调度器可以重算相关阶段，但这属于任务恢复。重规划不会撤销已经发生的外部写入，也不会让带副作用的 UDF 自动具有幂等性。SQL 应尽量保持计算纯粹，结果提交由明确的输出协议负责。
+
+出现回归时保留输入快照、初始和最终计划、配置以及任务分布，先撤回最近修改的单项参数。可以关闭某个自适应功能，必要时关闭总开关与基线对照；不要同时改广播阈值、分区数和输入规模，否则无法解释收益来源。
+
+选择 AQE 的理由是数据规模和过滤结果存在波动，仍须维护统计与合理初始并行度。稳定的查询也要检查扫描、聚合热点和缓存行为。验收依据是结果正确、最终策略符合资源边界，任务数量减少只是其中一项观测。
 
 ## 参考文档
 

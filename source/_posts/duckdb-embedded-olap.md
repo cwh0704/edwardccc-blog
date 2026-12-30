@@ -10,67 +10,121 @@ tags:
 cover: /img/covers/duckdb-embedded-olap.svg
 ---
 
-本地有一份按天分区的 Parquet 日志，想先按接口统计延迟分位数，再决定要不要上正式任务。为一次探索起一个 Spark 集群太重，用 pandas 全量读进内存又可能把内存打满；`pip install duckdb` 之后一行 `read_parquet` 就能跑完。DuckDB 常出现在这类场景里，不过它和更快的 SQLite 或单机版 ClickHouse 不是一回事：列式存储、向量化执行和完整的事务语义被塞进了一个进程内的库，这决定了它擅长什么，也划出了不适合它的场景。
+一份按天归档的日志，只需要查某个接口的请求数和延迟分位数，启动分布式任务会增加准备成本。DuckDB 可以在进程内直接查询 Parquet，但“直接查”仍涉及解码、内存分配和文件读取。判断是否适合嵌入应用，需要同时看扫描路径、文件布局、并发写入和资源隔离。
 
 <!-- more -->
 
-## 进程内执行：省掉的不只是部署
+## 进程内执行与读取剪枝
 
-DuckDB 是 C++ 实现的嵌入式分析库，没有独立 server 进程，应用或命令行直接调用库执行 SQL。执行引擎按列组织数据，以向量为单位在算子间传递，默认一个标准向量是 2048 行；聚合、哈希连接、排序都在紧凑的列内存上完成，配合多线程并行扫描，对全表扫描和分组聚合这类 OLAP 负载很友好。向量化带来的好处不只是快，还包括更好的 CPU 缓存局部性和压缩执行，字符串、字典编码列可以在压缩态下直接参与计算。
+DuckDB 没有独立服务进程，应用通过库调用执行 SQL。列式算子以向量传递数据，标准向量包含二千零四十八行，减少逐行调用和分支判断。聚合、排序、连接仍然需要中间状态；省掉网络传输，不会省掉这些算子的计算量，更不会自动获得跨机器执行能力。
 
-省掉导入的“零拷贝直查”更实用：Parquet、CSV、JSON 甚至对象存储上的文件都能直接作为表来查，不需要先建表导入。Parquet 的列裁剪、行组统计信息和分区裁剪会被下推，只读需要的列和行组：
+Parquet 直查的收益来自少读数据。投影下推只读取查询涉及的列，行组统计允许排除不可能匹配的范围，目录中的 Hive 分区值允许跳过整批文件。这三层剪枝依赖不同信息：目录过滤成功，不代表文件内部的行组也被跳过；查询结果只有三行，也不能据此推断只读了三行。
 
-```sql
--- 直接查询本地按天分区的 Parquet；hive_partitioning 会自动识别 dt=... 目录
-SELECT date_trunc('minute', ts) AS minute,
-       count(*) AS reqs,
-       quantile_cont(latency_ms, 0.95) AS p95
-FROM read_parquet('logs/dt=2025-09-15/*.parquet', hive_partitioning = true)
-WHERE dt = DATE '2025-09-15'
-  AND service = 'order-api'
-GROUP BY 1
-ORDER BY 1;
+### 文件布局决定过滤的粒度
+
+按日期分区适合时间范围查询，按高基数字段逐值分目录容易产生大量小文件。文件内部按常用范围列排序，可以收紧行组最小值和最大值，但每次重写都要支付排序成本。全量扫描且只做一次的探索，先排序再查询可能比直接扫描更昂贵，布局优化应围绕反复出现的查询。
+
+直查外部文件也不等于无条件零拷贝。压缩页需要解码，字符串和聚合状态会分配内存。文件来自对象存储时，还会遇到请求次数、凭据和重试问题。原生数据库表与外部文件应分别记录读取成本，不能把本地缓存命中的结果推广成远端访问能力。
+
+## 用六行数据验证分区读取
+
+实验固定使用 DuckDB 一点四版本，只写临时目录，不读取业务文件。两个日期各生成一个分区，目标日期包含三个订单接口请求和一个其他接口请求。查询同时过滤日期与接口，断言计数、总延迟和连续分位数，再查看实际读取文件数。安装命令可放入独立虚拟环境。
+
+```bash
+python3 -m venv /tmp/duckdb-lab-env
+/tmp/duckdb-lab-env/bin/python -m pip install duckdb==1.4.0
 ```
-
-查询只涉及少数列、又带分区过滤时，直查通常比先导入更快，因为省掉了写表和解析其余列的开销。遇到反复扫描大部分列的交互式分析，可以先 `CREATE TABLE ... AS SELECT` 或 `COPY ... TO ... (FORMAT parquet)` 落到本地文件；如果过滤集中在某一列，按该列排序后再写入，Hive 分区和行组 min/max 统计能让后续查询跳过更多数据块。点查为主的小表可以建 ART 索引，但普通范围扫描更依赖分区、排序和列裁剪，索引帮不上太多忙。
-
-## 扩展机制与 Python 工作流
-
-DuckDB 把不少能力拆成扩展，按需 `INSTALL` / `LOAD`：`httpfs` 负责 S3、HTTP 和 HTTPS 文件，`iceberg`、`delta` 读写湖表，`postgres_scanner`、`sqlite_scanner` 让本地库与外部数据库做联邦查询，`spatial` 处理地理数据，`json` 处理 JSON 文件。核心扩展通常会自动安装和加载，`autoinstall_known_extensions` 和 `autoload_known_extensions` 默认开启；生产脚本里最好显式 `INSTALL AND LOAD` 并固定 DuckDB 与扩展版本，必要时关闭自动安装，避免运行时从网络拉取未知版本。`duckdb_extensions()` 可以查看当前已安装和已加载的扩展。
-
-2025 年 9 月发布的 1.4.0 是长期支持版本，官方提供一年社区支持，还加入了数据库加密、`MERGE` 语句和 Iceberg 写入，生产环境适合锁定这种 LTS 版本；此前的 1.3 已经结束支持。
-
-在 Python 里它和 Arrow 生态衔接得很好，查询结果可以直接转成 Arrow Table、Polars 或 pandas DataFrame，减少序列化拷贝；反过来也可以直接在 pandas DataFrame 上执行 SQL：
 
 ```python
+import datetime
+import tempfile
+from pathlib import Path
 import duckdb
 
-con = duckdb.connect(":memory:")
-con.execute("SET threads = 4; SET memory_limit = '4GB';")
-con.execute("INSTALL httpfs; LOAD httpfs;")
-con.execute("SET s3_region = 'ap-east-1';")
-# 生产环境建议用 CREATE SECRET 管理凭据，避免把密钥写进 SQL
-
-# 按天汇总后直接交给下游做可视化
-table = con.execute("""
-    SELECT date_trunc('day', ts) AS dt, count(*) AS failures
-    FROM read_parquet('s3://example-bucket/logs/2025-09/*.parquet')
-    WHERE status >= 500
-    GROUP BY 1 ORDER BY 1
-""").fetch_arrow_table()
+with tempfile.TemporaryDirectory(prefix="duckdb-lab-") as work:
+    with duckdb.connect(":memory:") as con:
+        con.execute("SET threads = 2; SET memory_limit = '128MB';")
+        con.execute("""
+            CREATE TABLE logs (
+                dt DATE, service VARCHAR, latency_ms INTEGER
+            );
+            INSERT INTO logs VALUES
+                ('2025-09-15', 'order-api', 10),
+                ('2025-09-15', 'order-api', 30),
+                ('2025-09-15', 'order-api', 50),
+                ('2025-09-15', 'other-api', 999),
+                ('2025-09-16', 'order-api', 80),
+                ('2025-09-16', 'order-api', 100);
+        """)
+        out = (Path(work) / "logs").as_posix()
+        con.execute(f"COPY logs TO '{out}' (FORMAT PARQUET, PARTITION_BY (dt))")
+        sql = f"""
+            SELECT dt, count(*), sum(latency_ms),
+                   quantile_cont(latency_ms, 0.95)
+            FROM read_parquet('{out}/**/*.parquet', hive_partitioning = true)
+            WHERE dt = DATE '2025-09-15' AND service = 'order-api'
+            GROUP BY dt ORDER BY dt
+        """
+        rows = con.execute(sql).fetchall()
+        assert len(rows) == 1
+        assert rows[0][:3] == (datetime.date(2025, 9, 15), 3, 90)
+        assert abs(rows[0][3] - 48.0) < 1e-9
+        print("files", len(list(Path(out).rglob("*.parquet"))))
+        for day, count, total, p95 in rows:
+            print(day.isoformat(), count, total, f"{p95:.1f}")
+        plan = con.execute("EXPLAIN ANALYZE " + sql).fetchone()[1]
+        for line in plan.splitlines():
+            if "Scanning Files:" in line or "Total Files Read:" in line:
+                print(line.strip("│ "))
 ```
 
-这类结构很适合放进数据管道的单元测试和本地复现：把线上样例脱敏后导出成几十 MB 的 Parquet，在 CI 里用 DuckDB 跑一遍 SQL 转换，断言行数、主键唯一性和关键字段分布；或者把流批两套结果在小样本上做一次对数。它比启动 Spark 本地模式轻得多，也不依赖外部集群。另一个常见用法是处理导出的 CSV 和 JSON 日志，省去先写导入脚本的步骤。
+本地测试环境实际输出，列顺序是日期、请求数、总延迟、九十五分位延迟，单位为毫秒。
 
-## 并发、内存与读取细节
+```text
+files 2
+2025-09-15 3 90 48.0
+Scanning Files: 1/2
+Total Files Read: 1
+```
 
-并发模型是首先要搞清楚的。DuckDB 面向单机分析，同一个数据库文件在同一时间只允许一个读写作进程；多个进程可以同时以只读模式打开同一个文件，但不能跨进程写入。单进程内部支持多线程读写，通过 MVCC 和乐观并发控制处理冲突，并发修改同一行时后提交的事务会得到冲突错误，需要重试。多个连接可以在进程内并发读，读写不会互相阻塞，但这不等于它是高并发 OLTP 库，把它塞进常驻在线服务承接高频点写并不合适。文件放在网络文件系统上时还要留意文件锁行为。
+分位数四十八来自十、三十、五十之间的连续插值，与取排序后某个离散元素不同。实验确认日期目录被裁剪、其他接口被过滤，没有测量吞吐，也没有证明行组统计生效。六行数据不足以检验落盘、大文件并行读取和小文件调度开销，相关结论不能从这段输出推导。
 
-资源上限的默认值在容器里往往不合适。默认内存上限大约是物理内存的 80%，线程数默认等于 CPU 核数，临时目录默认是数据库文件同名的 `.tmp` 目录，内存库则是当前目录下的 `.tmp`。显式设置 `memory_limit`、`threads`、`temp_directory` 和 `max_temp_directory_size` 后，内存不足时会落盘完成外存计算；不过同一查询里包含多个阻塞算子（`GROUP BY`、`JOIN`、`ORDER BY`、窗口函数）时仍可能 OOM，`list()`、`string_agg()` 这类聚合和 `PIVOT` 也不支持落盘。大量写入时设置 `preserve_insertion_order = false` 可以降低内存占用。排查查询计划先用 `EXPLAIN ANALYZE` 看扫描量、基数估计和哈希表大小，再决定是否先过滤、预聚合或调整分区。
+## 一次探索与重复分析的分界
 
-数据读取也有不少细节。`read_csv_auto` 只抽样部分行推断列类型，前几行都是数字、后面混入空串的列就会报错，生产脚本应显式给出 `columns` 或完整读取选项；Hive 分区列会自动推断为 DATE、TIMESTAMP 或 BIGINT，推断不符合预期时用 `hive_types` 指定或用 SQL 显式转换；Parquet 小文件过多会让调度和元数据开销盖过扫描收益，归档时记得合并或按分区重写。另外，多次查询同一个 CSV 会重复解析，导入成原生表或 Parquet 再查更划算。
+重复查询 CSV 会重复解析文本，并再次承担类型推断成本。字段格式稳定时，显式指定列类型比抽样推断可靠；金额列后半段出现空串、日期列混入异常值，都应在导入阶段明确报错或记录拒绝行，不能静默改成字符串让下游统计失去含义。
 
-能力边界方面，DuckDB 没有分布式执行，数据量超过单机内存和磁盘承受范围时，该上 Spark 或分布式数仓还是得上；高并发点查交给 Redis 或 OLTP 数据库更合适。它真正擅长的是单机范围内的分析：ETL 原型、离线对账、日志排查、数据管道测试和嵌入式分析功能。
+| 数据形态 | 优先路径 | 需要验证的代价 |
+| --- | --- | --- |
+| 单次读取少数列 | 直接查询 Parquet | 文件打开与解码 |
+| 重复扫描同一份 CSV | 导入原生表或转 Parquet | 首次转换与临时空间 |
+| 高频范围过滤 | 分区并调整行组布局 | 重写成本与文件数量 |
+| 多进程在线点写 | 使用服务型数据库 | 连接与事务管理 |
+
+原生表适合反复连接、聚合和校验，代价是多保存一份数据。转换任务需要固定源文件清单与完成标记，失败后输出目录不能被后续任务误当成完整分区。先写新目录、校验行数和关键列，再切换读取位置，保留旧文件直到验收通过，回滚才有明确落点。
+
+数据管道测试可以复用这套临时目录模式。除行数外，还要断言主键是否重复、连接是否放大、空值是否改变分组。小样本适合验证转换语义；资源上限和执行时间应在另一套接近实际分布的样本中评估，避免把正确性测试包装成性能证据。
+
+## 资源上限与扩展加载
+
+默认内存限制大约按可用物理内存的八成设置，但它主要约束缓冲管理器，无法覆盖所有进程分配。容器内仍需设置进程级内存限制，线程数也应显式收紧。排序、哈希连接和窗口计算同时存在时，中间状态可能叠加，调大内存不应成为唯一处理手段。
+
+临时目录承担外存计算的溢写，应放在容量可监控的独立位置。磁盘满、目录不可写和进程被终止都可能使查询失败。降低并发、先过滤再连接、分批物化中间结果，可以缩小峰值状态；这些改写需对照行数和空值语义，确认减少输入后仍保留原查询结果。
+
+### 扩展应在部署阶段确定
+
+网络文件访问等能力依赖扩展。自动安装和自动加载方便探索，却会把网络可用性带入任务启动路径。部署时固定数据库与扩展版本，提前安装并验证加载，运行阶段限制不必要的下载。扩展安装失败不能回退到无过滤的全量读取，也不应绕过凭据检查。
+
+数据库加密、合并写入等能力不影响本篇实验选择，基础验证无需额外扩展。资源配置应由任务复杂度决定，保留线程、内存和临时空间的原配置，出现回归时先恢复配置与文件布局。运行成功只代表这次查询完成，进程峰值内存仍需单独观察。
+
+## 文件并发与应用边界
+
+同一数据库文件的读写由单个进程管理，进程内部可使用多个连接和线程。多个进程同时访问时应采用只读方式，不能把同一可写文件挂给多个服务实例。单进程内的乐观并发控制也会产生更新冲突，重试需要有次数和时间预算，不能无限等待。
+
+外部 Parquet 文件不受数据库事务统一保护。扫描期间被覆盖、删除或追加的目录，可能产生缺文件、重复读取或不同查询看到不同输入。用不可变文件和固定清单定义快照，比依赖目录即时枚举更可控；删除旧分区前需确认没有读者仍在使用。
+
+嵌入常驻应用时，分析查询和请求处理共享进程命运。大聚合触发内存不足，可能同时影响在线接口；长查询也会占用工作线程。独立工作进程、队列限流和取消预算能隔离这种风险，不能仅凭没有服务端部署就认为没有运维成本。
+
+适用范围可以落到具体约束：数据与中间状态在单机资源内、写入归属明确、文件发布有原子边界、失败能够重跑。需要跨节点执行、多写进程事务或高并发点更新时，应保留服务型数据库或分布式引擎，让 DuckDB 承担探索、对账和转换测试。
 
 ## 参考文档
 

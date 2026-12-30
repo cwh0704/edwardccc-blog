@@ -1,0 +1,1191 @@
+{
+  "scope": "Only the twelve assigned database and messaging posts; no shared tooling edits, commits or pushes",
+  "checks": {
+    "strict_quality_errors": [],
+    "reference_count": 61,
+    "all_references_verified_http_200_at_least_once": true,
+    "reference_recheck_failures": [
+      {
+        "url": "https://github.com/mysql/mysql-server/blob/mysql-5.7.19/storage/innobase/row/row0sel.cc",
+        "status_and_url": "000 https://github.com/mysql/mysql-server/blob/mysql-5.7.19/storage/innobase/row/row0sel.cc",
+        "exit_code": 28,
+        "error": "curl: (28) Connection timed out after 10002 milliseconds"
+      }
+    ]
+  },
+  "container_cleanup": [
+    {
+      "container": "post-data-pgvector-j15",
+      "command": [
+        "docker",
+        "rm",
+        "--force",
+        "--volumes",
+        "post-data-pgvector-j15"
+      ],
+      "exit_code": 124,
+      "stdout": "None",
+      "stderr": "None"
+    },
+    {
+      "container": "post-data-pgvector08-j15",
+      "command": [
+        "docker",
+        "rm",
+        "--force",
+        "--volumes",
+        "post-data-pgvector08-j15"
+      ],
+      "exit_code": 124,
+      "stdout": "None",
+      "stderr": "None"
+    },
+    {
+      "container": "post-data-mysql32-j15",
+      "command": [
+        "docker",
+        "rm",
+        "--force",
+        "--volumes",
+        "post-data-mysql32-j15"
+      ],
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": "Error response from daemon: No such container: post-data-mysql32-j15\n"
+    },
+    {
+      "container": "post-data-mysql32-fast-j15",
+      "command": [
+        "docker",
+        "rm",
+        "--force",
+        "--volumes",
+        "post-data-mysql32-fast-j15"
+      ],
+      "exit_code": 124,
+      "stdout": "None",
+      "stderr": "None"
+    },
+    {
+      "container": "post-data-mysql57-j15",
+      "command": [
+        "docker",
+        "rm",
+        "--force",
+        "--volumes",
+        "post-data-mysql57-j15"
+      ],
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": "Error response from daemon: No such container: post-data-mysql57-j15\n"
+    },
+    {
+      "container": "post-data-mysql57-debug-j15",
+      "command": [
+        "docker",
+        "rm",
+        "--force",
+        "--volumes",
+        "post-data-mysql57-debug-j15"
+      ],
+      "exit_code": 0,
+      "stdout": "post-data-mysql57-debug-j15\n",
+      "stderr": ""
+    },
+    {
+      "container": "post-data-mysql23-j15",
+      "command": [
+        "docker",
+        "rm",
+        "--force",
+        "--volumes",
+        "post-data-mysql23-j15"
+      ],
+      "exit_code": 0,
+      "stdout": "post-data-mysql23-j15\n",
+      "stderr": ""
+    }
+  ],
+  "posts": [
+    {
+      "slug": "clickhouse-query-optimization",
+      "file": "/root/blog/source/_posts/clickhouse-query-optimization.md",
+      "date": "2021-04-24 20:16:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "5607bf8cffc9f0a4460cc87a7e7fe5c8eb954a5dbedd44ec3ff760ffebea12e6",
+      "metrics": {
+        "slug": "clickhouse-query-optimization",
+        "main_chars": 5243,
+        "hanzi": 1962,
+        "h2": 5,
+        "h3": 3,
+        "code_blocks": 4,
+        "max_para": 129,
+        "has_table": true,
+        "has_ascii": false,
+        "has_mermaid": false,
+        "has_image": false
+      },
+      "syntax_checks": [
+        {
+          "block": 3,
+          "language": "python",
+          "check": "ast.parse",
+          "passed": true
+        }
+      ],
+      "experiments": [
+        {
+          "name": "article python block 3",
+          "command": [
+            "/usr/bin/python3",
+            "-I",
+            "/tmp/post-data-check.j15N1z/clickhouse-query-optimization-3.py"
+          ],
+          "exit_code": 0,
+          "stdout": "model partition_rows 6 granules 2 covered_rows 4\n",
+          "stderr": ""
+        }
+      ],
+      "verification": {
+        "service_executed": false,
+        "model_executed": true,
+        "mysql57_service_experiment_incomplete": false
+      },
+      "expected_output_blocks": [
+        "新写入的视图：gmv=11000，buyers=2\n回填后的视图：gmv=14000，buyers=3\n明细交叉校验：orders=4，gmv=14000，buyers=3",
+        "model partition_rows 6 granules 2 covered_rows 4"
+      ],
+      "limitations": [
+        "SQL 未连接 ClickHouse 21.3 服务，输出为本地测试环境预期输出。",
+        "Python 粒度模型假设单片段和固定粒度，不是系统读取量或性能证据。"
+      ],
+      "references": [
+        {
+          "url": "https://raw.githubusercontent.com/ClickHouse/ClickHouse/v21.3.3.14-lts/docs/en/engines/table-engines/mergetree-family/mergetree.md",
+          "status_and_url": "200 https://raw.githubusercontent.com/ClickHouse/ClickHouse/v21.3.3.14-lts/docs/en/engines/table-engines/mergetree-family/mergetree.md",
+          "exit_code": 0
+        },
+        {
+          "url": "https://raw.githubusercontent.com/ClickHouse/ClickHouse/v21.3.3.14-lts/docs/en/sql-reference/statements/create/view.md",
+          "status_and_url": "200 https://raw.githubusercontent.com/ClickHouse/ClickHouse/v21.3.3.14-lts/docs/en/sql-reference/statements/create/view.md",
+          "exit_code": 0
+        },
+        {
+          "url": "https://raw.githubusercontent.com/ClickHouse/ClickHouse/v21.3.3.14-lts/docs/en/engines/table-engines/mergetree-family/aggregatingmergetree.md",
+          "status_and_url": "200 https://raw.githubusercontent.com/ClickHouse/ClickHouse/v21.3.3.14-lts/docs/en/engines/table-engines/mergetree-family/aggregatingmergetree.md",
+          "exit_code": 0
+        },
+        {
+          "url": "https://altinity.com/blog/2017-11-27-clickhouse-primary-keys",
+          "status_and_url": "200 https://altinity.com/blog/2017-11-27-clickhouse-primary-keys",
+          "exit_code": 0
+        },
+        {
+          "url": "https://altinity.com/blog/clickhouse-materialized-views-illuminated-part-1",
+          "status_and_url": "200 https://altinity.com/blog/clickhouse-materialized-views-illuminated-part-1",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": true
+    },
+    {
+      "slug": "duckdb-embedded-olap",
+      "file": "/root/blog/source/_posts/duckdb-embedded-olap.md",
+      "date": "2025-10-15 21:44:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "c4a3964649be3605a80d7926eefda4a108b32848f1676cb2138625c5e9761c3c",
+      "metrics": {
+        "slug": "duckdb-embedded-olap",
+        "main_chars": 4398,
+        "hanzi": 1854,
+        "h2": 5,
+        "h3": 2,
+        "code_blocks": 3,
+        "max_para": 126,
+        "has_table": true,
+        "has_ascii": false,
+        "has_mermaid": false,
+        "has_image": false
+      },
+      "syntax_checks": [
+        {
+          "block": 1,
+          "language": "bash",
+          "check": "bash -n",
+          "passed": true,
+          "stderr": ""
+        },
+        {
+          "block": 2,
+          "language": "python",
+          "check": "ast.parse",
+          "passed": true
+        }
+      ],
+      "experiments": [
+        {
+          "name": "article python block 2",
+          "command": [
+            "/tmp/post-data-check.j15N1z/venv/bin/python",
+            "-I",
+            "/tmp/post-data-check.j15N1z/duckdb-embedded-olap-2.py"
+          ],
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "Traceback (most recent call last):\n  File \"/tmp/post-data-check.j15N1z/duckdb-embedded-olap-2.py\", line 7, in <module>\n    with duckdb.connect(\":memory:\") as con:\n         ~~~~~~~~~~~~~~^^^^^^^^^^^^\n  File \"/tmp/post-data-check.j15N1z/duckdb-embedded-olap-2.py\", line 31, in <module>\n    assert rows == [(datetime.date(2025, 9, 15), 3, 90, 48.0)]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"
+        },
+        {
+          "name": "article python block 2",
+          "command": [
+            "/tmp/post-data-check.j15N1z/venv/bin/python",
+            "-I",
+            "/tmp/post-data-check.j15N1z/duckdb-embedded-olap-2.py"
+          ],
+          "exit_code": 0,
+          "stdout": "files 2\n2025-09-15 3 90 48.0\nScanning Files: 1/2\nTotal Files Read: 1\n",
+          "stderr": ""
+        }
+      ],
+      "verification": {
+        "service_executed": true,
+        "model_executed": false,
+        "mysql57_service_experiment_incomplete": false
+      },
+      "expected_output_blocks": [
+        "files 2\n2025-09-15 3 90 48.0\nScanning Files: 1/2\nTotal Files Read: 1"
+      ],
+      "limitations": [
+        "DuckDB 1.4.0 六行本地 Parquet 实测，仅验证聚合与目录裁剪。",
+        "未验证大数据溢写、对象存储、并发写入或吞吐。"
+      ],
+      "references": [
+        {
+          "url": "https://duckdb.org/docs/1.4/data/parquet/overview.html",
+          "status_and_url": "200 https://duckdb.org/docs/1.4/data/parquet/overview",
+          "exit_code": 0
+        },
+        {
+          "url": "https://duckdb.org/docs/1.4/connect/concurrency.html",
+          "status_and_url": "200 https://duckdb.org/docs/1.4/connect/concurrency",
+          "exit_code": 0
+        },
+        {
+          "url": "https://duckdb.org/docs/1.4/configuration/overview.html",
+          "status_and_url": "200 https://duckdb.org/docs/1.4/configuration/overview",
+          "exit_code": 0
+        },
+        {
+          "url": "https://duckdb.org/docs/1.4/extensions/overview.html",
+          "status_and_url": "200 https://duckdb.org/docs/1.4/extensions/overview",
+          "exit_code": 0
+        },
+        {
+          "url": "https://motherduck.com/blog/six-reasons-duckdb-slaps/",
+          "status_and_url": "200 https://motherduck.com/blog/six-reasons-duckdb-slaps/",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": false
+    },
+    {
+      "slug": "elasticsearch-inverted-index-dsl",
+      "file": "/root/blog/source/_posts/elasticsearch-inverted-index-dsl.md",
+      "date": "2019-10-22 23:28:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "556f2e3a650a413b0c015bc9e7b2dea2851b6d516abb9a272a133b428e529d6c",
+      "metrics": {
+        "slug": "elasticsearch-inverted-index-dsl",
+        "main_chars": 4609,
+        "hanzi": 1932,
+        "h2": 5,
+        "h3": 2,
+        "code_blocks": 2,
+        "max_para": 115,
+        "has_table": true,
+        "has_ascii": false,
+        "has_mermaid": false,
+        "has_image": false
+      },
+      "syntax_checks": [
+        {
+          "block": 1,
+          "language": "bash",
+          "check": "bash -n",
+          "passed": true,
+          "stderr": ""
+        },
+        {
+          "check": "json.loads HTTP bodies and NDJSON",
+          "passed": true,
+          "json_bodies": 4,
+          "ndjson_lines": 6
+        }
+      ],
+      "experiments": [],
+      "verification": {
+        "service_executed": false,
+        "model_executed": false,
+        "mysql57_service_experiment_incomplete": false
+      },
+      "expected_output_blocks": [
+        "_analyze tokens: wireless, keyboard\nterm(title=Keyboard): hits.total.value=0, relation=eq\nmatch + category + price: hits.total.value=1, relation=eq\nhit: _id=1, title=Wireless Keyboard, price=12000"
+      ],
+      "limitations": [
+        "七点四服务未启动，HTTP 实验未执行，输出为本地测试环境预期输出。",
+        "仅检查 Bash 与 JSON/NDJSON 语法，不验证分片、评分或恢复。"
+      ],
+      "references": [
+        {
+          "url": "https://www.elastic.co/guide/en/elasticsearch/reference/7.4/query-dsl.html",
+          "status_and_url": "200 https://www.elastic.co/guide/en/elasticsearch/reference/7.4/query-dsl.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.elastic.co/guide/en/elasticsearch/reference/7.4/query-filter-context.html",
+          "status_and_url": "200 https://www.elastic.co/guide/en/elasticsearch/reference/7.4/query-filter-context.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.elastic.co/guide/en/elasticsearch/reference/7.4/mapping.html",
+          "status_and_url": "200 https://www.elastic.co/guide/en/elasticsearch/reference/7.4/mapping.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.elastic.co/guide/en/elasticsearch/reference/7.4/analysis.html",
+          "status_and_url": "200 https://www.elastic.co/guide/en/elasticsearch/reference/7.4/analysis.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://lucene.apache.org/core/8_2_0/core/org/apache/lucene/index/package-summary.html",
+          "status_and_url": "200 https://lucene.apache.org/core/8_2_0/core/org/apache/lucene/index/package-summary.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.elastic.co/blog/elasticsearch-query-execution-order",
+          "status_and_url": "200 https://www.elastic.co/blog/elasticsearch-query-execution-order",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": false
+    },
+    {
+      "slug": "mysql-explain-analyze",
+      "file": "/root/blog/source/_posts/mysql-explain-analyze.md",
+      "date": "2023-03-10 22:07:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "50e3b6bf401a510de4cd81be0a749cbf62a8cd2528907db189e10d8649c2f21d",
+      "metrics": {
+        "slug": "mysql-explain-analyze",
+        "main_chars": 4350,
+        "hanzi": 2057,
+        "h2": 5,
+        "h3": 2,
+        "code_blocks": 2,
+        "max_para": 117,
+        "has_table": true,
+        "has_ascii": false,
+        "has_mermaid": false,
+        "has_image": false
+      },
+      "syntax_checks": [],
+      "experiments": [
+        {
+          "name": "article sql block 1",
+          "command": [
+            "docker",
+            "exec",
+            "-i",
+            "post-data-mysql32-j15",
+            "mysql",
+            "-uroot",
+            "--password=local-test-only",
+            "--batch",
+            "--raw"
+          ],
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "mysql: [Warning] Using a password on the command line interface can be insecure.\nERROR 2002 (HY000): Can't connect to local MySQL server through socket '/var/run/mysqld/mysqld.sock' (2)\n"
+        },
+        {
+          "name": "article sql block 1",
+          "command": [
+            "docker",
+            "exec",
+            "-i",
+            "post-data-mysql32-fast-j15",
+            "mysql",
+            "-uroot",
+            "--password=local-test-only",
+            "--batch",
+            "--raw"
+          ],
+          "exit_code": 0,
+          "stdout": "Table\tOp\tMsg_type\tMsg_text\nlab_analyze_2023.t_user\tanalyze\tstatus\tOK\nlab_analyze_2023.t_order\tanalyze\tstatus\tOK\nEXPLAIN\n-> Nested loop inner join  (cost=1.25 rows=1) (actual time=128.740..128.788 rows=3 loops=1)\n    -> Filter: (u.`level` = 2)  (cost=0.55 rows=1) (actual time=0.049..0.054 rows=2 loops=1)\n        -> Table scan on u  (cost=0.55 rows=3) (actual time=0.030..0.035 rows=3 loops=1)\n    -> Filter: (o.`status` = 1)  (cost=0.60 rows=1) (actual time=37.126..37.136 rows=2 loops=2)\n        -> Index lookup on o using idx_user (user_id=u.id)  (cost=0.60 rows=2) (actual time=29.500..29.509 rows=2 loops=2)\n\nid\tamount\n1\t10.00\n2\t20.00\n5\t50.00\nTable\tOp\tMsg_type\tMsg_text\nlab_analyze_2023.t_order\thistogram\tstatus\tHistogram statistics created for column 'amount'.\nCOLUMN_NAME\thistogram_type\tbuckets\namount\tequi-height\t4\nTable\tOp\tMsg_type\tMsg_text\nlab_analyze_2023.t_order\thistogram\tstatus\tHistogram statistics removed for column 'amount'.\n",
+          "stderr": "mysql: [Warning] Using a password on the command line interface can be insecure.\n"
+        },
+        {
+          "name": "article sql block 1",
+          "command": [
+            "docker",
+            "exec",
+            "-i",
+            "post-data-mysql32-fast-j15",
+            "mysql",
+            "-uroot",
+            "--password=local-test-only",
+            "--batch",
+            "--raw"
+          ],
+          "exit_code": 0,
+          "stdout": "Table\tOp\tMsg_type\tMsg_text\nlab_analyze_2023.t_user\tanalyze\tstatus\tOK\nlab_analyze_2023.t_order\tanalyze\tstatus\tOK\nEXPLAIN\n-> Nested loop inner join  (cost=1.25 rows=1) (actual time=0.020..0.028 rows=3 loops=1)\n    -> Filter: (u.`level` = 2)  (cost=0.55 rows=1) (actual time=0.009..0.010 rows=2 loops=1)\n        -> Table scan on u  (cost=0.55 rows=3) (actual time=0.008..0.009 rows=3 loops=1)\n    -> Filter: (o.`status` = 1)  (cost=0.60 rows=1) (actual time=0.007..0.008 rows=2 loops=2)\n        -> Index lookup on o using idx_user (user_id=u.id)  (cost=0.60 rows=2) (actual time=0.006..0.007 rows=2 loops=2)\n\nlookup_total\tmatched_total\n5\t3\nid\tamount\n1\t10.00\n2\t20.00\n5\t50.00\nTable\tOp\tMsg_type\tMsg_text\nlab_analyze_2023.t_order\thistogram\tstatus\tHistogram statistics created for column 'amount'.\nCOLUMN_NAME\thistogram_type\tbuckets\namount\tequi-height\t4\nTable\tOp\tMsg_type\tMsg_text\nlab_analyze_2023.t_order\thistogram\tstatus\tHistogram statistics removed for column 'amount'.\n",
+          "stderr": "mysql: [Warning] Using a password on the command line interface can be insecure.\n"
+        }
+      ],
+      "verification": {
+        "service_executed": true,
+        "model_executed": false,
+        "mysql57_service_experiment_incomplete": false
+      },
+      "expected_output_blocks": [
+        "lookup_total  matched_total\n5             3\nid  amount\n1   10.00\n2   20.00\n5   50.00\nCOLUMN_NAME  histogram_type  buckets\namount       equi-height    4\n外层用户过滤：rows=2，loops=1\n内层 idx_user 查找：rows=2，loops=2\n内层状态过滤：rows=2，loops=2\n连接结果：rows=3，loops=1"
+      ],
+      "limitations": [
+        "MySQL 8.0.32 使用临时内存数据目录，不验证磁盘性能。",
+        "TREE 平均 rows 显示为整数，经独立计数核对累计查找 5、过滤后 3。",
+        "未验证大表、数据倾斜或线上执行预算。"
+      ],
+      "references": [
+        {
+          "url": "https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/explain.html",
+          "status_and_url": "200 https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/explain.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/explain-output.html",
+          "status_and_url": "200 https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/explain-output.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/analyze-table.html",
+          "status_and_url": "200 https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/analyze-table.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/innodb-persistent-stats.html",
+          "status_and_url": "200 https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/innodb-persistent-stats.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.percona.com/blog/using-explain-analyze-in-mysql-8/",
+          "status_and_url": "200 https://www.percona.com/blog/using-explain-analyze-in-mysql-8/",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": false
+    },
+    {
+      "slug": "mysql-index-basics",
+      "file": "/root/blog/source/_posts/mysql-index-basics.md",
+      "date": "2017-10-17 22:13:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "ee02fa181da7aec511baa33dfe5ecf06bb6e498528cfef9fb3ade47683638e3e",
+      "metrics": {
+        "slug": "mysql-index-basics",
+        "main_chars": 4004,
+        "hanzi": 1949,
+        "h2": 5,
+        "h3": 2,
+        "code_blocks": 2,
+        "max_para": 123,
+        "has_table": true,
+        "has_ascii": false,
+        "has_mermaid": false,
+        "has_image": false
+      },
+      "syntax_checks": [],
+      "experiments": [
+        {
+          "name": "article sql block 1",
+          "command": [
+            "docker",
+            "exec",
+            "-i",
+            "post-data-mysql57-j15",
+            "mysql",
+            "-uroot",
+            "--password=local-test-only",
+            "--batch",
+            "--raw"
+          ],
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "Error response from daemon: No such container: post-data-mysql57-j15\n"
+        },
+        {
+          "name": "article sql block 1",
+          "command": [
+            "docker",
+            "exec",
+            "-i",
+            "post-data-mysql57-debug-j15",
+            "mysql",
+            "-uroot",
+            "--password=local-test-only",
+            "--batch",
+            "--raw"
+          ],
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "mysql: [Warning] Using a password on the command line interface can be insecure.\nERROR 1045 (28000): Access denied for user 'root'@'localhost' (using password: YES)\n"
+        }
+      ],
+      "verification": {
+        "service_executed": false,
+        "model_executed": false,
+        "mysql57_service_experiment_incomplete": true
+      },
+      "expected_output_blocks": [
+        "total  selected\n1000   50\nid   status  created_at\n981  1       2017-10-01 16:20:00\n961  1       2017-10-01 16:00:00\n941  1       2017-10-01 15:40:00\nid\n2"
+      ],
+      "limitations": [
+        "MySQL 5.7.19 启动和调用失败，未完成 SQL 实验，正文保留预期输出。",
+        "合成千行数据的计数和前三条结果通过独立 Python 模型核对，不是 MySQL 计划实测。"
+      ],
+      "references": [
+        {
+          "url": "https://github.com/mysql/mysql-server/blob/mysql-5.7.19/sql/sql_optimizer.cc",
+          "status_and_url": "200 https://github.com/mysql/mysql-server/blob/mysql-5.7.19/sql/sql_optimizer.cc",
+          "exit_code": 28
+        },
+        {
+          "url": "https://github.com/mysql/mysql-server/blob/mysql-5.7.19/sql/opt_explain.cc",
+          "status_and_url": "200 https://github.com/mysql/mysql-server/blob/mysql-5.7.19/sql/opt_explain.cc",
+          "exit_code": 0
+        },
+        {
+          "url": "https://github.com/mysql/mysql-server/blob/mysql-5.7.19/storage/innobase/row/row0sel.cc",
+          "status_and_url": "200 https://github.com/mysql/mysql-server/blob/mysql-5.7.19/storage/innobase/row/row0sel.cc",
+          "exit_code": 0
+        },
+        {
+          "url": "https://use-the-index-luke.com/sql/where-clause/the-equals-operator/concatenated-keys",
+          "status_and_url": "200 https://use-the-index-luke.com/sql/where-clause/the-equals-operator/concatenated-keys",
+          "exit_code": 0
+        },
+        {
+          "url": "https://use-the-index-luke.com/sql/anatomy",
+          "status_and_url": "200 https://use-the-index-luke.com/sql/anatomy",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": true,
+      "fixture_model_check": {
+        "kind": "model, not MySQL",
+        "total": 1000,
+        "selected": 50,
+        "top_ids": [
+          981,
+          961,
+          941
+        ],
+        "passed": true
+      }
+    },
+    {
+      "slug": "mysql8-cte-window-function",
+      "file": "/root/blog/source/_posts/mysql8-cte-window-function.md",
+      "date": "2021-08-09 23:15:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "eeb3447ecf5ab0a7511c74d644d246f7e827c534752f71ae92a2573f603a224e",
+      "metrics": {
+        "slug": "mysql8-cte-window-function",
+        "main_chars": 5225,
+        "hanzi": 1900,
+        "h2": 5,
+        "h3": 3,
+        "code_blocks": 2,
+        "max_para": 118,
+        "has_table": true,
+        "has_ascii": false,
+        "has_mermaid": false,
+        "has_image": false
+      },
+      "syntax_checks": [],
+      "experiments": [
+        {
+          "name": "article sql block 1",
+          "command": [
+            "docker",
+            "exec",
+            "-i",
+            "post-data-mysql23-j15",
+            "mysql",
+            "-uroot",
+            "--password=local-test-only",
+            "--batch",
+            "--raw"
+          ],
+          "exit_code": 0,
+          "stdout": "id\tdepth\tid_path\n1\t0\t1\n2\t1\t1,2\n3\t2\t1,2,3\n4\t1\t1,4\nshop_id\tdt\tgmv\tcumulative\tprevious_row\n7\t2021-07-01\t40.00\t40.00\t0.00\n7\t2021-07-02\t50.00\t90.00\t40.00\n42\t2021-07-01\t30.00\t30.00\t0.00\n42\t2021-07-03\t30.00\t60.00\t30.00\nid\trows_sum\trange_sum\n1\t10.00\t30.00\n2\t30.00\t30.00\n3\t60.00\t60.00\nid\tselect_type\ttable\tpartitions\ttype\tpossible_keys\tkey\tkey_len\tref\trows\tfiltered\tExtra\n1\tSIMPLE\torders\tNULL\tref\tidx_shop_time\tidx_shop_time\t4\tconst\t3\t100.00\tUsing index\nINDEX_NAME\tIS_VISIBLE\nidx_created_at\tNO\nidx_shop_time\tYES\nPRIMARY\tYES\n",
+          "stderr": "mysql: [Warning] Using a password on the command line interface can be insecure.\n"
+        }
+      ],
+      "verification": {
+        "service_executed": true,
+        "model_executed": false,
+        "mysql57_service_experiment_incomplete": false
+      },
+      "expected_output_blocks": [
+        "id  depth  id_path\n1   0      1\n2   1      1,2\n3   2      1,2,3\n4   1      1,4\nshop_id  dt          gmv    cumulative  previous_row\n7        2021-07-01  40.00  40.00       0.00\n7        2021-07-02  50.00  90.00       40.00\n42       2021-07-01  30.00  30.00       0.00\n42       2021-07-03  30.00  60.00       30.00\nid  rows_sum  range_sum\n1   10.00     30.00\n2   30.00     30.00\n3   60.00     60.00\nidx_created_at  NO"
+      ],
+      "limitations": [
+        "MySQL 8.0.23 使用临时内存数据目录。",
+        "实测递归防环、缺日期窗口、ROWS/RANGE、索引方向与可见性，未验证大树或大表 DDL。"
+      ],
+      "references": [
+        {
+          "url": "https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/with.html",
+          "status_and_url": "200 https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/with.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/window-functions-usage.html",
+          "status_and_url": "200 https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/window-functions-usage.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/descending-indexes.html",
+          "status_and_url": "200 https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/descending-indexes.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/invisible-indexes.html",
+          "status_and_url": "200 https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/invisible-indexes.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.percona.com/blog/mysql-8-0-window-functions-a-quick-taste/",
+          "status_and_url": "200 https://www.percona.com/blog/mysql-8-0-window-functions-a-quick-taste/",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": true
+    },
+    {
+      "slug": "postgresql-pgvector-production",
+      "file": "/root/blog/source/_posts/postgresql-pgvector-production.md",
+      "date": "2026-08-06 22:06:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "f168824d08ee6d2d4dcb8885d9e41640a86535bc1a7849940ab71aa466ad3245",
+      "metrics": {
+        "slug": "postgresql-pgvector-production",
+        "main_chars": 4436,
+        "hanzi": 1826,
+        "h2": 5,
+        "h3": 3,
+        "code_blocks": 2,
+        "max_para": 122,
+        "has_table": true,
+        "has_ascii": false,
+        "has_mermaid": false,
+        "has_image": false
+      },
+      "syntax_checks": [],
+      "experiments": [
+        {
+          "name": "article sql block 1",
+          "command": [
+            "docker",
+            "exec",
+            "-i",
+            "post-data-pgvector08-j15",
+            "psql",
+            "-X",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-U",
+            "postgres",
+            "-P",
+            "pager=off"
+          ],
+          "exit_code": 0,
+          "stdout": "CREATE EXTENSION\nBEGIN\nCREATE SCHEMA\nSET\nSET\nCREATE TABLE\nINSERT 0 6\nCREATE INDEX\nANALYZE\nSET\nSET\nSELECT 2\nSET\nSET\nSET\nSET\nSELECT 2\n id | distance \n----+----------\n  1 |    0.000\n  3 |    0.100\n(2 rows)\n\n id | distance \n----+----------\n  1 |    0.000\n  3 |    0.100\n(2 rows)\n\n returned | recall_at_2 \n----------+-------------\n        2 |       1.000\n(1 row)\n\n                                                                 QUERY PLAN                                                                  \n---------------------------------------------------------------------------------------------------------------------------------------------\n Limit  (cost=8.04..10.78 rows=2 width=16) (actual time=0.029..0.030 rows=2 loops=1)\n   Buffers: shared hit=14\n   ->  Index Scan using idx_chunk_embedding on knowledge_chunk  (cost=8.04..12.14 rows=3 width=16) (actual time=0.028..0.029 rows=2 loops=1)\n         Order By: (embedding <-> '[0,0,0]'::vector)\n         Filter: ((tenant_id = 1) AND (status = 1))\n         Rows Removed by Filter: 1\n         Buffers: shared hit=14\n Planning:\n   Buffers: shared hit=1\n Planning Time: 0.103 ms\n Execution Time: 0.097 ms\n(11 rows)\n\nCOMMIT\nDROP SCHEMA\n",
+          "stderr": "NOTICE:  drop cascades to table lab_vector_2026.knowledge_chunk\n"
+        }
+      ],
+      "verification": {
+        "service_executed": true,
+        "model_executed": false,
+        "mysql57_service_experiment_incomplete": false
+      },
+      "expected_output_blocks": [
+        "精确结果：id=1，distance=0.000；id=3，distance=0.100\n近似结果：id=1，distance=0.000；id=3，distance=0.100\nreturned  recall_at_2\n2         1.000\nIndex Scan using idx_chunk_embedding\nRows Removed by Filter: 1"
+      ],
+      "limitations": [
+        "实测 PostgreSQL 16.10 / pgvector 0.8.0，六条三维合成向量。",
+        "精确与近似均返回 1、3，召回交集 1.000；小样本不验证严苛过滤或大规模召回。",
+        "没有测试备份恢复、并发索引失败或生产承载。"
+      ],
+      "references": [
+        {
+          "url": "https://github.com/pgvector/pgvector/blob/v0.8.0/README.md",
+          "status_and_url": "200 https://github.com/pgvector/pgvector/blob/v0.8.0/README.md",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.postgresql.org/docs/16/indexes-types.html",
+          "status_and_url": "200 https://www.postgresql.org/docs/16/indexes-types.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.postgresql.org/docs/16/runtime-config-resource.html",
+          "status_and_url": "200 https://www.postgresql.org/docs/16/runtime-config-resource.html",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.crunchydata.com/blog/hnsw-indexes-with-postgres-and-pgvector",
+          "status_and_url": "200 https://www.crunchydata.com/blog/hnsw-indexes-with-postgres-and-pgvector",
+          "exit_code": 0
+        },
+        {
+          "url": "https://aws.amazon.com/blogs/database/optimize-generative-ai-applications-with-pgvector-indexing-a-deep-dive-into-ivfflat-and-hnsw-techniques/",
+          "status_and_url": "200 https://aws.amazon.com/blogs/database/optimize-generative-ai-applications-with-pgvector-indexing-a-deep-dive-into-ivfflat-and-hnsw-techniques/",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": true
+    },
+    {
+      "slug": "redis-big-key-hot-key",
+      "file": "/root/blog/source/_posts/redis-big-key-hot-key.md",
+      "date": "2022-04-09 22:44:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "28985b2a8886bd07f1c7a693c46b9bb5e9639cbe08ece8f60bce3029fc602555",
+      "metrics": {
+        "slug": "redis-big-key-hot-key",
+        "main_chars": 4344,
+        "hanzi": 1934,
+        "h2": 5,
+        "h3": 2,
+        "code_blocks": 4,
+        "max_para": 122,
+        "has_table": true,
+        "has_ascii": false,
+        "has_mermaid": false,
+        "has_image": false
+      },
+      "syntax_checks": [
+        {
+          "block": 1,
+          "language": "bash",
+          "check": "bash -n",
+          "passed": true,
+          "stderr": ""
+        },
+        {
+          "block": 3,
+          "language": "python",
+          "check": "ast.parse",
+          "passed": true
+        }
+      ],
+      "experiments": [
+        {
+          "name": "article bash block 1 Redis 6.2.6",
+          "command": [
+            "bash",
+            "--noprofile",
+            "--norc",
+            "/tmp/post-data-check.j15N1z/redis-big-key-hot-key-1.sh"
+          ],
+          "exit_code": 0,
+          "stdout": "source_fields=64\nbucket_0_fields=16\nbucket_1_fields=16\nbucket_2_fields=16\nbucket_3_fields=16\nsource_memory_positive=1\nunlink_removed=1\nsource_exists=0\nbucket_2_field_6=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n",
+          "stderr": ""
+        },
+        {
+          "name": "article python block 3",
+          "command": [
+            "/usr/bin/python3",
+            "-I",
+            "/tmp/post-data-check.j15N1z/redis-big-key-hot-key-3.py"
+          ],
+          "exit_code": 0,
+          "stdout": "model total 96 hot 64\nmodel replicas [(0, 16), (1, 16), (2, 16), (3, 16)]\n",
+          "stderr": ""
+        }
+      ],
+      "verification": {
+        "service_executed": true,
+        "model_executed": true,
+        "mysql57_service_experiment_incomplete": false
+      },
+      "expected_output_blocks": [
+        "source_fields=64\nbucket_0_fields=16\nbucket_1_fields=16\nbucket_2_fields=16\nbucket_3_fields=16\nsource_memory_positive=1\nunlink_removed=1\nsource_exists=0\nbucket_2_field_6=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "model total 96 hot 64\nmodel replicas [(0, 16), (1, 16), (2, 16), (3, 16)]"
+      ],
+      "limitations": [
+        "Redis 6.2.6 历史源码使用 libc 分配器构建，仅验证小哈希分桶与删除可见性。",
+        "不测量大键停顿、内存释放速度或真实集群路由。",
+        "热点请求分摊脚本明确为模型，不是流量证据。"
+      ],
+      "references": [
+        {
+          "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/",
+          "status_and_url": "200 https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://redis.io/docs/latest/commands/scan/",
+          "status_and_url": "200 https://redis.io/docs/latest/commands/scan/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://redis.io/docs/latest/commands/unlink/",
+          "status_and_url": "200 https://redis.io/docs/latest/commands/unlink/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://redis.io/blog/the-little-known-feature-of-redis-4-0-that-will-speed-up-your-applications/",
+          "status_and_url": "200 https://redis.io/blog/the-little-known-feature-of-redis-4-0-that-will-speed-up-your-applications/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.alibabacloud.com/blog/a-detailed-explanation-of-the-detection-and-processing-of-bigkey-and-hotkey-in-redis_598143",
+          "status_and_url": "200 https://www.alibabacloud.com/blog/a-detailed-explanation-of-the-detection-and-processing-of-bigkey-and-hotkey-in-redis_598143",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": false
+    },
+    {
+      "slug": "redis-data-structures-cache",
+      "file": "/root/blog/source/_posts/redis-data-structures-cache.md",
+      "date": "2018-03-17 20:09:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "ecf4d3f7c5c96942c14271968c2d33bdf57d0e06ab9a448094334e51f37aca17",
+      "metrics": {
+        "slug": "redis-data-structures-cache",
+        "main_chars": 4538,
+        "hanzi": 1859,
+        "h2": 5,
+        "h3": 2,
+        "code_blocks": 2,
+        "max_para": 117,
+        "has_table": true,
+        "has_ascii": false,
+        "has_mermaid": false,
+        "has_image": false
+      },
+      "syntax_checks": [
+        {
+          "block": 1,
+          "language": "bash",
+          "check": "bash -n",
+          "passed": true,
+          "stderr": ""
+        }
+      ],
+      "experiments": [
+        {
+          "name": "article bash block 1 Redis 4.0.8",
+          "command": [
+            "bash",
+            "--noprofile",
+            "--norc",
+            "/tmp/post-data-check.j15N1z/redis-data-structures-cache-1.sh"
+          ],
+          "exit_code": 0,
+          "stdout": "counter=51 encoding=int\nstock=49 encoding=ziplist\npop=job1 remaining=1\nintersection=2\ntop=bob\ninitial_ttl=positive\noverwrite_ttl=-1\nhash_ttl=preserved\nwrong_owner_unlock=0\nlock_owner=token-b\n",
+          "stderr": ""
+        }
+      ],
+      "verification": {
+        "service_executed": true,
+        "model_executed": false,
+        "mysql57_service_experiment_incomplete": false
+      },
+      "expected_output_blocks": [
+        "counter=51 encoding=int\nstock=49 encoding=ziplist\npop=job1 remaining=1\nintersection=2\ntop=bob\ninitial_ttl=positive\noverwrite_ttl=-1\nhash_ttl=preserved\nwrong_owner_unlock=0\nlock_owner=token-b"
+      ],
+      "limitations": [
+        "Redis 4.0.8 历史源码使用 libc 分配器构建，本地 Unix 套接字隔离。",
+        "实测结构、TTL 与锁持有者比较，不验证并发互斥或故障切换。"
+      ],
+      "references": [
+        {
+          "url": "https://redis.io/docs/latest/commands/set/",
+          "status_and_url": "200 https://redis.io/docs/latest/commands/set/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://redis.io/docs/latest/commands/object-encoding/",
+          "status_and_url": "200 https://redis.io/docs/latest/commands/object-encoding/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://redis.io/docs/latest/develop/data-types/sorted-sets/",
+          "status_and_url": "200 https://redis.io/docs/latest/develop/data-types/sorted-sets/",
+          "exit_code": 28
+        },
+        {
+          "url": "https://redis.io/docs/latest/develop/reference/eviction/",
+          "status_and_url": "200 https://redis.io/docs/latest/develop/reference/eviction/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://antirez.com/news/109",
+          "status_and_url": "200 https://antirez.com/news/109",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": false
+    },
+    {
+      "slug": "redis-persistence-rdb-aof",
+      "file": "/root/blog/source/_posts/redis-persistence-rdb-aof.md",
+      "date": "2019-06-14 20:45:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "936a0d5d8f5c3fc247d77eff440f0b9d06b2b239109ae27ba3ba80b239ddb68f",
+      "metrics": {
+        "slug": "redis-persistence-rdb-aof",
+        "main_chars": 4214,
+        "hanzi": 1911,
+        "h2": 5,
+        "h3": 2,
+        "code_blocks": 2,
+        "max_para": 124,
+        "has_table": true,
+        "has_ascii": false,
+        "has_mermaid": false,
+        "has_image": false
+      },
+      "syntax_checks": [
+        {
+          "block": 1,
+          "language": "bash",
+          "check": "bash -n",
+          "passed": true,
+          "stderr": ""
+        }
+      ],
+      "experiments": [
+        {
+          "name": "article bash block 1 Redis 5.0.5",
+          "command": [
+            "bash",
+            "--noprofile",
+            "--norc",
+            "/tmp/post-data-check.j15N1z/redis-persistence-rdb-aof-1.sh"
+          ],
+          "exit_code": 0,
+          "stdout": "rdb_recovered=before-rdb\naof_header=REDIS\naof_recovered=after-aof\n",
+          "stderr": ""
+        }
+      ],
+      "verification": {
+        "service_executed": true,
+        "model_executed": false,
+        "mysql57_service_experiment_incomplete": false
+      },
+      "expected_output_blocks": [
+        "rdb_recovered=before-rdb\naof_header=REDIS\naof_recovered=after-aof"
+      ],
+      "limitations": [
+        "Redis 5.0.5 历史源码使用 libc 与 -fcommon 编译器兼容选项构建。",
+        "进程崩溃恢复实测使用 AOF always；不等于断电测试或 everysec 丢失窗口验证。",
+        "不测量恢复速度、生产磁盘故障或备份可用性。"
+      ],
+      "references": [
+        {
+          "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/",
+          "status_and_url": "200 https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://redis.io/docs/latest/commands/bgrewriteaof/",
+          "status_and_url": "200 https://redis.io/docs/latest/commands/bgrewriteaof/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://redis.io/docs/latest/commands/bgsave/",
+          "status_and_url": "200 https://redis.io/docs/latest/commands/bgsave/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://redis.io/docs/latest/commands/wait/",
+          "status_and_url": "200 https://redis.io/docs/latest/commands/wait/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://antirez.com/news/476",
+          "status_and_url": "200 https://antirez.com/news/476",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": false
+    },
+    {
+      "slug": "kafka-cluster-partition-reassignment",
+      "file": "/root/blog/source/_posts/kafka-cluster-partition-reassignment.md",
+      "date": "2021-05-20 12:15:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "5eacab732bb0564875bb96b03d645d14d8f98af8f8366258f73cbd2269a24350",
+      "metrics": {
+        "slug": "kafka-cluster-partition-reassignment",
+        "main_chars": 4635,
+        "hanzi": 1950,
+        "h2": 5,
+        "h3": 3,
+        "code_blocks": 3,
+        "max_para": 121,
+        "has_table": false,
+        "has_ascii": false,
+        "has_mermaid": true,
+        "has_image": false
+      },
+      "syntax_checks": [
+        {
+          "block": 2,
+          "language": "python",
+          "check": "ast.parse",
+          "passed": true
+        }
+      ],
+      "experiments": [
+        {
+          "name": "article python block 2",
+          "command": [
+            "/usr/bin/python3",
+            "-I",
+            "/tmp/post-data-check.j15N1z/kafka-cluster-partition-reassignment-2.py"
+          ],
+          "exit_code": 0,
+          "stdout": "model new_copy_mib 200 peak_cluster_mib 800\nmodel target {\"partitions\": [{\"partition\": 0, \"replicas\": [1, 2, 4], \"topic\": \"lab-orders\"}, {\"partition\": 1, \"replicas\": [4, 3, 1], \"topic\": \"lab-orders\"}], \"version\": 1}\nmodel catchup_seconds 40\nmodel slow_copy_backlog_after_10s 130\nmodel rejected duplicate partition or replica\n",
+          "stderr": ""
+        }
+      ],
+      "verification": {
+        "service_executed": false,
+        "model_executed": true,
+        "mysql57_service_experiment_incomplete": false
+      },
+      "expected_output_blocks": [
+        "model new_copy_mib 200 peak_cluster_mib 800\nmodel target {\"partitions\": [{\"partition\": 0, \"replicas\": [1, 2, 4], \"topic\": \"lab-orders\"}, {\"partition\": 1, \"replicas\": [4, 3, 1], \"topic\": \"lab-orders\"}], \"version\": 1}\nmodel catchup_seconds 40\nmodel slow_copy_backlog_after_10s 130\nmodel rejected duplicate partition or replica"
+      ],
+      "limitations": [
+        "Python 分配、容量与追平脚本为确定性模型，未启动 Kafka 集群。",
+        "模型中的 40 秒不是真实迁移耗时，未验证 ISR、机架、Leader 或复制配额。"
+      ],
+      "references": [
+        {
+          "url": "https://kafka.apache.org/27/design/design/#replication",
+          "status_and_url": "200 https://kafka.apache.org/27/design/design/#replication",
+          "exit_code": 0
+        },
+        {
+          "url": "https://kafka.apache.org/27/operations/basic-kafka-operations/#custom-partition-assignment-and-migration",
+          "status_and_url": "200 https://kafka.apache.org/27/operations/basic-kafka-operations/#custom-partition-assignment-and-migration",
+          "exit_code": 0
+        },
+        {
+          "url": "https://cwiki.apache.org/confluence/spaces/KAFKA/pages/65864833/KIP-73+Replication+Quotas",
+          "status_and_url": "200 https://cwiki.apache.org/confluence/spaces/KAFKA/pages/65864833/KIP-73+Replication+Quotas",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.confluent.io/blog/hands-free-kafka-replication-a-lesson-in-operational-simplicity/",
+          "status_and_url": "200 https://www.confluent.io/blog/hands-free-kafka-replication-a-lesson-in-operational-simplicity/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://www.confluent.io/blog/scaling-kafka-to-10-gb-per-second-in-confluent-cloud/",
+          "status_and_url": "200 https://www.confluent.io/blog/scaling-kafka-to-10-gb-per-second-in-confluent-cloud/",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": false
+    },
+    {
+      "slug": "kafka-vs-pulsar-architecture",
+      "file": "/root/blog/source/_posts/kafka-vs-pulsar-architecture.md",
+      "date": "2022-05-09 22:43:00",
+      "front_matter_byte_identical": true,
+      "source_sha256": "a8f881d166430993beb5525ce49d33114667661127cd7f33e8a538cd8019ec4e",
+      "metrics": {
+        "slug": "kafka-vs-pulsar-architecture",
+        "main_chars": 4431,
+        "hanzi": 1986,
+        "h2": 5,
+        "h3": 3,
+        "code_blocks": 3,
+        "max_para": 132,
+        "has_table": true,
+        "has_ascii": false,
+        "has_mermaid": true,
+        "has_image": false
+      },
+      "syntax_checks": [
+        {
+          "block": 2,
+          "language": "python",
+          "check": "ast.parse",
+          "passed": true
+        }
+      ],
+      "experiments": [
+        {
+          "name": "article python block 2",
+          "command": [
+            "/usr/bin/python3",
+            "-I",
+            "/tmp/post-data-check.j15N1z/kafka-vs-pulsar-architecture-2.py"
+          ],
+          "exit_code": 0,
+          "stdout": "model failed 0 states 1 kafka_write 1 pulsar_ack 1\nmodel failed 1 states 3 kafka_write 3 pulsar_ack 3\nmodel failed 2 states 3 kafka_write 0 pulsar_ack 0\nmodel failed 3 states 1 kafka_write 0 pulsar_ack 0\nmodel naive_amount 40 deduplicated_amount 30\n",
+          "stderr": ""
+        }
+      ],
+      "verification": {
+        "service_executed": false,
+        "model_executed": true,
+        "mysql57_service_experiment_incomplete": false
+      },
+      "expected_output_blocks": [
+        "model failed 0 states 1 kafka_write 1 pulsar_ack 1\nmodel failed 1 states 3 kafka_write 3 pulsar_ack 3\nmodel failed 2 states 3 kafka_write 0 pulsar_ack 0\nmodel failed 3 states 1 kafka_write 0 pulsar_ack 0\nmodel naive_amount 40 deduplicated_amount 30"
+      ],
+      "limitations": [
+        "Python 确认阈值与重复消费脚本为模型，未运行 Kafka、Pulsar 或 BookKeeper。",
+        "未验证吞吐、延迟、分区顺序、跨机房复制或故障恢复。"
+      ],
+      "references": [
+        {
+          "url": "https://kafka.apache.org/31/design/design/#replication",
+          "status_and_url": "200 https://kafka.apache.org/31/design/design/#replication",
+          "exit_code": 0
+        },
+        {
+          "url": "https://pulsar.apache.org/docs/2.10.x/concepts-architecture-overview/",
+          "status_and_url": "200 https://pulsar.apache.org/docs/2.10.x/concepts-architecture-overview/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://pulsar.apache.org/docs/2.10.x/concepts-messaging/",
+          "status_and_url": "200 https://pulsar.apache.org/docs/2.10.x/concepts-messaging/",
+          "exit_code": 0
+        },
+        {
+          "url": "https://streamnative.io/blog/guide-apache-pulsar-compare-features-architecture-to-apache-kafka",
+          "status_and_url": "200 https://streamnative.io/blog/guide-apache-pulsar-compare-features-architecture-to-apache-kafka",
+          "exit_code": 0
+        },
+        {
+          "url": "https://digitalis.io/post/apache-kafka-vs-apache-pulsar",
+          "status_and_url": "200 https://digitalis.io/post/apache-kafka-vs-apache-pulsar",
+          "exit_code": 0
+        }
+      ],
+      "reference_changed_for_correctness": false
+    }
+  ]
+}

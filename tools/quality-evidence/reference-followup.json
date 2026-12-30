@@ -1,0 +1,29 @@
+{
+  "scope": "Three follow-up references add dated engineering context without changing article mechanisms or experiment code.",
+  "checks": [
+    {
+      "post": "gpu-scheduling-kubernetes-operator",
+      "url": "https://developer.nvidia.com/blog/improving-gpu-utilization-in-kubernetes/",
+      "published": "2022-06-16",
+      "post_date": "2025-05-15",
+      "http_status": 200,
+      "content_checked": true
+    },
+    {
+      "post": "mcp-server-spring-ai-go",
+      "url": "https://www.anthropic.com/news/model-context-protocol",
+      "published": "2024-11-25",
+      "post_date": "2025-02-10",
+      "http_status": 200,
+      "content_checked": true
+    },
+    {
+      "post": "rust-for-backend-engineers",
+      "url": "https://discord.com/blog/why-discord-is-switching-from-go-to-rust",
+      "published": "2020-02-04",
+      "post_date": "2022-12-11",
+      "http_status": 200,
+      "content_checked": true
+    }
+  ]
+}

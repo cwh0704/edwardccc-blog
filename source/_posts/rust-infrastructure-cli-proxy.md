@@ -10,99 +10,64 @@ tags:
 cover: /img/covers/rust-infrastructure-cli-proxy.svg
 ---
 
-基础设施组件选型时，Rust 常被拿来和 Go、C/C++ 比较。落到实际场景，CLI、反向代理、日志采集器这类边界清晰、长期运行的组件，往往是引入 Rust 风险较低、收益也比较明确的切入点；把核心 CRUD 业务整体重写通常不是好主意。结合这几类组件，把 Rust 的优势、常见问题和引入成本放在一起看。
+CLI、代理与采集器都需要把资源生命周期控制在明确边界内。短命工具关心退出码和可分发性，长期进程还要处理背压、取消和排空。Rust 的所有权可以帮助表达这些责任，可靠性仍取决于协议、容量与恢复方式，不能由语言单独提供。
 
 <!-- more -->
 
-## 从 CLI 切入：最小成本的验证
+## CLI 先建立可检查的失败边界
 
-CLI 是引入 Rust 风险最低的场景：没有长连接和复杂异步运行时，逻辑边界清晰，最终产出单个静态二进制，拷到目标机器即可运行，不再依赖目标机的运行时环境。参数解析用 `clap` 的 derive 模式，应用层错误用 `anyhow` 带上上下文，库或可复用模块再用 `thiserror` 定义明确错误类型。
+一个目录扫描工具应区分参数错误、目录不可读和内容处理失败，并把错误转成非零退出码。只打印错误后继续返回成功，会让调用脚本误判。处理多个文件时还要决定部分成功是否可以接受，输出是否需要按稳定顺序排列。
 
-```rust
-use anyhow::{Context, Result};
-use clap::Parser;
-use std::path::PathBuf;
+单个二进制不等于静态链接。默认 Linux 目标可能依赖 glibc，目标机器的版本仍影响启动；musl 目标可以减少这类依赖，但 DNS、TLS 和本地库必须单独验证。发布前应在干净的目标环境检查动态依赖，不能只在构建机执行一次。
 
-#[derive(Parser)]
-#[command(version, about = "批量检查本地日志文件")]
-struct Args {
-    /// 待检查的日志目录
-    #[arg(short, long)]
-    dir: PathBuf,
-}
+路径也属于输入边界。符号链接可能指向目录之外，文件类型检查与实际打开之间仍有竞态。示例只枚举普通日志文件，不把“扩展名是 log”理解成内容安全。批量删除、覆盖等操作需要额外限制根目录和确认目标，不能直接复用扫描逻辑。
 
-fn main() -> Result<()> {
-    let args = Args::parse();
-    let entries = std::fs::read_dir(&args.dir)
-        .with_context(|| format!("无法读取目录 {}", args.dir.display()))?;
-    for entry in entries {
-        let path = entry?.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("log") {
-            println!("checking {}", path.display());
-        }
-    }
-    Ok(())
-}
-```
+### 短期借用与拥有值的分工
 
-这类工具通常几十行到几百行就能写完，编译和运行都很快。默认 release 产物仍会保留符号表，对分发体验有要求时要在 `Cargo.toml` 里做裁剪，并在 CI 里交叉编译到 `x86_64-unknown-linux-musl` 之类的静态目标，避免目标机 glibc 版本不一致导致启动失败；如果程序依赖 DNS 解析或 TLS，跨 libc 的差异要单独测试，musl 下的解析行为和 glibc 并不完全一样。错误处理上，`anyhow` 适合顶层应用快速加 context，库接口暴露给别的 crate 时用 `thiserror` 定义结构化错误，避免把字符串错误一路传下去。
+解析参数可以借用字符串，任务进入线程或队列后应拥有必要的数据。把整个目录内容一次性读进内存，虽然省去了生命周期标注，却扩大了峰值；把每个文件的处理限定在局部作用域，通常更容易解释句柄和缓冲区何时释放。
 
-## 代理与采集器：异步模型和背压
+| 组件 | 资源边界 | 失败后的动作 | 不能省掉的约束 |
+| --- | --- | --- | --- |
+| CLI | 文件与一次执行 | 非零退出、保留可重试输入 | 路径校验与稳定输出 |
+| 代理 | 请求、连接、响应体 | 超时、中断或返回错误 | 连接池、体积与排空预算 |
+| 采集器 | 行、批次、队列 | 停止接收或持久化重试 | 队列、字节与提交记录 |
 
-收益更明显的还是长期运行的基础设施组件，比如反向代理、边车和日志采集器。它们的特点是并发连接多、消息吞吐大、对尾延迟和内存曲线敏感。Rust 没有 GC 停顿，配合 `tokio` 的多线程运行时和 `hyper` 这类基于 `Bytes` 零拷贝切片的网络库，比较容易做到稳定的内存占用。Cloudflare 用 Rust 写的代理框架 Pingora 已经开源，Datadog 的日志采集器 Vector 也是 Rust 实现，这类项目看中的主要是内存安全、可预测的延迟和高并发下的资源效率。
+## 代理的 runtime 与请求体生命周期
 
-但异步代码有几个典型陷阱：在 async 函数里调用阻塞 API 会卡住整个工作线程，必须用 `spawn_blocking` 或对应的异步库；跨 `.await` 持锁时要用 `tokio::sync::Mutex` 或先把锁作用域缩到不跨 await，`std::sync::Mutex` 的守卫跨 await 不仅可能编译不过，还会造成死锁或阻塞运行时；通道不要用无界的，否则下游变慢时上游会一直往里灌数据，直到进程 OOM。采集链路里的批处理骨架通常长这样，用有界通道把背压传回读取端：
+异步函数返回的 future 需要执行器轮询才推进。暂停点之间的变量成为 future 的状态，跨 `.await` 保留大缓冲区、锁守卫或连接，会让资源寿命延伸到下一次恢复。代码看起来只有几行，实际可能持有大量在途资源。
 
-```rust
-use tokio::io::AsyncBufReadExt;
-use tokio::sync::mpsc;
+Tokio 的工作线程需要持续轮询许多任务。同步文件读取、阻塞解析或重计算放在异步路径上，会拖慢同线程其他请求；应该移出执行线程或使用合适的异步操作。更换为多线程运行时也不能消除阻塞，只能暂时扩大可被占用的线程数量。
 
-async fn send_batch(batch: &[String]) -> anyhow::Result<()> {
-    // 实际项目里这里写入日志上游（HTTP 或消息队列），并检查返回状态
-    let payload = batch.join("\n");
-    println!("flush {} lines, {} bytes", batch.len(), payload.len());
-    Ok(())
-}
+锁的选择取决于临界区是否跨异步等待。没有等待时，短作用域的普通互斥锁可能更直接；需要等待时，异步锁能避免阻塞工作线程，却仍可能串行化所有请求。共享配置尽量使用不可变快照，避免给每次转发增加一个全局锁。
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let (tx, mut rx) = mpsc::channel::<String>(1024);
+请求体应按块转发，才能把下游读取速度反馈给上游。先收完整上传体再转发，会把并发连接数乘上请求体积；流式处理也需要限制最大输入、最大输出和同时在途请求。共享字节切片能减少复制，但保留一个小切片仍可能维持整块底层缓冲区。
 
-    let reader = tokio::spawn(async move {
-        let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
-        while let Some(line) = lines.next_line().await? {
-            if tx.send(line).await.is_err() {
-                break; // 下游已关闭
-            }
-        }
-        Ok::<_, std::io::Error>(())
-    });
+连接超时、首字节超时和整体期限回答不同问题。连接成功后永远不返回响应，不能靠连接超时处理；允许长连接的接口也不能直接使用普通短请求预算。客户端取消时要终止不再需要的上游工作，已经发出的非幂等请求则不能随意重试。
 
-    let mut batch = Vec::with_capacity(500);
-    while let Some(line) = rx.recv().await {
-        batch.push(line);
-        if batch.len() == 500 {
-            send_batch(&batch).await?;
-            batch.clear();
-        }
-    }
-    if !batch.is_empty() {
-        send_batch(&batch).await?;
-    }
-    reader.await??;
-    Ok(())
-}
-```
+## 有界队列与提交记录控制采集器
 
-这段代码里有几个写采集器时容易忽略的细节。`lines()` 按 UTF-8 切行，遇到非 UTF-8 字节会直接返回错误，如果日志可能包含任意字节，用 `read_until(b'\n')` 自己处理更稳妥；`tokio::io::stdin()` 内部依赖阻塞线程池，高吞吐场景要评估它的上限；批处理除了按条数触发，还应该加按时间和字节数的 flush，否则低流量时数据会一直卡在缓冲里；`send_batch` 失败时需要取消后台读取任务并及时退出，避免留下孤儿任务。`reader.await??` 同时处理了任务 panic/cancel 产生的 `JoinError` 和 IO 错误，这点在优雅退出时很有用。
+有界通道满后发送端等待，能把压力传回读取端。容量按消息条数计，不会自动限制每条消息字节数；队列之外还有读取缓冲区、正在编码的批次和正在发送的请求。内存预算应把这些位置一起计算，不能只看通道容量。
 
-代理场景还有两个实践点：请求体一定要流式转发，不能先读进内存再发，否则大文件上传或长轮询很快把内存打满；超时要分层设置，连接超时、首字节超时和整体超时分开配置，优雅退出时给在途请求留出排空时间。`panic = "abort"` 虽然能省掉一些开销，但一个未处理的 `unwrap` 会直接把整个进程带崩，长连接全部断开，只能靠守护进程拉起，因此请求路径上应统一禁止 `unwrap` 和可能 panic 的切片索引，通过类型和显式错误处理兜底。
+批次可以按条数、字节数和时间触发。只按条数处理，在低流量时会一直等待；只按时间处理，高流量又可能积累大批次。示例用有限输入和 EOF 触发尾批，适合验证提交顺序，长期运行的采集器还需要定时刷新与可取消的读取操作。
 
-## 二进制体积与构建代价
+写入返回成功的含义取决于 sink。写到操作系统缓冲区、远端服务确认收到、持久化并提交，是不同阶段。重试应保留批次标识和确认位点；本地文件的 `flush` 不等于掉电持久化，也不能据此宣称日志恰好投递一次。
 
-基础设施组件很流行把发布产物做小，Rust 的 release profile 调优空间很大：
+下游失败后，接收端关闭会使发送端得到错误，但正在等待 stdin 的线程不一定立即停止。优雅退出要先停止接收新任务，再给在途批次排空期限，最后处理未确认数据。无法取消的阻塞读取应单独隔离，不能无限等待线程退出。
+
+## 本地验证通道满与关闭行为
+
+### 标准库通道探针与尾批检查
+
+使用 Rust 1.89.0 与 Cargo，不依赖第三方 crate。`probe` 先填满容量为二的通道，验证第三次非阻塞发送返回满；随后关闭接收端，验证发送失败。采集模式把 stdin 按两行一批写入文件，有限输入结束后提交尾批。
 
 ```toml
+[package]
+name = "infra-lab"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+
 [profile.release]
 opt-level = "z"
 lto = "thin"
@@ -111,13 +76,119 @@ panic = "abort"
 strip = true
 ```
 
-`opt-level = "z"` 偏向体积，`"s"` 在体积和速度之间更均衡，性能敏感的热点模块可以单独开高优化级别；`lto` 和 `codegen-units = 1` 能明显减小体积，但编译时间会上升，需要靠 CI 缓存和 `sccache` 把流水线拉回可接受的范围。`panic = "abort"` 省掉 unwind 表和运行时开销，同时意味着不能再用 `catch_unwind` 兜住第三方库的 panic，团队必须在代码审查里严格控制 panic 入口。还有一点经常被忽略：裁剪掉符号后线上 core dump 很难定位，CI 里要单独保存未裁剪的二进制或调试符号，和发布版本建立对应关系。依赖治理方面，`cargo audit`、`cargo deny` 可以检查漏洞和许可证，固定工具链版本能让构建结果更可复现。
+```rust
+use std::error::Error;
+use std::fs::{self, File};
+use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+use std::sync::mpsc::{sync_channel, TrySendError};
+use std::thread;
 
-## 引入顺序与团队成本
+type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-技术选型不能只看基准测试。Rust 的学习曲线主要卡在所有权、生命周期和异步 future 的抽象上，团队里没人踩过的话，第一个项目的时间会明显超出预期；错误处理的惯例、`unsafe` 的使用边界、依赖许可与漏洞检查都需要提前定好规范。观测性也要从第一天配好：用 `tracing` 打结构化日志和 span，暴露 Prometheus 指标，异步任务排查可以借助 tokio-console 这类工具，否则线上卡在哪个 `.await` 上很难看清。
+fn probe() {
+    let (tx, rx) = sync_channel(2);
+    tx.send(1).expect("probe receiver exists");
+    tx.send(2).expect("probe receiver exists");
+    let full = matches!(tx.try_send(3), Err(TrySendError::Full(3)));
+    assert!(full);
+    drop(rx);
+    let closed = tx.send(4).is_err();
+    assert!(closed);
+    println!("bounded_full={full} receiver_closed={closed}");
+}
 
-我的建议是按组件引入：优先选择边界清晰、能独立部署、无复杂业务逻辑的 CLI、代理、采集器或网关插件；先把接口、监控、超时和发布流程跑顺，再考虑扩大范围。如果团队已经在用 Go，内存和并发模型也满足需求，不必为了“性能好”就切换；如果是 C/C++ 组件需要内存安全改造，或者对尾延迟、内存占用有硬约束，Rust 的收益会明显得多。引入前最好做一个不超过几千行的小工具作为试点，把编译时间、调试体验、发布体积和团队接受度都量化出来，再决定下一步。
+fn flush(batch: &mut Vec<String>, out: &mut File) -> Result<()> {
+    if batch.is_empty() { return Ok(()); }
+    let payload = batch.join("\n") + "\n";
+    out.write_all(payload.as_bytes())?;
+    out.flush()?;
+    println!("flush_lines={}", batch.len());
+    batch.clear();
+    Ok(())
+}
+
+fn collect(dir: PathBuf) -> Result<()> {
+    fs::create_dir_all(&dir)?;
+    let mut out = File::create(dir.join("accepted.log"))?;
+    let (tx, rx) = sync_channel::<String>(2);
+    let reader = thread::spawn(move || -> Result<()> {
+        for line in io::stdin().lock().lines() {
+            let line = line?;
+            if line.len() > 64 {
+                return Err("line exceeds 64 bytes".into());
+            }
+            if tx.send(line).is_err() { return Err("sink closed".into()); }
+        }
+        Ok(())
+    });
+    let mut batch = Vec::with_capacity(2);
+    for line in rx {
+        batch.push(line);
+        if batch.len() == 2 { flush(&mut batch, &mut out)?; }
+    }
+    flush(&mut batch, &mut out)?;
+    reader.join().map_err(|_| "reader panic")??;
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 3 { return Err("usage: infra-lab scan|collect DIR".into()); }
+    probe();
+    let dir = PathBuf::from(&args[2]);
+    match args[1].as_str() {
+        "collect" => collect(dir),
+        "scan" => {
+            let mut paths = Vec::new();
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                let path = entry.path();
+                if entry.file_type()?.is_file()
+                    && path.extension().and_then(|x| x.to_str()) == Some("log") {
+                    paths.push(path);
+                }
+            }
+            paths.sort();
+            for path in paths { println!("checking {}", path.display()); }
+            Ok(())
+        }
+        _ => Err("unknown mode".into()),
+    }
+}
+```
+
+在独立的 `infra-lab` 目录保存清单和 `src/main.rs`。代码已用本地 Rust 1.89.0 编译并传入三行，通道探针断言与尾批文件检查通过。命令使用本地 Cargo，输出目录仅用于此实验，会覆盖其中的 `accepted.log`。
+
+```bash
+cargo test --manifest-path infra-lab/Cargo.toml
+printf 'one\ntwo\nthree\n' | cargo run --quiet \
+  --manifest-path infra-lab/Cargo.toml -- collect "$PWD/infra-lab/out"
+cargo run --quiet --manifest-path infra-lab/Cargo.toml \
+  -- scan "$PWD/infra-lab/out"
+```
+
+本地 Rust 1.89.0 实测输出验证通道状态、完整批与尾批，不包含吞吐、延迟或体积数据。运行目录为独立临时目录，复现时路径前缀可以不同，文件内容应为三行。
+
+```text
+bounded_full=true receiver_closed=true
+flush_lines=2
+flush_lines=1
+bounded_full=true receiver_closed=true
+checking /tmp/blog-stream-lab/work/infra-lab/out/accepted.log
+```
+
+`probe` 中的断言只用于检查固定的实验前提，请求处理路径不能照搬这些 `expect`。行长检查发生在读入之后，不能限制恶意超长行的瞬时分配；生产应使用有长度上限的增量读取。测试范围限于标准库通道状态与文件尾批提交，网络、超时、崩溃恢复和 Tokio runtime 或 HTTP 代理性能均未测试。
+
+## 发布与回滚要保留可诊断性
+
+体积优化、LTO 与较少代码生成单元可能增加编译时间。`panic = "abort"` 使 panic 直接终止进程，不能再依靠栈展开兜住第三方代码；裁剪符号还会削弱现场定位。应保存与发布产物对应的调试信息和未裁剪产物，再评估是否减少分发体积。
+
+依赖锁文件、工具链版本和目标平台应一起固定。把二进制复制到目标环境后，还要验证文件权限、证书、解析器与动态库；构建成功不能代替部署检查。代理还需验证 TLS、连接池和排空配置，采集器需要验证本地队列格式与恢复位点。
+
+引入顺序可以从 CLI 到独立采集组件，再进入请求转发路径。每一步都设置可以替换的接口和影子验证方式，保留原实现直到错误率、资源上限与恢复流程确认。已经满足要求的 Go 组件不必仅因语言差异重写，内存安全改造也要明确不安全代码与 FFI 边界。
+
+回滚前检查新版本是否改变了批次标识、持久队列格式或输出排序。旧二进制若不理解新格式，直接替换程序会丢失恢复能力；需要兼容读写期或独立转换。语言层面的所有权保证只能减少一类错误，组件可靠性还需要可执行的取消、提交和回退协议。
 
 ## 参考文档
 

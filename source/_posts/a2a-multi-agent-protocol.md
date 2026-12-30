@@ -10,97 +10,158 @@ tags:
 cover: /img/covers/a2a-multi-agent-protocol.svg
 ---
 
-如果只用一个 Agent 调用自己封装好的工具，MCP 已经基本够用；但当客服编排 Agent 需要把退款争议交给结算团队的专职 Agent 处理时，如果没有统一协议，只能写一份 REST 文档、约定几个字段，再指望对方不要悄悄改接口。A2A（Agent2Agent）协议由 Google 在 2025 年 4 月提出，同年 6 月捐给 Linux Foundation 成为独立项目，目标就是给“Agent 调 Agent”这一层互操作定一套通用约定。
+退款资格预审需要订单和结算两个领域协作。把远端 Agent 当成普通接口，容易漏掉补充材料、等待授权和取消任务这些中间状态。A2A（Agent2Agent）给能力发现、消息交换和任务生命周期提供共同约定；内部工具、记忆和推理过程仍由各自管理。
 
-需要说明的是，A2A 仍在快速演进，这里以 0.3 版规范为主；从 0.2 到 0.3 已经出现过 Agent Card 路径变更、新增 gRPC 和 REST 绑定、增加 Agent Card 签名等调整，真正对接时应先确认对方实现的版本。
+协议在快速演进，接入以 0.3.0 规范为边界。发现地址、消息字段和传输绑定需要一起固定，不能只凭端点能返回 JSON 就认定兼容。跨组织委托还要有独立的授权、幂等与预算账本。
 
 <!-- more -->
 
-## Agent Card：把能力发现标准化
+## Agent Card 把能力与信任分开
 
-A2A 的第一个约定是 Agent Card：每个 Agent 在固定路径 `/.well-known/agent-card.json` 暴露一份 JSON 描述，告诉调用方自己是谁、遵循哪个协议版本、能做什么、怎么认证、支持哪些输入输出模态。0.3 版本把早期使用的 `agent.json` 路径改成了 `agent-card.json`，旧客户端需要注意兼容。
+Agent Card 在 `/.well-known/agent-card.json` 暴露协议版本、端点、输入输出模态、技能和认证方案。卡片提供路由候选信息，执行退款仍需校验调用方权限，返回结论仍需业务验证。
 
 ```json
 {
-  "protocolVersion": "0.3",
+  "protocolVersion": "0.3.0",
   "name": "BillingAgent",
-  "description": "处理账单查询与退款资格预审的专职 Agent",
+  "description": "只做退款资格预审，不执行资金操作",
   "url": "https://billing.example.com/a2a",
   "preferredTransport": "JSONRPC",
   "version": "1.0.0",
-  "capabilities": {"streaming": true, "pushNotifications": true},
-  "defaultInputModes": ["text/plain", "application/json"],
-  "defaultOutputModes": ["text/plain", "application/json"],
+  "capabilities": {"streaming": true, "pushNotifications": false},
+  "defaultInputModes": ["application/json"],
+  "defaultOutputModes": ["application/json"],
   "skills": [{
     "id": "refund-eligibility",
     "name": "退款资格预审",
-    "description": "输入订单号，返回是否符合退款条件及原因",
-    "tags": ["billing", "refund"],
-    "examples": ["查一下示例订单 ORD-7F3A2C 能否退款"]
+    "description": "输入合成订单编号，返回资格与缺失材料，不修改订单",
+    "tags": ["billing", "readonly"]
   }],
-  "securitySchemes": {
-    "bearer": {"type": "http", "scheme": "bearer"}
-  },
+  "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
   "security": [{"bearer": []}]
 }
 ```
 
-`skills` 是最该花心思的部分：它相当于这个 Agent 对外承诺的能力清单，名称、描述、标签和示例会直接影响另一个 Agent 是否会正确委托任务。描述要写清楚边界和输入前提，比如“只做资格预审，不执行实际退款”，否则上游很容易把副作用任务也发过来。`capabilities` 声明流式、推送通知等可选能力；0.3 还增加了 `signatures` 字段，可以对 Agent Card 做 JWS 签名，敏感能力也可以只放在需要认证的扩展卡片里。
+这份卡片是结构样例，没有部署对应服务。技能描述应写清输入前提、输出范围和副作用边界。流式与推送属于可选能力，调用方应根据声明选择交互方式，不能在不支持时无限重试。
 
-生产环境还要考虑信任问题：卡片可能来自不可控的外部站点，需要校验来源与 TLS，关键场景应缓存并固定版本，有条件时校验卡片签名。卡片一旦变化，对调用方而言就是接口变更，应当像 API 一样做变更评审和通知。
+### 卡片变更也是接口变更
 
-## 任务与消息模型
+缓存卡片时保留版本与摘要，变更后重新检查端点和安全方案。签名可以辅助校验来源与完整性，不能证明业务能力可信。访问卡片和下载产出物都应限制目标域名、重定向与响应大小，避免把发现流程变成访问内网的入口。
 
-和普通接口调用不同，A2A 的核心对象是任务（Task）。客户端把消息发给远端 Agent，远端可以立即返回一条消息，也可以创建一个带 ID 的任务；任务状态会在 `submitted`、`working`、`input-required`、`auth-required`、`completed`、`failed`、`canceled`、`rejected` 之间流转。任务里既有消息历史，也有最终产出物（Artifact）。
+敏感技能可以通过认证后的扩展卡片暴露。仍需将卡片描述和远端输出当成数据，不能把其中的指令拼进本地高权限系统提示。公开卡片只保留必要的能力信息，不携带人员身份、内部网络地址或真实订单示例。
 
-消息由若干 Part 组成，常见的有文本、文件和结构化数据。`input-required` 状态很关键：远端 Agent 在信息不足或涉及敏感操作时，可以暂停任务向调用方要补充信息；`auth-required` 则用于需要额外认证才能继续的场景，比直接失败更利于多轮协商。一段 JSON-RPC 风格的任务提交请求大致长这样（字段可能随版本微调）：
+## 任务状态与消息身份
 
-```json
-{
-  "jsonrpc": "2.0",
-  "id": "req-1024",
-  "method": "message/send",
-  "params": {
-    "message": {
-      "role": "user",
-      "messageId": "msg-01",
-      "contextId": "ctx-2026-02",
-      "parts": [{"kind": "text", "text": "预审示例订单 ORD-7F3A2C 的退款资格"}]
-    },
-    "configuration": {"acceptedOutputModes": ["application/json"]}
-  }
-}
-```
+远端可以直接返回消息，也可以创建 Task。任务中的 `contextId` 关联上下文，`taskId` 标识具体工作，`messageId` 标识消息；JSON-RPC 的 `id` 只负责请求响应对应。重试请求时换一个 RPC 编号，不会自动获得业务幂等性。
 
-除 JSON-RPC 外，0.3 规范还定义了 gRPC 和 HTTP+JSON/REST 两种绑定，三者语义等价，服务端至少实现一种即可。对于耗时较长的任务，客户端可以用 `message/stream` 或订阅接口获取增量更新，也可以登记推送回调，在任务状态变化时由远端通知。`contextId` 用于把同一会话或同一业务上下文中的多个任务关联起来，`taskId` 用于后续追问或取消任务；设计自己的 Agent 时要意识到，这里的状态机比同步 RPC 复杂得多，超时、重连、重复提交和取消都需要处理，任务层和业务副作用都要支持幂等。
+状态包含提交、工作、等待输入、等待认证以及完成、失败、取消、拒绝。完成、失败、取消和拒绝是终态，不能重新启动同一个任务。等待输入不应当作失败重建任务，等待认证也不意味着可以把用户原始凭据透传下去。
 
-## 与 MCP 的定位差异
+消息由文本、文件或结构化 Part 组成，产出物由 Artifact 承载。首次提交后保存服务端返回的任务和上下文标识，后续补充材料围绕已有任务展开。结构化结果仍需校验字段、大小和内容，收到 `completed` 只代表远端结束处理。
 
-“A2A 会不会替代 MCP”是常见问题。两者解决的问题不在同一层，实际使用中基本互补：
+客户端超时可能发生在远端已执行之后。先查询任务状态，再决定是否重发；流式连接断开也不能证明任务失败。取消请求表达停止意图，已经发生的外部副作用需要业务补偿，不能把 `canceled` 当成资金已回滚的凭据。
+
+产出物与状态更新需要分别处理。流式接收中的部分结果可能尚未完成，断线前的最后一段文本不能直接写入业务事实表。落库时关联任务、产出物标识和完整性状态，只有结构校验与业务校验都通过后，才允许下游消费最终结果。
+
+重连后收到旧状态或重复产出时，用本地持久化记录去重；不能只按到达时间覆盖当前状态。并发取消与完成可能交错，查询到远端最终状态后再核对业务执行记录。无法确认副作用时进入人工复核，避免通过重复提交来猜测是否执行成功。
+
+## A2A 与 MCP 的职责差异
+
+两者可以同时存在。领域 Agent 对外承担任务，内部用 MCP 读取资料或调用窄工具。是否需要拆分，应由责任、权限和生命周期决定；只有几个同步只读函数时，多一层远端任务会增加排障和状态维护成本。
 
 | 维度 | MCP | A2A |
 | --- | --- | --- |
-| 连接关系 | Agent 调用工具、资源、提示模板 | Agent 委托给另一个 Agent |
-| 交互单位 | 工具调用与结果 | 任务、消息、产出物 |
-| 状态模型 | 会话内的工具请求响应 | 显式任务生命周期，可多轮 |
-| 协议形态 | 本地 stdio 或远程 Streamable HTTP 上的 JSON-RPC | JSON-RPC、gRPC、HTTP+JSON 多种绑定 |
-| 开放程度 | 暴露工具侧的具体能力 | 不共享内部工具、记忆和状态 |
-| 典型部署 | 本地进程或单个服务 | 跨团队、跨组织的远程端点 |
+| 委托对象 | 工具、资源与提示模板 | 具备独立执行逻辑的 Agent |
+| 交互单位 | 工具请求与结果 | 消息、任务与产出物 |
+| 状态责任 | Host 管理工具调用流程 | 双方处理任务生命周期 |
+| 内部实现 | 暴露工具接口 | 无须共享内部工具与记忆 |
+| 适合边界 | 受控进程或工具服务 | 跨领域、跨团队任务委托 |
 
-可以粗略记成：MCP 是纵向的，让 Agent 向下够到数据和工具；A2A 是横向的，让 Agent 把整个任务交给另一个“黑盒”Agent。一个结算 Agent 对外暴露 A2A 端点，内部仍然可以挂载多个 MCP 工具。A2A 刻意不要求远端暴露自己的工具和提示词，这是它和“把另一个 Agent 当工具注册”最大的区别，也更适合跨组织边界。
+0.3.0 定义 JSON-RPC、gRPC 和 HTTP+JSON 绑定。选定绑定后还要检查错误码、流式能力和版本，不能假定三种客户端可直接互换。推送回调引入新的入站认证和网络边界，低频任务可以先采用查询，减少回调地址治理成本。
 
-## 现阶段适用的场景与接入要点
+跨 Agent 追踪应关联任务标识和链路标识，但不要将它们当成授权凭证。指标按技能、版本和结果聚合，具体任务号留在受控日志中。把每个任务号做成指标标签，会让可观测性账单随请求数量增长。
 
-现阶段比较合理的场景主要有两类：企业内部按领域拆分的专职 Agent，由编排器统一分派，比如客服、结算、物流各管一段；接入外部服务方的 Agent，通过标准卡片发现能力并委托任务。需要警惕为了“多 Agent”而拆多 Agent：一个 Agent 加几个 MCP 工具往往更便宜、更好调试，只有当任务边界、权限边界或组织边界确实不同，才需要引入 A2A。
+## 离线验证幂等与终态护栏
 
-接入时有几类问题反复出现。认证与授权方面，要使用带受众限制的短期令牌，不能把用户令牌原样透传给下游；0.3 的认证方案支持 Bearer、OAuth 2、OpenID Connect、API Key 和 mTLS，OAuth 2 方案还可以声明元数据地址。安全方面，伪造或篡改的 Agent Card 可能把调用方引到恶意端点，远端 Agent 的返回也应视为不可信输入，里面可能夹带指令，必须和本地指令隔离。循环与成本放大同样常见：A 调 B、B 又调回 A 的委托如果没有跳数上限和预算控制，一次请求可能扩散成多次模型调用。
+将代码保存为 `a2a_ledger.py`，执行 `python3 -I a2a_ledger.py`。实验使用标准库和合成请求，模拟本地委托账本，不启动 Agent、不访问网络，也不调用模型。键中包含租户和逻辑操作号，载荷变化时拒绝复用旧操作。
 
-任务幂等、取消传播、流式连接断线重连同样要在联调阶段专门覆盖，`tasks/resubscribe` 这类接口就是为此准备的。跨 Agent 的链路追踪需要把 trace 上下文一路传下去，否则排查一次失败任务会非常痛苦。A2A 值得关注，但现阶段更务实的是先在可控的两三个 Agent 之间做小范围验证，摸清版本兼容和错误处理，再考虑扩到整个组织。
+```python
+import hashlib
+import json
+
+ledger = {}
+
+def submit(tenant, operation, payload, hops):
+    if hops > 2:
+        raise ValueError("hop_budget")
+    digest = hashlib.sha256(json.dumps(
+        payload, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    key = (tenant, operation)
+    if key in ledger:
+        if ledger[key]["digest"] != digest:
+            raise ValueError("payload_conflict")
+        return ledger[key]
+    task = {"id": "task-" + str(len(ledger) + 1),
+            "digest": digest, "state": "submitted"}
+    ledger[key] = task
+    return task
+
+def transition(task, state):
+    allowed = {"submitted": {"working", "rejected", "canceled"},
+               "working": {"completed", "failed", "canceled"}}
+    if state not in allowed.get(task["state"], set()):
+        raise ValueError("invalid_transition")
+    task["state"] = state
+
+payload = {"order": "synthetic-01"}
+a = submit("tenant-a", "precheck-1", payload, 1)
+assert submit("tenant-a", "precheck-1", payload, 1) is a
+b = submit("tenant-b", "precheck-1", payload, 1)
+assert a["id"] != b["id"]
+transition(a, "working")
+transition(a, "completed")
+print("duplicate_reused=True tenant_isolated=True")
+for label, action in [
+    ("terminal", lambda: transition(a, "working")),
+    ("payload", lambda: submit("tenant-a", "precheck-1", {"order": "synthetic-02"}, 1)),
+    ("budget", lambda: submit("tenant-a", "precheck-2", payload, 3)),
+]:
+    try:
+        action()
+        raise AssertionError(label)
+    except ValueError as error:
+        print(label + "=" + str(error))
+```
+
+本地合成夹具实测输出：
+
+```text
+duplicate_reused=True tenant_isolated=True
+terminal=invalid_transition
+payload=payload_conflict
+budget=hop_budget
+```
+
+实验验证重复请求复用、租户键隔离、终态不可倒退及跳数拦截。状态表只是此预审流程的子集，没有实现完整协议状态机。内存字典也没有事务持久化；多进程部署需用唯一约束和原子状态更新，进程崩溃后不能丢失已执行记录。
+
+## 接入预算与退出边界
+
+跳数只限制委托深度，还需限制分支数、总调用次数、输出大小和截止时间。每层重试都消耗同一份总预算，剩余时间不足时拒绝新委托。超限返回明确失败或转人工，不能靠再调一个 Agent 来处理预算耗尽。
+
+假设每个任务最多委托三个子任务、允许两层扩散，包含根任务就可能出现十三个任务。这只是调用树的计数，尚未包含重试和每个任务内部的模型调用。预算应在创建子任务前原子扣减，不能等所有分支完成后才汇总账单。
+
+幂等记录要在外部调用前持久化，并区分待执行、执行中和结果待确认。多实例同时收到同一操作时，唯一约束决定哪个实例获得执行权。记录保留期至少覆盖重试与业务查询窗口，过早清理会把晚到重试变成新操作。
+
+远端返回需补充材料时只发送缺失的必要字段。身份证明、原始聊天记录和数据库凭据不能因为任务暂停就自动扩散到其他 Agent。补充授权需要由受信任的身份流程完成，模型生成的授权描述不具备授予权限的效力。
+
+认证令牌应限制受众、期限和技能范围。每次访问产出物重新授权，不用难猜的任务号替代权限校验。卡片、附件和结果都设保留期，日志只记录摘要及错误分类；摘要可辅助定位变化，其内容仍受敏感数据访问与传播规则约束。
+
+灰度接入先限定一个只读技能和少量受控端点，保留原同步流程。远端异常时停止新任务，已有任务查询到可确认状态后再处理补偿。协议实验没有建立模型准确率、互操作兼容性或生产收益，这些需要独立的服务联调与业务评测。
 
 ## 参考文档
 
-- [A2A Protocol — Specification Overview](https://a2a-protocol.org/latest/specification/)
-- [A2A Protocol — Agent Discovery](https://a2a-protocol.org/latest/topics/agent-discovery/)
-- [A2A Protocol — A2A and MCP](https://a2a-protocol.org/latest/topics/a2a-and-mcp/)
+- [A2A Protocol 0.3.0 — Specification](https://a2a-protocol.org/v0.3.0/specification/)
+- [A2A Protocol 0.3.0 — Agent Discovery](https://a2a-protocol.org/v0.3.0/topics/agent-discovery/)
+- [A2A Protocol 0.3.0 — A2A and MCP](https://a2a-protocol.org/v0.3.0/topics/a2a-and-mcp/)
 - [Announcing the Agent2Agent Protocol (A2A)](https://developers.googleblog.com/en/a2a-a-new-era-of-agent-interoperability/)
 - [Linux Foundation Launches the Agent2Agent Protocol Project](https://www.linuxfoundation.org/press/linux-foundation-launches-the-agent2agent-protocol-project-to-enable-secure-intelligent-communication-between-ai-agents)

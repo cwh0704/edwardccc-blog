@@ -10,166 +10,191 @@ tags:
 cover: /img/covers/cloud-native-data-stack-clickhouse-operator.svg
 ---
 
-把 ClickHouse 交给 Kubernetes Operator 管理，省掉的是创建 StatefulSet、生成配置、维护副本关系这类重复工作；换来的是新的状态问题：PVC 谁保留、滚动重启先动哪个副本、Keeper 失去多数派时集群会怎样。用一个简化示例集群说明 ClickHouse Operator 的配置方式，以及生产上更该关注哪些状态问题。
+Operator 可以生成配置、服务与有状态工作负载，数据库的数据责任仍由运维流程承担。Pod 重建是否保留数据、增加分片是否迁移历史记录、Keeper 失去多数派后哪些写入失败，都需要独立验证。先做一个单节点持久化实验，再把结论限定到分片副本与升级恢复的真实边界。
 
 <!-- more -->
 
-## Operator 管理的自定义资源
+## 自定义资源与生成对象的分工
 
-Altinity ClickHouse Operator 主要通过自定义资源描述集群：`ClickHouseInstallation`（缩写 CHI）描述 ClickHouse 集群，`ClickHouseKeeperInstallation`（缩写 CHK）描述 Keeper 集群，另外还有 Operator 配置和模板资源。控制器把 CHI 里的分片数、副本数、模板和存储声明翻译成 StatefulSet、Service、ConfigMap 和 PVC，并生成 `remote_servers` 配置。它把分片副本拓扑和 Kubernetes 对象对齐，并在 Pod 变化时持续调和。
+### 调和配置不等于迁移数据
 
-Operator 生成的对象不要手改，下次调谐可能被覆盖；所有变更都改自定义资源并用 Git 管理。示例包含一个三节点 Keeper 和一个两分片两副本的 ClickHouse 集群，存储模板显式设置 `reclaimPolicy: Retain`，避免删除资源时把数据一起清掉：
+`ClickHouseInstallation` 描述 ClickHouse 布局、镜像与存储模板，控制器生成 StatefulSet、Service 和配置。`ClickHouseKeeperInstallation` 描述 Keeper 的运行资源。两类对象都由 Operator 调和，但不会自动完成表结构迁移、跨分片数据重排或业务层的一致性校验。
+
+修改生成的 StatefulSet 可能在后续调和中被覆盖，持续变更应写回自定义资源。人工删掉故障 Pod 可以触发重建，却不能修复错误配置。数据库版本、存储模板与拓扑变更需要分开执行，避免一次调和同时改变多个故障来源，使恢复路径难以判断。
+
+实验固定 Operator 0.25.4，不依赖较新版本的 Keeper 名称自动解析能力。复制配置可通过 `zookeeper.nodes` 显式给出 Keeper 节点地址。字段名称沿用协议兼容命名，使用 Keeper 不意味着所有 ZooKeeper 配置与运维行为都可以无条件照搬。
+
+```mermaid
+flowchart LR
+  C[CHI 期望配置] --> O[Operator 调和]
+  K[CHK 期望配置] --> O
+  O --> S[StatefulSet 与 Service]
+  O --> F[生成数据库配置]
+  S --> P[ClickHouse Pod]
+  P --> V[独立 PVC]
+  P --> Q[Keeper 协调复制]
+  B[备份与恢复流程] --> V
+```
+
+## 单节点持久化实验的完整前提
+
+实验需要 Linux、Docker、kind 0.24.0、kubectl 1.31，宿主至少有四吉字节可用内存。节点固定 Kubernetes 1.31.0，使用 kind 默认 StorageClass。安装包包含 CRD、RBAC 和控制器，不能只创建 CHI 后等待一个并不存在的 Operator。
+
+```bash
+set -eu
+kind create cluster --name ch-lab --image kindest/node:v1.31.0
+kubectl apply -f https://raw.githubusercontent.com/Altinity/clickhouse-operator/release-0.25.4/deploy/operator/clickhouse-operator-install-bundle.yaml
+kubectl wait --for=condition=Established crd/clickhouseinstallations.clickhouse.altinity.com --timeout=90s
+kubectl wait --for=condition=Established crd/clickhousekeeperinstallations.clickhouse-keeper.altinity.com --timeout=90s
+kubectl -n kube-system rollout status deployment/clickhouse-operator --timeout=180s
+kubectl get storageclass standard
+```
+
+安装需要管理集群级 CRD 与 RBAC 的权限，仅在新建实验集群中执行。业务工作负载使用 `ch-lab` 命名空间，不创建对外 LoadBalancer。示例仅允许默认数据库用户从回环地址访问，SQL 验证通过容器内客户端完成，不能把这套测试账号配置直接用于生产服务。
+
+保存 `ch-installation.yaml`。单分片单副本使用普通 MergeTree，不依赖 Keeper；该选择刻意缩小实验范围，只验证调和、探针与 PVC。模板显式指定资源和保留策略，避免依赖未核对的默认行为。
 
 ```yaml
-apiVersion: clickhouse-keeper.altinity.com/v1
-kind: ClickHouseKeeperInstallation
-metadata:
-  name: clickhouse-keeper
-spec:
-  configuration:
-    clusters:
-      - name: keeper
-        layout:
-          replicasCount: 3
-  defaults:
-    templates:
-      podTemplate: keeper-pod
-      dataVolumeClaimTemplate: keeper-data
-  templates:
-    podTemplates:
-      - name: keeper-pod
-        spec:
-          containers:
-            - name: clickhouse-keeper
-              image: altinity/clickhouse-keeper:25.8.16.10002.altinitystable
-              resources:
-                requests: {cpu: "500m", memory: 1Gi}
-                limits: {cpu: "2", memory: 4Gi}
-    volumeClaimTemplates:
-      - name: keeper-data
-        reclaimPolicy: Retain
-        spec:
-          accessModes: [ReadWriteOnce]
-          resources:
-            requests:
-              storage: 10Gi
+apiVersion: v1
+kind: Namespace
+metadata: {name: ch-lab}
 ---
 apiVersion: clickhouse.altinity.com/v1
 kind: ClickHouseInstallation
-metadata:
-  name: analytics
+metadata: {name: analytics, namespace: ch-lab}
 spec:
   defaults:
     templates:
-      podTemplate: clickhouse-pod
+      podTemplate: database
       dataVolumeClaimTemplate: data
   configuration:
-    zookeeper:
-      keeper:
-        name: clickhouse-keeper   # 按 CHK 名称解析 Keeper 地址
+    users:
+      default/networks/ip: ["127.0.0.1"]
     clusters:
       - name: main
-        layout:
-          shardsCount: 2
-          replicasCount: 2
+        layout: {shardsCount: 1, replicasCount: 1}
   templates:
     podTemplates:
-      - name: clickhouse-pod
+      - name: database
         spec:
+          restartPolicy: Always
+          automountServiceAccountToken: false
           containers:
             - name: clickhouse
               image: altinity/clickhouse-server:25.8.16.10002.altinitystable
+              ports:
+                - {name: http, containerPort: 8123}
+                - {name: native, containerPort: 9000}
+              startupProbe:
+                httpGet: {path: /ping, port: http}
+                periodSeconds: 5
+                failureThreshold: 60
+              readinessProbe:
+                httpGet: {path: /ping, port: http}
+                periodSeconds: 5
+              livenessProbe:
+                tcpSocket: {port: native}
+                periodSeconds: 10
               resources:
-                requests: {cpu: "4", memory: 16Gi}
-                limits: {cpu: "8", memory: 32Gi}
+                requests: {cpu: 200m, memory: 512Mi}
+                limits: {cpu: "1", memory: 2Gi}
     volumeClaimTemplates:
       - name: data
         reclaimPolicy: Retain
         spec:
           accessModes: [ReadWriteOnce]
-          storageClassName: fast-ssd
+          storageClassName: standard
           resources:
-            requests:
-              storage: 500Gi
+            requests: {storage: 2Gi}
 ```
 
-配置里的 `zookeeper` 字段是历史命名，连 ClickHouse Keeper 也写在这里，可以引用 CHK 名称，也可以直接列 `host:port` 指向外部 ZooKeeper。`dataVolumeClaimTemplate` 会为每个副本生成独立 PVC 并挂到默认数据目录；Keeper 节点还要配合反亲和或 Pod 分布策略，分散到不同节点和可用区。
+启动探针给加载数据留出窗口，就绪探针用于摘流，存活探针仅判断本实例端口，不把 Keeper 多数派或外部依赖放进重启条件。数据库仍可能在端口可用时出现只读副本或复制积压，业务就绪与数据库健康需要额外指标，不能只看 Pod Ready。
 
-## 分片、副本与数据分布
+## 分片、副本与 Keeper 的一致性边界
 
-分片决定数据水平切分，副本决定高可用。Operator 会把 CHI 里的集群名写进 `remote_servers`，示例中集群名是 `main`，因此 DDL 用 `ON CLUSTER main`；同时注入 `{installation}`、`{cluster}`、`{shard}`、`{replica}` 等宏，`{database}` 和 `{table}` 则是 ClickHouse 自带宏。建表时先用 `ReplicatedMergeTree` 建本地表，再建 `Distributed` 表作为查询入口：
+### 写入确认有不同层次
 
-```sql
-CREATE DATABASE IF NOT EXISTS main ON CLUSTER main;
+分片用于分散数据，副本用于保存同一分片的多个拷贝。增加副本不会增加逻辑数据容量，增加分片也不会自动搬走旧数据。分片键应同时考虑热点与查询剪枝，大租户直接按租户哈希时，单个热点租户仍可能压满一个分片，均匀键值不保证均匀负载。
 
-CREATE TABLE main.events_local ON CLUSTER main
-(
-    tenant_id UInt32,
-    event_time DateTime,
-    event_type LowCardinality(String),
-    payload String
-)
-ENGINE = ReplicatedMergeTree(
-    '/clickhouse/{installation}/{cluster}/tables/{shard}/{database}/{table}',
-    '{replica}')
-PARTITION BY toYYYYMM(event_time)
-ORDER BY (tenant_id, event_time);
+复制表依赖 Keeper 保存协调元数据，数据块由 ClickHouse 副本之间传输。三节点 Keeper 容忍一个节点故障，需要跨故障域放置并控制磁盘延迟。两个 Keeper 节点不提供更好的多数派容错，数据库 Pod 的数量也不能补偿协调服务失去法定多数。
 
-CREATE TABLE main.events ON CLUSTER main AS main.events_local
-ENGINE = Distributed(main, main, events_local, cityHash64(tenant_id));
-```
+Distributed 表与复制表承担不同任务。前者将写入发送到分片，异步发送队列成功入队不等于每个目标都已确认；后者在同一分片内复制数据。排查应分别检查分发队列和副本队列，不能只用入口表的一次成功响应判断全部副本已经追平。
 
-分片键选得不好会导致热点或查询放大：按自增 ID 取模看似均匀，但范围查询会扫到所有分片；按大租户 ID 哈希时，如果某个租户占比很高，也会把单个分片压垮，必要时用更均匀的组合键。写入通过 Distributed 表分发时，默认是异步落到各分片的本地队列，`insert_distributed_sync = 1` 会让写入等待分片确认，可以用 `system.distribution_queue` 观察积压。`internal_replication = true` 时每个分片只写一个健康副本，再靠 Keeper 复制到其他副本。
+quorum 写入提高确认要求，也降低故障时的可写性。两个副本要求两个确认时，少一个副本就可能无法完成写入。确认副本数并不等价于任何读取都立即看到新记录，读取的一致性设置、目标副本和失败策略仍需一起核对，不能把副本复制描述成全局事务。
 
-一致性设置容易混淆：`insert_quorum` 和 `select_sequential_consistency` 是 ReplicatedMergeTree 层的设置，不是 Distributed 表的设置。开启 quorum 写入能保证写入达到副本数，但可用性取决于在线副本数，两副本配置通常要求两个副本都在线；`select_sequential_consistency` 需要配合 quorum 写入才有意义，可用副本不足时查询会直接报错。通过 Distributed 写入时最好确认这些设置是否按预期传到分片，必要时用 `SYSTEM SYNC REPLICA` 或在本地表上校验。
+跨节点建表走分布式 DDL 队列，离线节点可能稍后才执行。迁移任务需检查每个节点的表结构与执行结果，超时后重试应幂等。复制路径还需区分安装、集群、分片与表，错误复用路径可能让不相关表共享协调元数据，属于高风险配置错误。
 
-## 监控、升级与备份
+## 验证 Pod 重建后的数据与 PVC
 
-ClickHouse 可以在配置里启用 Prometheus 指标端点，配合 ServiceMonitor 抓取；Operator 自身也会暴露一部分资源和副本指标。重点面板包括活跃查询、Merge 队列与 part 数量、副本队列积压和只读状态、Keeper 连接与延迟、磁盘和内存、distributed 队列。最该告警的三类：副本变只读、part 数量接近 `parts_to_delay_insert` 和 `parts_to_throw_insert` 阈值、Keeper 失去多数派。
+### 先核对卷，再比较数据
+
+命令创建三行固定数据，记录 Pod 标识与卷名，然后删除单个数据库 Pod。等待新标识出现且就绪，再查询数据与卷名。循环有时间上限，防止控制器或存储故障时无限等待；实验只操作专用安装标签，不选择其他数据库实例。
 
 ```bash
-# 查看 CHI 管理的 Pod 与副本只读状态
-kubectl -n clickhouse get pods -l clickhouse.altinity.com/chi=analytics
-kubectl -n clickhouse exec chi-analytics-main-0-0-0 -- \
-  clickhouse-client --query \
-  "SELECT database, table, is_readonly, queue_size, absolute_delay
-   FROM system.replicas FORMAT Vertical"
+set -eu
+kubectl apply -f ch-installation.yaml
+for attempt in $(seq 1 90); do
+  NAME=$(kubectl -n ch-lab get pod -l clickhouse.altinity.com/chi=analytics -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+  if [ -n "$NAME" ]; then break; fi
+  sleep 2
+done
+test -n "$NAME"
+kubectl -n ch-lab wait --for=condition=Ready pod -l clickhouse.altinity.com/chi=analytics --timeout=300s
+POD=$(kubectl -n ch-lab get pod -l clickhouse.altinity.com/chi=analytics -o jsonpath='{.items[0].metadata.name}')
+OLD_UID=$(kubectl -n ch-lab get pod "$POD" -o jsonpath='{.metadata.uid}')
+PVC=$(kubectl -n ch-lab get pod "$POD" -o jsonpath='{.spec.volumes[*].persistentVolumeClaim.claimName}')
+kubectl -n ch-lab exec "$POD" -- clickhouse-client --multiquery --query '
+CREATE DATABASE IF NOT EXISTS lab;
+CREATE TABLE IF NOT EXISTS lab.events (id UInt32) ENGINE=MergeTree ORDER BY id;
+TRUNCATE TABLE lab.events;
+INSERT INTO lab.events VALUES (1),(2),(3);
+SELECT count() AS rows FROM lab.events FORMAT TSVWithNames;'
+kubectl -n ch-lab delete pod "$POD"
+NEW_UID=''
+for attempt in $(seq 1 90); do
+  NEW_UID=$(kubectl -n ch-lab get pod "$POD" -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
+  READY=$(kubectl -n ch-lab get pod "$POD" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+  if [ -n "$NEW_UID" ] && [ "$NEW_UID" != "$OLD_UID" ] && [ "$READY" = True ]; then break; fi
+  sleep 2
+done
+test -n "$NEW_UID" && test "$NEW_UID" != "$OLD_UID" && test "$READY" = True
+NEW_PVC=$(kubectl -n ch-lab get pod "$POD" -o jsonpath='{.spec.volumes[*].persistentVolumeClaim.claimName}')
+test "$PVC" = "$NEW_PVC" && printf 'same_pvc=yes\n'
+kubectl -n ch-lab exec "$POD" -- clickhouse-client --query 'SELECT count() AS rows FROM lab.events FORMAT TSVWithNames'
+kubectl -n ch-lab get chi analytics -o jsonpath='status={.status.status}{"\n"}'
+kubectl -n ch-lab get pvc "$PVC" -o jsonpath='pvc={.status.phase}{"\n"}'
+kind delete cluster --name ch-lab
 ```
 
-升级镜像只需改 CHI 里的镜像版本，Operator 会滚动更新 Pod。滚动重启会中断正在执行的查询，ClickHouse 启动加载 part 也需要时间，探针过紧会反复重启；建议在业务低峰执行，配合就绪摘流、反亲和和足够的启动探针时间。表结构变更不由 Operator 代管，需要独立的迁移流程；`ON CLUSTER` 的 DDL 走分布式 DDL 队列，副本离线时可能部分失败，必须检查 `system.distributed_ddl_queue` 并确认每个节点的 `system.tables` 一致。Operator 的 hooks 也能在事件上执行 SQL，但像 `ClusterReconcile` 这类事件会在每次调谐触发，写 hook 时要限定事件并保证幂等。
+本地测试环境预期输出，未执行真实 Kubernetes 或 ClickHouse 集群实验。调和完成可能晚于 Pod 就绪，读取 CHI 状态时应继续等到 Completed；若长期未完成，需要检查控制器日志与事件。此实验不证明复制、Keeper 容错或跨节点备份已验收。
 
-备份可以用 ClickHouse 原生 `BACKUP` 命令，`ON CLUSTER` 要求所有节点都能访问同一个共享目标，对象存储最省事；增量备份用 `SETTINGS base_backup` 指向上一次基础备份：
-
-```sql
--- 全量备份到对象存储，所有节点共享同一目标
-BACKUP DATABASE main ON CLUSTER main
-TO S3('https://backup-bucket.s3.example.com/clickhouse/2026-06-23',
-       'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY');
-
--- 增量备份：base_backup 指向基础备份目录
-BACKUP DATABASE main ON CLUSTER main
-TO S3('https://backup-bucket.s3.example.com/clickhouse/2026-06-24',
-       'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY')
-SETTINGS base_backup = S3(
-    'https://backup-bucket.s3.example.com/clickhouse/2026-06-23',
-    'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY');
+```text
+rows
+3
+same_pvc=yes
+rows
+3
+status=Completed
+pvc=Bound
 ```
 
-复制表在备份时会由副本协调，同一份 part 只存一次。也可以用 clickhouse-backup 这类工具做按 part 的增量、去重和跨存储迁移。无论用哪种方式，都要定期做恢复演练，并把 Keeper 元数据和集群配置一起纳入备份范围。
+卷名用于核对存储声明是否延续，数据计数用于核对这张小表；生产恢复还需比较关键表、分区、校验结果和业务水位。卷不可挂载时，反复删除 Pod 无助于恢复，应先确认存储故障域、访问模式与节点挂载事件，避免重复迁移扩大停机。
 
-## 有状态负载的运维约束
+## 升级、备份与删除的恢复责任
 
-删掉 CHI 是否清理 PVC 取决于 `reclaimPolicy` 和模板配置。默认的 `Retain` 更安全，但会留下需要人工清理的 PVC；误删前先确认备份和保留策略。
+### 保留策略需要分层检查
 
-资源限制要给足内存。ClickHouse 会用大量内存做聚合、排序、Merge 和缓存，limit 过低会被 OOM kill，副本反复重启后还可能触发数据修复；CPU limit 过低会造成限流，内存配额要和 `max_memory_usage` 等查询级设置一起规划。
+模板的 `reclaimPolicy` 管理 Operator 的 PVC 清理行为，底层 PV 的回收策略是另一层。本例显式 Retain；删除命名空间仍可能删除其中的 PVC，删除整个 kind 集群也会丢弃实验存储。保留设置不能替代离线备份，更不能描述成任意删除后都能恢复。
 
-增加分片不会自动重分布。新增 shard 后新数据会写过去，历史数据需要手动 reshard 或按分区迁移，分片数量和分片键要提前规划。
+升级前保留自定义资源、镜像摘要与备份，先验证一个副本的启动与兼容性，再扩大变更。回退镜像不保证磁盘格式可降级，数据库已经完成不可逆变更时，应按恢复方案处理。控制器升级与数据库升级分开进行，避免同时改变生成配置、探针和数据格式。
 
-Keeper 要奇数节点且跨故障域部署。三节点是最低可用配置，节点与 ClickHouse 混部时要防止资源争抢导致心跳超时；Keeper 对磁盘 fsync 延迟敏感，尽量用本地 SSD 并和其他重负载隔离。
+备份要覆盖数据、表结构、配置与协调元数据的恢复需求，并记录一致性水位。对象存储凭据由受限 Secret 或运行环境提供，不写进 SQL 示例和版本库。恢复在新命名空间或独立集群进行，先证明可读与复制关系正确，再恢复流量，避免用恢复任务覆盖仍可用的原副本。
 
-Operator 与 ClickHouse 的版本组合也要先验证。升级前在测试集群确认 CRD 默认值、生成配置和探针变化，避免生成配置不兼容或滚动重启策略改变。
+容量告警除磁盘余量，还需覆盖合并积压、活跃 part、只读副本、分发队列与 Keeper 延迟。查询内存设置应低于容器上限并预留后台任务空间，CPU 限流可能延长合并与复制。Operator 降低重复操作成本，存储故障、数据一致性和恢复时间仍需数据库运维负责。
 
-Operator 能显著降低部署成本，但它不是数据库运维的替代品。备份演练、容量规划、故障切换和 schema 迁移仍然要按有状态系统的标准来做，只是载体从虚拟机变成了 Kubernetes；团队如果已经在 Kubernetes 上标准化运维、能承担 CRD 生命周期，它才划算，否则托管服务仍可能是更省心的选择。
+控制器的管理权限与数据库用户权限分开收敛。安装包用于隔离实验，生产应核对控制器可读写的命名空间和资源，不能让普通应用账号任意修改存储模板。数据库管理用户只服务迁移与恢复任务，常规查询使用受限账号，避免网络入口与数据库权限同时过宽。
+
+备份验收不能仅比较备份任务是否成功，还要恢复到独立目录或安装，比较表结构、分区、记录水位与业务读取。复制中的落后副本不适合无检查地作为唯一备份来源；恢复前明确可接受的数据缺口，再决定从哪份数据与协调状态重新建立集群。
 
 ## 参考文档
 
@@ -178,3 +203,4 @@ Operator 能显著降低部署成本，但它不是数据库运维的替代品�
 - [Altinity Documentation — Enabling Replication](https://docs.altinity.com/altinitykubernetesoperator/kubernetesquickstartguide/quickzookeeper/)
 - [ClickHouse Documentation — ClickHouse Keeper](https://clickhouse.com/docs/guides/oss/deployment-and-scaling/keeper)
 - [Altinity Blog — What's New in Altinity Kubernetes Operator for ClickHouse?](https://altinity.com/blog/whats-new-in-altinity-clickhouse-operator)
+- [Altinity Operator 0.25.4 — Custom Resource Explained](https://github.com/Altinity/clickhouse-operator/blob/release-0.25.4/docs/custom_resource_explained.md)

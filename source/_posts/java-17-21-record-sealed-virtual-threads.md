@@ -67,7 +67,9 @@ final class PaymentDescriber {
 
 ## 虚拟线程：便宜的线程，不等于无限并发
 
-JEP 444 的虚拟线程在 Java 21 正式落地（19、20 为预览）。虚拟线程由 JVM 调度到少量载体线程（carrier thread）上执行，默认调度器是一个并行度等于可用 CPU 核数的 ForkJoinPool，也可以用 `jdk.virtualThreadScheduler.parallelism` 和 `jdk.virtualThreadScheduler.maxPoolSize` 调整。当虚拟线程调用阻塞式 I/O、`Thread.sleep` 或等待 `java.util.concurrent` 的锁时，JVM 会把它从载体线程卸载，载体线程转去执行其他虚拟线程，所以单条请求开一个虚拟线程的成本很低。
+JEP 444 的虚拟线程在 Java 21 正式落地（19、20 为预览）。虚拟线程由 JVM 调度到少量载体线程（carrier thread）上执行，默认调度器是一个并行度等于可用 CPU 核数的 ForkJoinPool，也可以用 `jdk.virtualThreadScheduler.parallelism` 和 `jdk.virtualThreadScheduler.maxPoolSize` 调整。
+
+当虚拟线程调用阻塞式 I/O、`Thread.sleep` 或等待 `java.util.concurrent` 的锁时，JVM 会把它从载体线程卸载，载体线程转去执行其他虚拟线程，所以单条请求开一个虚拟线程的成本很低。
 
 ```java
 List<OrderView> loadAll(List<Long> orderIds) throws Exception {
@@ -87,7 +89,7 @@ List<OrderView> loadAll(List<Long> orderIds) throws Exception {
 
 `newVirtualThreadPerTaskExecutor` 每次提交都新建虚拟线程，`ExecutorService` 实现了 `AutoCloseable`，关闭时会等待已提交任务结束，配合 try-with-resources 不会泄漏。它很适合替换传统线程池处理同步 HTTP 调用、数据库查询这类大部分时间在等待的任务，Spring MVC 这类一请求一线程的模型不需要为了并发改写成 WebFlux。
 
-问题在于“线程便宜”会把并发压力整体推给下游。一个接口一次 fan-out 几千个查询，应用侧线程不再是瓶颈，数据库连接池却会瞬间耗尽。常见做法是用 Semaphore 或连接池做背压：
+虚拟线程创建成本低，但下游并发容量没有随之增加。接口一次 fan-out 几千个查询时，数据库连接池仍可能耗尽，需要用 Semaphore 或连接池限制资源入口的并发：
 
 ```java
 private static final Semaphore DB_PERMITS = new Semaphore(64);
@@ -102,13 +104,17 @@ OrderView loadWithLimit(long id) throws InterruptedException {
 }
 ```
 
-两个反模式要避开。用 `newFixedThreadPool` 配虚拟线程工厂把虚拟线程池化没有意义，池位会被阻塞中的任务占住，并发度反而降回线程池大小；需要限流的是稀缺资源（数据库连接、下游配额），不是虚拟线程本身。另一个是 `ThreadLocal` 缓存：过去线程数固定，每个线程一份副本规模可控；虚拟线程按请求创建后，`ThreadLocal` 的生命周期跟着请求走，若在线程上缓存大对象，内存会被大量实例放大。21 里的 ScopedValue 还是预览特性，迁移期更实际的做法是收敛 `ThreadLocal` 使用范围并在请求结束时清理。
+两个反模式要避开。用 `newFixedThreadPool` 配虚拟线程工厂把虚拟线程池化没有意义，池位会被阻塞中的任务占住，并发度反而降回线程池大小；需要限流的是稀缺资源（数据库连接、下游配额），不是虚拟线程本身。另一个是 `ThreadLocal` 缓存：过去线程数固定，每个线程一份副本规模可控；虚拟线程按请求创建后，`ThreadLocal` 的生命周期跟着请求走，若在线程上缓存大对象，内存会被大量实例放大。
+
+21 里的 ScopedValue 还是预览特性，迁移期更实际的做法是收敛 `ThreadLocal` 使用范围并在请求结束时清理。
 
 ## 载体线程被固定时的表现与排查
 
 Java 21 的虚拟线程在 `synchronized` 块或方法内阻塞时，无法从载体线程卸载，会钉住（pin）载体线程，退化成一个被占住的平台线程。请求集中进入被 `synchronized` 保护的慢路径（例如老式连接池、单例初始化、`synchronized` 的缓存加载）时，载体线程很快被占满，其他虚拟线程即使不抢同一把锁也只能排队。
 
-排查分两步。测试或预发环境启动时加 `-Djdk.tracePinnedThreads=full`，发生 pinning 会打印完整调用栈；线上更稳妥的是用 JFR 的 `jdk.VirtualThreadPinned` 事件采样，配合 `jcmd <pid> Thread.dump_to_file -format=json <file>` 查看虚拟线程栈。热路径里的 `synchronized` 优先改成 `ReentrantLock`，`java.util.concurrent` 下的锁在 21 里对虚拟线程是友好的。但只改业务代码还不够：老版本 JDBC 驱动、加密库、`ZipFile` 内部也可能用 `synchronized`，上线前要用真实流量压测并观察 JFR 事件。
+排查分两步。测试或预发环境启动时加 `-Djdk.tracePinnedThreads=full`，发生 pinning 会打印完整调用栈；线上更稳妥的是用 JFR 的 `jdk.VirtualThreadPinned` 事件采样，配合 `jcmd <pid> Thread.dump_to_file -format=json <file>` 查看虚拟线程栈。
+
+热路径里的 `synchronized` 优先改成 `ReentrantLock`，`java.util.concurrent` 下的锁在 21 里对虚拟线程是友好的。但只改业务代码还不够：老版本 JDBC 驱动、加密库、`ZipFile` 内部也可能用 `synchronized`，上线前要用真实流量压测并观察 JFR 事件。
 
 还有几处边界要一并确认：
 
@@ -118,9 +124,11 @@ Java 21 的虚拟线程在 `synchronized` 块或方法内阻塞时，无法从�
 
 ## 从 11/17 升到 21 的依赖与灰度
 
-从 11 升 17 时语言层面几乎没有阻碍，成本集中在依赖。Spring Boot 3 把基线抬到 Java 17 并切到 `jakarta.*` 命名空间，如果还留在 Spring Boot 2.7，Java 17 也能直接运行，不必为了语言特性强行切 3。字节码工具链（ASM、Byte Buddy、Mockito、JaCoCo）和 Lombok 要优先升级，Lombok 对 JDK 内部 API 的依赖容易在新版本上出问题。构建脚本用 `--release 17` 或 `--release 21`，而不是分开设置 `-source` 和 `-target`，这样编译期会按目标 JDK 的 API 签名检查，避免误用高版本方法。
+从 11 升 17 时语言层面几乎没有阻碍，成本集中在依赖。Spring Boot 3 把基线抬到 Java 17 并切到 `jakarta.*` 命名空间，如果还留在 Spring Boot 2.7，Java 17 也能直接运行，不必为了语言特性强行切 3。字节码工具链（ASM、Byte Buddy、Mockito、JaCoCo）和 Lombok 要优先升级，Lombok 对 JDK 内部 API 的依赖容易在新版本上出问题。
 
-虚拟线程的引入适合小步验证：挑一个低风险、以 I/O 等待为主的查询接口灰度，打开 pinning 日志，压测时同时看数据库连接池等待、下游限流和 JFR 固定事件，确认没有隐藏的 `synchronized` 热点再扩大范围。Record 和 sealed 类型可以跟着新代码自然铺开，不必专门做全量重构。真正花时间的部分，往往是旧代码和第三方库里那些默认“线程数等于并发度”的假设。
+构建脚本用 `--release 17` 或 `--release 21`，而不是分开设置 `-source` 和 `-target`，这样编译期会按目标 JDK 的 API 签名检查，避免误用高版本方法。
+
+虚拟线程的引入适合小步验证：挑一个低风险、以 I/O 等待为主的查询接口灰度，打开 pinning 日志，压测时同时看数据库连接池等待、下游限流和 JFR 固定事件，确认没有隐藏的 `synchronized` 热点再扩大范围。Record 和 sealed 类型可以跟着新代码自然铺开，不必专门做全量重构。迁移时还需检查旧代码和第三方库中“线程数等于并发度”的假设，确认它们是否把线程池大小当作下游并发上限。
 
 ## 参考文档
 

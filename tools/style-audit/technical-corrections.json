@@ -1,0 +1,416 @@
+{
+  "description": "在逐篇文风审读后，对已确认的概念混淆、无依据的全称判断和实验口径做精确复核；不重新执行基础设施实验。",
+  "inline_code_removals": {
+    "flink-cdc-mysql-warehouse": ["`SchemaChangeEvent`"]
+  },
+  "changes": [
+    {
+      "slug": "api-idempotency-design",
+      "category": "correctness",
+      "old": "Token 方案的边界也要想清楚。如果业务执行时间超过 Token 的 TTL，第二个请求可能通过校验，TTL 要明显长于接口超时时间；Token 要绑定用户和业务场景，防止拿到别人的 Token 乱用；更大的体验问题是第一次请求执行失败后 Token 已经被消费，用户重试会一直提示重复提交。",
+      "new": "检查并删除的一次性 Token 被消费或过期后，不会因业务仍在执行而重新有效；TTL 限定的是提交窗口，不是业务处理租约。Token 需绑定用户和业务场景。首次处理失败后，已消费的 Token 也不能直接复用，应通过业务幂等记录查询结果或安排重试，避免用户只能重新提交。",
+      "reason": "区分一次性 Token 的存在性校验与处理中记录的租约，纠正过期后会再次放行的错误推断。",
+      "basis": "本文 Lua 和 Java 均原子检查并删除 Token，不存在过期后重建同一 Token 的操作；后文幂等记录另有租约。"
+    },
+    {
+      "slug": "elasticsearch-vector-search-intro",
+      "category": "correctness",
+      "old": "一个直接的误区是把两边的分数直接相加：BM25 分数没有固定上界，随查询和语料变化，余弦相似度一般在 0 到 1 之间，直接加权会被其中一方支配。更可解释的做法是分别取两路结果的排名，用 Reciprocal Rank Fusion（RRF）融合：",
+      "new": "原始余弦相似度可能为负；kNN 的余弦评分经过映射后在 0 到 1 之间。BM25 没有固定上界，分数随查询和语料变化，直接加权会混合不同尺度。可以分别取两路排名，用 Reciprocal Rank Fusion（RRF）融合，避免将评分映射与原始相似度混为一谈：",
+      "reason": "纠正原始余弦与索引 kNN 评分的范围混用，保留原有数字与 RRF 示例。",
+      "basis": "Elasticsearch 8.7 dense_vector 文档明确 cosine 的索引评分映射；https://www.elastic.co/guide/en/elasticsearch/reference/8.7/dense-vector.html"
+    },
+    {
+      "slug": "flink-cdc-mysql-warehouse",
+      "category": "correctness",
+      "old": "Flink SQL 里的表结构在 `CREATE TABLE` 时就固定了。Flink CDC 2.x 的 Source 虽然解析 DDL，并在 DataStream API 中通过 `includeSchemaChanges(true)` 发出 `SchemaChangeEvent` 供业务代码处理，但 Flink SQL 作业不会自动改表结构：源表加列时，新列通常被当前 DDL 忽略，需要停作业修改 DDL、从 savepoint 或 checkpoint 恢复；",
+      "new": "Flink SQL 的表结构在 `CREATE TABLE` 时固定。Flink CDC 2.x 的 Source 可以解析 DDL，并在 DataStream API 中通过 `includeSchemaChanges(true)` 输出 schema 变更记录；输出形式由反序列化器决定，选择 JSON 形式时得到字符串。Flink SQL 不会据此自动改表结构：源表加列时，新列通常被当前 DDL 忽略，需要停作业修改 DDL，再从 savepoint 或 checkpoint 恢复；",
+      "reason": "删除误用的类型名，只说明指定版本已有的 schema 记录与反序列化边界，不引入较晚的 pipeline API。",
+      "basis": "release-2.4.0 的 MySqlSourceBuilder 提供 includeSchemaChanges，JsonDebeziumDeserializationSchema 输出 String；https://github.com/apache/flink-cdc/blob/release-2.4.0/flink-connector-mysql-cdc/src/main/java/com/ververica/cdc/connectors/mysql/source/MySqlSourceBuilder.java；https://github.com/apache/flink-cdc/blob/release-2.4.0/flink-connector-debezium/src/main/java/com/ververica/cdc/debezium/JsonDebeziumDeserializationSchema.java"
+    },
+    {
+      "slug": "hbase-rowkey-region-split",
+      "category": "correctness",
+      "old": "某个 Store 下的 HFile 数量达到 `hbase.hstore.compactionThreshold`（默认 3）时会触发 minor compaction，把部分小文件合并成大文件；major compaction 则把一个 Region 的所有 HFile 合成一个，同时清理墓碑、过期版本和 TTL 数据。",
+      "new": "某个 Store 下的 HFile 数量达到 `hbase.hstore.compactionThreshold`（默认 3）时会触发 minor compaction，把部分小文件合并成大文件。major compaction 同样以 Store 为单位，将该列族的 HFile 合成一个 StoreFile，并按保留规则清理墓碑、过期版本和 TTL 数据；不同列族不会合成同一个文件。",
+      "reason": "纠正 Region 与列族 Store 的合并范围混淆。",
+      "basis": "HBase 2.2 指南明确 major compaction 的结果为每个 Store 一个 StoreFile；https://hbase.apache.org/2.2/book.html#compaction"
+    },
+    {
+      "slug": "jvm-memory-gc-basics",
+      "category": "correctness",
+      "old": "Java 把引用分为强、软、弱、虚四类：软引用在内存不足时回收，适合做内存缓存；弱引用只要发生 GC 就回收，`ThreadLocalMap` 的 key 是弱引用而 value 是强引用，线程池线程长期复用时不调用 `remove()` 容易造成 value 泄漏；虚引用配合引用队列使用，对象回收时能收到通知，常用于管理直接内存。",
+      "new": "Java 把引用分为强、软、弱、虚四类：软引用可在内存不足时被清除；GC 判定对象为弱可达时才清除弱引用，对象仍强可达时不会仅因发生 GC 就被回收。`ThreadLocalMap` 的 key 是弱引用、value 是强引用，线程池线程长期复用而不调用 `remove()` 时可能保留 value。虚引用配合引用队列用于跟踪回收与资源清理，常见于直接内存管理。",
+      "reason": "补齐弱可达前提，避免把引用类型等同于任意 GC 都会回收对象。",
+      "basis": "Java SE 8 WeakReference 以 GC 判定 weakly reachable 为清除前提；https://docs.oracle.com/javase/8/docs/api/java/lang/ref/WeakReference.html"
+    },
+    {
+      "slug": "high-concurrency-rate-limit-async",
+      "category": "correctness",
+      "old": "要真正中断任务，得用 `ExecutorService.submit` 返回的普通 `Future`，或者更实际地在 HTTP/RPC 客户端上设置连接和读取超时，让阻塞调用自己退出，否则超时请求会持续占用线程并耗尽线程池。另一个细节是拒绝策略：`AbortPolicy` 抛出的 `RejectedExecutionException` 也要在调用方捕获并走降级，别让异常直接穿透到用户。",
+      "new": "`ExecutorService.submit` 返回的普通 `Future` 在取消时可以尝试中断执行线程，但任务仍需响应中断才能退出。HTTP/RPC 客户端也要设置连接和读取超时，避免外层停止等待后，阻塞调用继续占用线程。拒绝策略同样需要处理：调用方捕获 `AbortPolicy` 抛出的 `RejectedExecutionException`，再按业务规则降级或返回拒绝结果。",
+      "reason": "区分请求取消、尝试中断与任务实际终止，不承诺更换 Future 类型即可停止任务。",
+      "basis": "Java SE 11 Future.cancel 文档仅承诺尝试取消与中断；https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Future.html"
+    },
+    {
+      "slug": "clickhouse-materialized-view-realtime-agg",
+      "category": "correctness",
+      "old": "如果希望包含历史数据，有两种做法。一是先 `INSERT INTO target SELECT ... FROM source` 回填，再创建物化视图；二是使用 `CREATE MATERIALIZED VIEW ... POPULATE`，它在创建时把现有数据按 SELECT 灌进目标表，但创建期间的并发写入可能漏掉，生产环境通常避免使用 POPULATE，改为手动回填。",
+      "new": "包含历史数据时，可先暂停源表写入并确认在途写入完成，再用 `INSERT INTO target SELECT ... FROM source` 回填，创建物化视图后恢复写入。`CREATE MATERIALIZED VIEW ... POPULATE` 会按 SELECT 加载已有数据，但创建期间的并发写入可能遗漏。手动回填同样需要停写或明确的历史与增量边界，并非换一条语句就能消除窗口。",
+      "reason": "为先回填后建视图补齐停写与在途写入条件。",
+      "basis": "已读取的 ClickHouse backfilling 文档要求暂停摄取或使用可靠分界划分历史与增量；https://clickhouse.com/docs/data-modeling/backfilling"
+    },
+    {
+      "slug": "clickhouse-materialized-view-realtime-agg",
+      "category": "correctness",
+      "old": "回填顺序很容易搞错。稳妥流程是先建目标表，用 `INSERT INTO target SELECT ... FROM source` 补齐历史数据，确认行数后再创建物化视图，此后只往源表写。如果先把视图建好，再通过向源表 INSERT 历史数据来回填，视图会把这些行自动写进目标表；此时若又执行一次 `INSERT INTO target SELECT ... FROM source`，同一批历史数据就会写两遍。",
+      "new": "停写回填流程是先建目标表，暂停源表写入并排空在途请求，用 `INSERT INTO target SELECT ... FROM source` 补齐历史，核对聚合结果后创建物化视图，再恢复源表写入。若先建视图，再向源表 INSERT 历史行，视图会自动写入目标表；此时再次执行 `INSERT INTO target SELECT ... FROM source` 就会重复写入。不能停写时，需要另设无遗漏、无重叠的历史与增量分界。",
+      "reason": "统一同篇另一处回填流程，避免前后条件不一致。",
+      "basis": "同上；同时依据本文 INSERT 触发器机制核对重复写入路径。"
+    },
+    {
+      "slug": "local-llm-ollama-llamacpp",
+      "category": "correctness",
+      "old": "把本地模型接进不能出内网的问答场景时，装个 Ollama 拉模型跑起来只是第一步，真正接入后常见的问题有几个：上下文被悄悄截断、并发一开显存就爆、服务默认暴露在局域网里却没有鉴权。把 GGUF 量化、显存估算和 Ollama 与 llama.cpp 的取舍理清楚，可以少走不少弯路。",
+      "new": "内网问答接入本地模型时，需要检查上下文截断、并发显存预算与监听地址。Ollama 默认回环监听；主动开放局域网访问而不配置鉴权时，其他设备才可能访问接口。GGUF 量化与 KV Cache 决定资源预算，Ollama 和 llama.cpp 的接口及调度方式则需要按实际调用路径验证。",
+      "reason": "纠正引言与正文回环监听条件的直接矛盾，并删除演示到生产模板。",
+      "basis": "本文明确默认监听回环地址，只有主动修改 OLLAMA_HOST 才开放局域网。"
+    },
+    {
+      "slug": "local-llm-ollama-llamacpp",
+      "category": "scope",
+      "old": "本地部署能保证数据不出内网、调用不受外部限流，但代价并不小。",
+      "new": "本地推理可减少对外部模型 API 的依赖，但数据是否出网仍取决于模型拉取、代理、遥测和日志出口的配置与验证。",
+      "reason": "将部署位置与数据隔离保证分开，不用本地部署替代出口验收。",
+      "basis": "本文同时包含模型下载、HTTP 接口、代理与敏感日志路径，部署位置不能单独证明隔离。"
+    },
+    {
+      "slug": "ai-platform-kserve-ray",
+      "category": "scope",
+      "old": "基础设施开销同样常被低估：Knative 和 Istio 的 sidecar 会带来额外内存和网络成本，小模型场景很容易被基础设施吃掉资源；KServe 的 transformer 会把请求转发一次，延迟和 GPU 利用率都可能翻倍，能放进 predictor 的前后处理就别拆出去。",
+      "new": "Knative 与 Istio 的 sidecar 会增加内存和网络开销，小模型部署应分别记录业务与基础设施的资源用量。KServe transformer 增加处理与转发阶段；延迟和 GPU 用量取决于部署位置、是否使用 GPU 及处理逻辑，不能由多一跳直接推导倍数。前后处理是否拆分，应比较隔离需求、扩容方式和实测开销。",
+      "reason": "删除没有部署与测量依据的翻倍结论，保留转发开销与拆分取舍。",
+      "basis": "本文只给出 predictor 配置和组件职责，没有 transformer GPU 资源配置或对照测量。"
+    },
+    {
+      "slug": "ebpf-observability-pixie",
+      "category": "scope",
+      "old": "把同一 Pod 在同一时间窗口里的 HTTP 慢请求和下游数据库慢查询拼到一起验证因果。",
+      "new": "把同一 Pod 在同一时间窗口里的 HTTP 慢请求与下游数据库慢查询关联，检查时间上的共现。",
+      "reason": "将时间窗关联与请求级因果证据区分。",
+      "basis": "本文脚本以时间桶和 Pod 做聚合关联，没有使用请求标识连接 HTTP 与 SQL。"
+    },
+    {
+      "slug": "ebpf-observability-pixie",
+      "category": "scope",
+      "old": "这组测试集群示例将 HTTP 请求与 SQL 按 Pod 和时间窗口关联：`/api/v1/orders/history` 在 10 秒窗内出现 24 次慢请求，峰值耗时 1630.1 ms，同期同一 Pod 发往 `10.24.8.15` 的 `SELECT ... WHERE merchant_id = ... AND created_at >= ...` 耗时达到 1412.8 ms，两者差值仅 200 ms 左右，基本可以锁定问题出在数据库查询计划或联合索引缺失上，省去了在应用侧加日志重新发版的等待时间。",
+      "new": "示例中，`/api/v1/orders/history` 在 10 秒窗内有 24 次慢请求，峰值耗时 1630.1 ms；同期同一 Pod 发往 `10.24.8.15` 的 `SELECT ... WHERE merchant_id = ... AND created_at >= ...` 耗时达到 1412.8 ms。约 200 ms 的最大值差异不能证明两者属于同一调用。可继续核对请求级关联、数据库执行计划与等待事件，不直接认定联合索引缺失。",
+      "reason": "保留全部示例数据，但不再用两个聚合最大值锁定数据库根因。",
+      "basis": "HTTP 与 SQL 的最大耗时可能来自不同请求；当前聚合键与输出没有请求级因果信息。"
+    },
+    {
+      "slug": "technology-selection-framework",
+      "category": "clarity",
+      "old": "### 实战案例：ClickHouse vs Elasticsearch vs Apache Doris",
+      "new": "### 评估示例：ClickHouse vs Elasticsearch vs Apache Doris",
+      "reason": "让章节标题与示例数据身份一致。",
+      "basis": "同节明确标为测试环境示例数据，缺少完整原始 PoC 证据。"
+    },
+    {
+      "slug": "technology-selection-framework",
+      "category": "scope",
+      "old": "围绕上述日增 800 GB 日志与明细查询需求，挑选 ClickHouse、Elasticsearch 与 Apache Doris 三套候选方案，在同等规格测试集群（3 台 16 核 64 GB 内存 NVMe 节点 + 对象存储冷层，导入 7 天脱敏采样流量约 5.6 TB 原始 JSON）下跑统一 PoC，实测核心指标汇总成对比表（测试环境示例数据）：",
+      "new": "本例按日增 800 GB 的需求构造评估案例，候选为 ClickHouse、Elasticsearch 与 Apache Doris。设定测试集群为 3 台 16 核 64 GB 内存 NVMe 节点与对象存储冷层，输入为 7 天采样、约 5.6 TB 原始 JSON。表中数字是说明评审方法的测试环境示例数据，不代表三套引擎的实测基准；正式 PoC 需保存版本、配置、采集脚本与原始输出。",
+      "reason": "消除同一表格同时声称实测和示例的冲突，不补造实验。",
+      "basis": "文内只有两引擎 HTTP 查询探针，没有三引擎吞吐、磁盘与恢复指标的完整实测记录。"
+    },
+    {
+      "slug": "technology-selection-framework",
+      "category": "scope",
+      "old": "该测试环境示例中，Elasticsearch 的明细点查与全文检索表现较好；在 800 GB/日 的输入规模下，1.4:1 压缩比对应的存储与机器成本估算高出四倍以上。多维聚合 P99 超过 1.5 秒红线，冻结层许可也不符合设定约束，因此按本例规则淘汰。",
+      "new": "按本例规则，Elasticsearch 的多维聚合 P99 超过 1.5 秒红线，冻结层许可也不符合设定约束，因此淘汰。800 GB/日 与 1.4:1 压缩比可用于估算存储容量，但不能直接推导机器成本倍数；总成本还需计入副本、计算资源、请求、流量和维护费用。这里的淘汰结论仅解释示例决策。",
+      "reason": "纠正压缩比直接推出综合机器成本的量纲与因果问题。",
+      "basis": "压缩比是容量比例，机器成本还依赖计价与计算负载；本文未提供完整成本模型。"
+    },
+    {
+      "slug": "technology-selection-framework",
+      "category": "scope",
+      "old": "不同引擎应使用同一份采集脚本，记录写入速率、查询分位延迟、磁盘实际占用，以及一次强制 `kill -9` 后的恢复耗时。测试输入与统计口径应一并保留，便于复查和横向比较：",
+      "new": "完整 PoC 应统一采集写入速率、查询分位延迟、磁盘占用与一次强制 `kill -9` 后的恢复耗时，并保存输入与统计口径。下方脚本仅演示 ClickHouse 和 Doris 的 HTTP 查询延迟采集，不执行写入、磁盘统计或故障恢复，也不包含 Elasticsearch 探针；这些路径需要独立补齐。",
+      "reason": "明确可复现脚本的实际覆盖，避免把查询探针写成完整 PoC 收集器。",
+      "basis": "脚本 ENDPOINTS 只有 clickhouse 和 doris，run_probe 只统计 HTTP 请求延迟与错误。"
+    },
+    {
+      "slug": "technology-selection-framework",
+      "category": "scope",
+      "old": "在测试集群并发写入 10 万条/秒背景流量的同时运行该采集脚本，可以得到直接粘进评审文档的标准化输出（测试环境示例输出）：",
+      "new": "这段测试环境示例输出假设 10 万条/秒背景写入，用于说明报告字段，并非该脚本的实测日志。脚本不生成背景写入；复现时需另行配置写入端、确认实际速率，并同时保存查询结果与错误明细：",
+      "reason": "保留原有背景负载与输出，标明示例而非实测。",
+      "basis": "当前脚本未包含并发写入，所列输出没有对应执行证据。"
+    },
+    {
+      "slug": "technology-selection-framework",
+      "category": "scope",
+      "old": "架构决策记录（Architecture Decision Record，ADR）不必写成几十页的官样文档，一页纸把约束、淘汰原因、实测数据、风险和复盘触发线写清楚就足够有效。把模板直接纳入代码仓库的 `docs/adr/` 目录随 PR 评审归档：",
+      "new": "架构决策记录（Architecture Decision Record，ADR）集中记录约束、淘汰依据、测量结果、风险与复核条件。模板中的“已采纳”“通过基准测试”和“已验证”均为案例字段，正式使用时需替换为真实状态并附证据。决策记录可放入代码仓库的 `docs/adr/`，随 PR 评审归档：",
+      "reason": "避免读者把 ADR 模板内的精确战果当作已完成实验，不改受保护围栏。",
+      "basis": "该节是模板示例，未提供模板内导出耗时和校验结果的执行证据。"
+    },
+    {
+      "slug": "graalvm-native-image-intro",
+      "category": "scope",
+      "old": "GraalVM Native Image 在构建期将 Java 应用编译为不依赖 JVM 的原生可执行文件。一个小服务的启动时间可以从秒级降到几十毫秒，常驻内存也往往按量级下降。封闭世界假设同时约束反射、动态代理、资源和 JNI：构建期不可见的调用可能通过构建，却在运行到对应分支时抛出 `ClassNotFoundException` 或 `NoSuchMethodException`。",
+      "new": "GraalVM Native Image 在构建期将 Java 应用编译为不依赖 JVM 的原生可执行文件。冷启动、常驻内存与持续吞吐需用同一应用和负载对照，不由 AOT 方式直接保证。封闭世界假设约束反射、动态代理、资源和 JNI：构建期不可见的调用可能通过构建，却在对应运行分支抛出 `ClassNotFoundException` 或 `NoSuchMethodException`。",
+      "reason": "删除未附测量条件的启动与内存量级收益。",
+      "basis": "本文没有对应应用的启动与 RSS 对照日志，构建方式本身不能确定性能收益。"
+    },
+    {
+      "slug": "graalvm-native-image-intro",
+      "category": "scope",
+      "old": "收益集中在启动和内存。原生镜像没有类加载、没有解释执行预热，可执行文件启动就是几十毫秒级，RSS 往往比 JVM 模式低一个量级，适合 CLI 工具、容器 init 进程、短生命周期任务和需要快速伸缩的小服务；按调用计费或冷启动敏感的环境能直接受益。",
+      "new": "原生镜像将可达代码与部分初始化工作移到构建期，可减少运行期类加载和解释执行预热。CLI 工具、容器 init 进程、短生命周期任务和冷启动敏感服务可评估这条路径；实际启动时间、RSS 与按调用计费的成本，需要在相同配置和生命周期下测量，不能预设毫秒级启动或固定倍数的内存下降。",
+      "reason": "把无条件收益改为机制、适用场景和可测量指标。",
+      "basis": "原文只有构建流程，没有启动和 RSS 的对照测量。"
+    },
+    {
+      "slug": "graalvm-native-image-intro",
+      "category": "scope",
+      "old": "所以选型要看服务的生命周期和流量形态。一个跑几天的小服务、低频请求的配置中心客户端，或者预算按函数调用计费的无服务器场景，启动和内存的收益能直接换算成使用体验与成本。反过来，一个常驻数天、CPU 密集、吞吐敏感的在线服务，JVM 的 JIT 在预热后更占优势，强行原生化只会让峰值性能下降、排障变难。",
+      "new": "选型需对应服务生命周期和流量形态。短生命周期任务、低频客户端与按函数调用计费的场景，可比较冷启动与常驻内存对成本的影响；常驻且 CPU 密集的服务，需要在预热后的同一负载上比较持续吞吐。AOT 与 JIT 不构成固定性能排名，迁移还应计入原生诊断工具和运行分支测试的维护成本。",
+      "reason": "删除强行原生化必然降低性能的无条件结论。",
+      "basis": "本文未提供 AOT/JIT 峰值吞吐基准，也未固定负载和优化配置。"
+    },
+    {
+      "slug": "graphrag-knowledge-graph",
+      "category": "scope",
+      "old": "不同查询模式的延迟和开销相差一个数量级，上线前需按模式分流并核算成本，避免单次全局问答推高接口 P99 延迟并消耗过多月度预算。",
+      "new": "不同查询模式的检索范围与模型调用次数不同，延迟和成本需分别测量。下表响应时间仅作规划示例，不是模式的固有性能；正式比较应固定语料、模型、并发、缓存与预算，再记录各模式的 P99 延迟分布和任务质量。",
+      "reason": "标明固定秒数的规划身份，删除没有基准条件的数量级比较。",
+      "basis": "查询模式表没有配套延迟测量记录，后文另有明确假设的 token 成本算例。"
+    },
+    {
+      "slug": "graphrag-knowledge-graph",
+      "category": "clarity",
+      "old": "| 检索模式 | 依赖的数据结构 | 适合的问题形态 | 典型响应延迟 | 单次查询成本 |",
+      "new": "| 检索模式 | 依赖的数据结构 | 适合的问题形态 | 响应延迟（规划示例） | 单次查询成本 |",
+      "reason": "让表头与示例边界相同，保留表内全部数值。",
+      "basis": "同上。"
+    },
+    {
+      "slug": "spark-rdd-dag-stage",
+      "category": "correctness",
+      "old": "代价是血缘链太长时，失败重算代价会很大，需要 `checkpoint` 或缓存来截断。",
+      "new": "血缘链过长会增加失败重算成本。缓存可减少重复计算，但不会截断血缘；要改变恢复依赖，应在检查点物化完成后使用 `checkpoint` 的恢复路径。",
+      "reason": "区分缓存复用与检查点截断血缘。",
+      "basis": "本文已说明缓存丢失会重算，而检查点物化到可靠目录；https://archive.apache.org/dist/spark/docs/3.0.1/rdd-programming-guide.html"
+    },
+    {
+      "slug": "multi-active-data-conflict-crdt",
+      "category": "correctness",
+      "old": "它不会消除真实时钟偏差，只能把偏差限制在有界范围内；时间戳比较仍要配确定性 tie-break，例如副本 ID 或值，否则同一时间戳下不同副本可能选出不同结果。",
+      "new": "HLC 不校准物理时钟，也不自行保证真实时钟偏差有界；偏差约束依赖外部时钟同步与系统假设。时间戳比较仍需确定性 tie-break，例如副本 ID 或值，否则同一时间戳下不同副本可能选择不同结果。",
+      "reason": "区分逻辑排序与物理时钟同步。",
+      "basis": "HLC 根据物理时间和收到的时间戳构造逻辑值，并不修改物理时钟；本文前段算法已体现该边界。"
+    },
+    {
+      "slug": "netty-bio-reactor-thread-model",
+      "category": "correctness",
+      "old": "一个 `Channel` 注册到某个 `EventLoop` 后终身绑定，不会被调度到别的线程。因此同一个 Channel 的 `ChannelHandler` 回调始终串行执行，在 handler 里使用成员变量不需要额外加锁。",
+      "new": "一个 `Channel` 在注册期间由对应 `EventLoop` 处理；使用默认执行器时，同一 Channel 的 `ChannelHandler` 回调串行执行。每连接独享的状态可据此管理，但共享 handler 跨多个 Channel 使用时，成员变量仍需满足线程安全要求；指定额外执行器或自行派发任务后，也要重新检查状态与顺序。",
+      "reason": "删除终身绑定和共享成员变量无条件免锁的扩大推断。",
+      "basis": "本文示例每个连接新建 BizHandler，另有独立 EventExecutorGroup 路径；通道内顺序不证明跨通道共享对象线程安全。"
+    },
+    {
+      "slug": "clickhouse-cluster-shard-replica",
+      "category": "correctness",
+      "old": "发起节点宕机将丢失待转发目录中的文件",
+      "new": "发起节点不可用会暂停转发；磁盘损坏或目录丢失才涉及待转发文件丢失",
+      "reason": "区分临时不可用与持久化目录损坏，不承诺断电持久性。",
+      "basis": "同表写入路径明确队列先落本地目录，节点故障不能直接等同于文件被删除。"
+    },
+    {
+      "slug": "clickhouse-storage-compute-separation",
+      "category": "correctness",
+      "old": "它的前提是 TTL 判断以整个 part 为单位，`toYYYYMM` 按月分区配 90 天保留意味着只有整个月的数据都过期，part 才会被删掉，实际保留时间可能多出接近一个月；",
+      "new": "TTL 删除以整个 part 为单位。`toYYYYMM` 按月分区配 90 天保留时，只需该 part 的全部行都过期，并不要求整个分区过期；若一个 part 覆盖较长时间范围，较早数据会等待其中较晚数据到期；",
+      "reason": "纠正 part 与月分区范围混用。",
+      "basis": "本文配置为 ttl_only_drop_parts，判断对象是 part，同一月分区可以含多个 part。"
+    },
+    {
+      "slug": "kubernetes-inplace-pod-resize",
+      "category": "correctness",
+      "old": "很多线上订单服务的 CPU requests 长期写死在 500m，大促流量一来被 CFS 频繁限流，传统做法只能修改 Deployment 模板并触发滚动重建。对承载长连接网关、有状态缓存或大型模型推理的进程而言，容器重建带来的连接抖动和预热代价，往往比调大几个核本身更贵。",
+      "new": "CPU requests 固定为 500m 时，应先区分竞争份额不足与 CPU limits 引起的 CFS 节流，不能仅凭 requests 推断限流原因。调整 Deployment 模板通常触发滚动重建；长连接、有状态缓存和模型推理进程还需处理连接中断、状态恢复与预热。原地调整的收益要与实际瓶颈和重启策略一起评估。",
+      "reason": "区分调度预留、竞争份额与运行时 CPU 上限。",
+      "basis": "同篇 resources 示例将 CPU requests 与 limits 分开配置，原地调整也分别修改两类资源。"
+    },
+    {
+      "slug": "kubernetes-inplace-pod-resize",
+      "category": "correctness",
+      "old": "如果请求超出节点总 `allocatable`、命中非 Linux 节点、触发 QoS 变化或越过命名空间的 `LimitRange` / `ResourceQuota`，API Server 会在准入环节直接返回 422/403 报错，`spec` 和 `conditions` 均保持不变，\n修正数值后重发即可。",
+      "new": "QoS 变化或越过命名空间的 `LimitRange` / `ResourceQuota` 等准入失败，可能由 API Server 返回 422/403，此时 `spec` 与 `conditions` 不因该次失败更新。请求超过节点 `allocatable` 的容量判断还需检查 kubelet 处置；非 Linux 等平台限制也应按实际拒绝层核对，不能统一归为 API 错误后反复重发。",
+      "reason": "区分 API 准入与节点容量、平台条件，保持已有错误码与字段不变。",
+      "basis": "同篇状态图和 Deferred/Infeasible 段明确 API 接收期望值后仍有 kubelet 容量判断。"
+    },
+    {
+      "slug": "starrocks-mpp-materialized-view",
+      "category": "correctness",
+      "old": "Runtime filter 在执行时用探测侧的真实数据生成 Bloom Filter 或 min/max，直接过滤掉大量不匹配的扫描行，多表 join 时收益非常明显；colocate join 则要求关联键和分桶方式匹配，适合几张表经常按同一键关联的场景。",
+      "new": "Hash Join 的 runtime filter 使用构建侧数据生成 Bloom Filter 或 min/max，再过滤探测侧不匹配的扫描行；收益取决于过滤选择性与下推位置。colocate join 要求关联键与分桶方式匹配，可评估于经常按同一键关联的表。",
+      "reason": "纠正构建侧与探测侧的方向，并删除无条件性能赞许。",
+      "basis": "Hash Join 的运行时过滤器由已构建一侧产生，用于裁剪另一侧的探测输入；不改变任何 SQL 或版本。"
+    },
+    {
+      "slug": "trace-metric-correlation",
+      "category": "scope",
+      "old": "processor 的顺序直接影响结果：`spanmetrics` 放在 `tail_sampling` 前面，看到的是全部 span，算出来的指标反映真实流量；如果反过来，尾部采样只放行错误、慢请求和 5% 基线，`spanmetrics` 聚合出的“总调用量”只是采样后的数量，拿来算错误率会失真。",
+      "new": "`spanmetrics` 放在 `tail_sampling` 前时，可聚合这条 pipeline 已接收的全部 span；只有上游未采样或丢弃数据时，才能用它解释完整请求流量。反过来，尾部采样仅放行错误、慢请求和 5% 基线，`spanmetrics` 的“总调用量”就只包含放行部分，不能直接作为整体错误率的分母。",
+      "reason": "保留处理器顺序结论，补齐上游采样和数据丢弃前提。",
+      "basis": "处理器只能观察进入自身 pipeline 的数据，不能补回接收之前已丢弃的 span。"
+    },
+    {
+      "slug": "ebpf-cilium-cloud-native-network-security",
+      "category": "scope",
+      "old": "策略上线前用 Hubble 的审计或回放能力检查强制规则可能拒绝的来源与接口，按观察到的影响范围调整规则。",
+      "new": "策略上线前，结合 Hubble 流事件与已配置规则核对受影响的来源和接口，再按观测结果调整策略；历史流查询不等同于重新执行流量。",
+      "reason": "删除未展示输入与命令的回放能力断言，保留现有流观测用途。",
+      "basis": "本文只描述流事件与策略审计，没有可复现的流量重放路径。"
+    },
+    {
+      "slug": "agent-memory-short-long-vector",
+      "category": "scope",
+      "old": "如果直接按加权后的复合表达式 `score` 排序，优化器无法利用索引，只能退化成全表扫描再排序。",
+      "new": "按加权后的复合表达式 `score` 排序时，不能假定优化器仍使用近邻索引；是否全表扫描还取决于过滤条件和实际执行计划，应分别检查候选读取与最终排序。",
+      "reason": "不把不匹配近邻排序直接等同于全表扫描。",
+      "basis": "当前文字未提供真实查询计划，过滤后的候选集也可能限制扫描范围。"
+    },
+    {
+      "slug": "ai-coding-assistants-boundaries",
+      "category": "scope",
+      "old": "Java 项目则通过 OWASP Dependency-Check 或 Trivy 扫描新增坐标的已知漏洞、维护活跃度与许可证合规性",
+      "new": "Java 项目可通过 OWASP Dependency-Check 或 Trivy 检查新增坐标的已知漏洞，维护活跃度与许可证合规性另列核验项",
+      "reason": "不把漏洞扫描的已展示流程扩展为维护活跃度和全部许可证核验。",
+      "basis": "本文没有维护活跃度或许可证检查的工具配置与输出；这里限定流程覆盖，不否定工具的其他可配置能力。"
+    },
+    {
+      "slug": "cdh-architecture-components",
+      "category": "scope",
+      "old": "JBOD 下某块盘坏了只会影响该盘上的副本，DataNode 不会整体下线",
+      "new": "JBOD 单盘故障会影响该盘上的副本；DataNode 是否继续运行取决于故障容忍配置与剩余可用卷",
+      "reason": "为节点继续运行补齐容错前提，不扩展为所有单盘故障的保证。",
+      "basis": "本文未给出坏卷容忍与剩余存储条件，原句无依据地排除了节点退出。"
+    },
+    {
+      "slug": "mysql-transaction-isolation",
+      "category": "correctness",
+      "old": "并发插入冲突和死锁的最终防线仍然是唯一索引。",
+      "new": "唯一索引约束业务键的唯一性，不保证避免死锁；死锁仍需由数据库检测与回滚，应用按幂等语义重试。",
+      "reason": "区分唯一约束与死锁处理。",
+      "basis": "同组锁文章已说明唯一键并发插入也可能发生死锁，唯一约束不是死锁预防机制。"
+    },
+    {
+      "slug": "langchain-chain-tool-memory",
+      "category": "scope",
+      "old": "无论使用哪种方式，都要记录渲染后的 prompt、模型原始响应、token 用量和工具调用参数，以便核对真实调用内容、费用与失败路径。",
+      "new": "调用记录保留 token 用量、状态与关联标识；prompt、原始响应和工具参数按敏感等级选择性采集，先脱敏并限制访问与留存期限。完整调试内容只在隔离环境按需保存，不将密钥或敏感文档写入普通日志。",
+      "reason": "为完整调用内容的调试记录补齐隐私边界。",
+      "basis": "本文涉及多用户会话和内部检索材料，完整日志不是默认可公开或长期保留的数据。"
+    },
+    {
+      "slug": "spark-gpu-vectorized-execution",
+      "category": "correctness",
+      "old": "如果 GPU 单价低于被省下的核时差价，这笔账才划算。",
+      "new": "应比较 GPU 单价乘以实际使用时长后的总费用与 CPU 方案总费用，并计入数据搬运和回退开销；不能直接比较单位价格与节省的核时总额。",
+      "reason": "统一单位价格与总费用的比较维度。",
+      "basis": "同篇已有按使用时长核算总成本的公式，原句把单位价格与费用总额混用。"
+    },
+    {
+      "slug": "sglang-prefix-cache-structured-output",
+      "category": "scope",
+      "old": "这样生成的文本在语法层面必然符合 Schema，不需要写复杂的后处理去截取 JSON。",
+      "new": "在约束后端支持所用 Schema 且生成完整结束时，可用约束解码限制输出语法；截断、中断和不支持的约束仍需检查，应用继续解析并校验结果。",
+      "reason": "为格式保证补齐支持范围与完整输出条件。",
+      "basis": "本文没有证明所有 Schema 约束和中断路径均被覆盖，后文仍要求应用校验。"
+    },
+    {
+      "slug": "spring-ai-java-llm",
+      "category": "scope",
+      "old": "把 `subscription::dispose` 同时挂到 `onCompletion`、`onTimeout` 和 `onError` 三个回调上，就能保证无论客户端正常结束还是异常断连，上游 HTTP 流都会立刻中止。",
+      "new": "将 `subscription::dispose` 挂到 `onCompletion`、`onTimeout` 和 `onError` 可在回调触发时发出取消；断连检测、上游 HTTP 取消传播与模型生成停止仍需分别验证，不能据此保证所有断连都立即终止上游。",
+      "reason": "区分回调注册与端到端取消效果。",
+      "basis": "示例未提供断连、取消传播和模型端停止的测试，回调只处理已经检测到的事件。"
+    },
+    {
+      "slug": "spring-mybatis-first-crud",
+      "category": "scope",
+      "old": "纯 XML 工程里的 `jdbc.properties` 除了账号密码，最好把编码与时区参数显式写全，例如在 MySQL 5.1 驱动连接串上附带 `useUnicode=true&characterEncoding=utf8&useSSL=false`，避免中文插入变成问号或启动日志刷屏 SSL 警告。",
+      "new": "纯 XML 工程的 `jdbc.properties` 需显式核对编码、时区和传输安全。MySQL 5.1 驱动示例中的 `useUnicode=true&characterEncoding=utf8&useSSL=false` 仅用于隔离的本地测试；编码参数不能替代 TLS，跨主机或生产连接应单独配置加密与证书校验，不通过关闭 SSL 消除告警。",
+      "reason": "保留连接串示例，但明确关闭 SSL 的隔离测试范围。",
+      "basis": "原句将字符编码与关闭传输加密并列为通用连接建议，两者解决的风险不同。"
+    },
+    {
+      "slug": "api-idempotency-design",
+      "category": "correctness",
+      "old": "最直观的办法是进入提交页时先向服务端申请一次性 Token，服务端把它放进 Redis 并设置过期时间，用户提交时把 Token 带回来。服务端用原子操作判断 Token 是否存在，存在就删除并放行，不存在说明是重复请求，直接返回“请勿重复提交”或第一次的结果。",
+      "new": "进入提交页时向服务端申请一次性 Token，服务端写入 Redis 并设置过期时间，提交时带回 Token。服务端原子检查并删除，存在时放行；不存在可能是过期、已消费或无效，不能仅据此认定重复请求。已有幂等记录时可返回保存的状态与结果，否则返回无效凭证并引导查询或重新申请。",
+      "reason": "区分过期、已消费与未知 Token，结果复用必须有对应记录。",
+      "basis": "本文 Lua 对不存在的键统一返回失败，并未证明它必然对应此前成功请求。"
+    },
+    {
+      "slug": "api-idempotency-design",
+      "category": "correctness",
+      "old": "常见改法是消费 Token 时除了删除，还把状态写入幂等记录，例如把 `idem:token:{token}` 设为 `PROCESSING` 并延长 TTL，处理完写入结果；重复请求看到 `PROCESSING` 返回“处理中，请稍候”，看到结果就直接返回第一次的结果。",
+      "new": "状态与结果写入独立幂等记录，`idem:token:{token}` 只承担一次性 Token 入口。首次请求原子完成凭证消费与记录创建，处理时记录 `PROCESSING`，结束后保存结果；重复请求看到 `PROCESSING` 返回处理中，已有结果则复用。不能对处理中记录继续执行上文的删除脚本，否则可能删除状态并再次放行。",
+      "reason": "避免重新把处理状态写进 Token 键后，被存在性删除脚本再次当作有效凭证。",
+      "basis": "本文脚本仅检查键存在，不识别键值是否已经是 PROCESSING。"
+    },
+    {
+      "slug": "spark-on-yarn-resource-scheduling",
+      "category": "correctness",
+      "old": "YARN 还会对内存请求做取整。队列的 `yarn.scheduler.minimum-allocation-mb` 和分配增量通常按 1 GiB 或 512 MiB 配置，4 GiB 堆加默认 384 MiB 开销得到 4480 MiB 的请求，可能被向上取整成 5 GiB 甚至更大，白白浪费配额；显式设置 `memoryOverhead=1g` 让请求落在整数上，也方便核算节点容量。观察 RM 页面上实际分配的 Container 内存，比只看 Spark 参数准确。",
+      "new": "YARN 对请求按分配粒度取整，`yarn.scheduler.minimum-allocation-mb` 与增量常配置为 1 GiB 或 512 MiB。4 GiB 堆的默认开销需按前述比例与下限取大，不能直接套用 384 MiB；4480 MiB 仅对应显式采用该开销的配置。实际分配仍可能取整为 5 GiB 或更大，显式设置 `memoryOverhead=1g` 也需核对调度粒度。容量账本应记录 RM 实际分配量。",
+      "reason": "保留算例数字但纠正默认开销口径，不猜测具体实现的取整细节。",
+      "basis": "同篇默认公式是 max(堆比例, 最小开销)，不能在堆比例更大时直接使用最小值。"
+    },
+    {
+      "slug": "graalvm-native-image-intro",
+      "category": "clarity",
+      "old": "代价同样明显。",
+      "new": "构建与运行开销需分别核算。",
+      "reason": "去掉情绪化评判，保留代价章节的具体任务。",
+      "basis": "后文分别讨论吞吐、构建、产物与运行时约束。"
+    },
+    {
+      "slug": "graalvm-native-image-intro",
+      "category": "scope",
+      "old": "长时间运行后的峰值吞吐通常不如同代 HotSpot JIT",
+      "new": "持续吞吐需与同代 HotSpot JIT 在相同负载和优化配置下比较",
+      "reason": "使代价段与已修订的选型段保持同一测量边界。",
+      "basis": "本文未提供持续吞吐的 AOT/JIT 对照基准。"
+    },
+    {
+      "slug": "ai-backend-stability-timeout-retry-fallback",
+      "category": "scope",
+      "old": "客户端传了就用传的值，没传就由服务端按“租户 + 规范化请求体哈希”推导。",
+      "new": "写接口优先由客户端或上游提供稳定的逻辑操作号。仅按“租户 + 规范化请求体哈希”推导，只能识别相同输入，无法区分重试与有意发起的同内容新操作；采用这种合并规则时必须明确业务窗口，否则拒绝缺少操作号的请求。",
+      "reason": "明确请求体哈希不是逻辑操作身份，不把同内容等同于同一业务操作。",
+      "basis": "同租户两次有意提交相同内容时哈希相同，输入摘要不能独立表达操作意图。"
+    },
+    {
+      "slug": "context-engineering-memory-compression",
+      "category": "scope",
+      "old": "压缩只发生在第 18 轮这一次，随后第 19 轮起缓存前缀立刻在新的 12.6K 基准上重新稳定下来，后续多轮只需按增量支付尾部新增 token 的计算开销。",
+      "new": "本地模拟在第 18 轮压缩，第 19 轮起使用新的 12.6K 上下文基准。输出只验证水位与压缩过程，不提供供应商缓存命中或增量计费证据；实际可复用的静态前缀、缓存写入与读取费用，应根据目标接口的 usage 和账单另行核对。",
+      "reason": "将本地模拟与供应商缓存、计费效果分开，保留所有轮次和容量数字。",
+      "basis": "本文模拟未调用供应商服务，不能从本地日志证明真实缓存命中或费用。"
+    },
+    {
+      "slug": "graphrag-knowledge-graph",
+      "category": "scope",
+      "old": "GraphRAG 将检索对象从扁平文本块扩展成显式实体关系图和分层社区摘要，让多跳推理与跨语料全局归纳拥有了可检索的结构。这套方法在 2024 年由微软研究院提出后，很快演化出局部检索、全局检索、DRIFT 以及把模型调用延后到查询期的 LazyGraphRAG。它在关系密集型问答上的上限明显更高，但索引成本、实体消歧、增量更新与权限隔离也比向量检索重得多，动工之前必须把工程账算清楚。",
+      "new": "GraphRAG 将检索对象扩展为实体关系图与分层社区摘要，为多跳查询和跨语料归纳提供结构。2024 年提出后，查询路线包括局部、全局、DRIFT，以及将部分模型调用延后到查询期的 LazyGraphRAG。关系密集型任务是否改善，需要与向量检索基线对照；索引构建、实体消歧、增量更新和权限隔离应分别记录成本与效果。",
+      "reason": "去掉无评测依据的效果上限与笼统成本排序。",
+      "basis": "本文有机制与假设算例，没有证明整体问答效果高于向量基线。"
+    }
+  ]
+}

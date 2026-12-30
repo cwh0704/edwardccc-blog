@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/jvm-full-gc-troubleshooting.svg
 ---
 
-一个后台导出服务的接口响应从几百毫秒涨到几秒，GC 日志里每隔十几分钟就出现一次 `[Full GC`，单次停顿在三秒以上。常见的直觉是堆不够大，把 `-Xmx` 从 2g 提到 4g 重启后，发现只是把 Full GC 的间隔拉长到了二十多分钟，单次停顿反而更长。问题不在堆大小上，得先弄清楚每次回收之后到底还剩多少活对象。
+示例导出服务的接口响应由几百毫秒增加到几秒，日志每隔十几分钟出现一次 `[Full GC`，单次停顿超过三秒。将 `-Xmx` 从 2g 调到 4g 后，Full GC 间隔延长到二十多分钟，单次停顿也变长。排查需要先比较回收后的存活对象量，确认扩堆是否只是延迟了再次触发回收。
 
 <!-- more -->
 
@@ -32,7 +32,7 @@ cover: /img/covers/jvm-full-gc-troubleshooting.svg
 
 拆开这几行就能看出全貌。第一行 `ParNew` 回收后，整堆占用从 1698M 降到 1392M，但减去新生代剩下的 52M，老年代已经从 1257M 涨到了 1339M，单次 Young GC 就有超过 80M 对象晋升老年代。几秒后老年代越过阈值触发 `CMS Initial Mark`，并发标记还没来得及走完，下一次 `ParNew` 就遇到 `promotion failed`，紧接着爆发 `concurrent mode failure`。
 
-CMS 并发周期被迫中断，退化为单线程的 Serial Old 收集器执行压缩式 Full GC，耗时 3.28 秒。更扎眼的数字在箭头右侧：老年代从 1561088K 只降到 1539412K，回收掉的空间还不到 22M。几乎所有对象都是存活状态，单纯扩堆只会让单次压缩停顿变得更长。
+CMS 并发周期被迫中断，退化为单线程的 Serial Old 收集器执行压缩式 Full GC，耗时 3.28 秒。回收后老年代从 1561088K 降到 1539412K，释放空间不足 22M。几乎所有对象都是存活状态，单纯扩堆只会让单次压缩停顿变得更长。
 
 ### 用 jstat 观察连续水位趋势
 
@@ -100,18 +100,16 @@ jcmd 21473 GC.heap_dump /tmp/export.hprof
 
 把 `export.hprof` 导入 Eclipse MAT，打开 Dominator Tree 按 Retained Heap 倒序排列，头号支配节点就是 `ConcurrentHashMap`，其下聚合了 1.38 GB 的深堆内存。右键执行 `Path To GC Roots -> exclude all phantom/weak/soft etc. references`，可以清晰还原强引用链：
 
-```text
-GC Root: System Class (com.example.export.ReportCacheManager)
-  └─ static field CACHE : java.util.concurrent.ConcurrentHashMap   [Retained: 1.38 GB]
-       └─ table : ConcurrentHashMap$Node[] (length = 65536)
-            └─ [i] : ConcurrentHashMap$Node (key = "t_10482:2019-06")
-                 └─ val : com.example.export.ReportData
-                      ├─ payload : byte[] (~40 KB ~ 120 KB / entry)
-                      └─ rows    : ArrayList<ExportRow>
-
-次级热点 GC Root: Thread (http-nio-8080-exec-19, 正在执行年度导出)
-  └─ stack local : java.util.ArrayList<ExportRow> (size = 185,000) [Retained: 94 MB]
-       └─ elementData : Object[] -> ExportRow -> String (char[])
+```mermaid
+flowchart TD
+accTitle: 示例堆快照中的缓存与线程引用保留链
+  Root["System Class：ReportCacheManager"] --> Cache["static CACHE：ConcurrentHashMap，保留约 1.38GB"]
+  Cache --> Table["Node 数组：65536 槽位"] --> Node["缓存条目：示例租户与月份键"]
+  Node --> Data["ReportData"]
+  Data --> Payload["payload byte 数组：每条约 40–120KB"]
+  Data --> Rows["rows：ArrayList of ExportRow"]
+  Thread["GC Root：执行导出的工作线程"] --> Stack["栈局部 ArrayList：185000 行，保留约 94MB"]
+  Stack --> Elements["Object 数组"] --> Row["ExportRow"] --> Strings["String 与 char 数组"]
 ```
 
 顺着两条 GC Root 链路对照源码，两处代码隐患一目了然。第一处是静态 `ConcurrentHashMap` 按“租户 + 账期”缓存整份报表，只放不删也没有过期淘汰：
@@ -125,7 +123,7 @@ public ReportData load(String tenantId, String period) {
 }
 ```
 
-单份报表几十 KB 看起来不起眼，租户和账期组合持续累加后就会把老年代慢慢填死。第二处隐患是导出接口未限制查询跨度，一次性把十几万行 `ExportRow` 装进 `ArrayList`，这种单次大对象分配瞬间打穿新生代并直接晋升老年代，在缓存已占满九成老年代的背景下成为压垮 CMS 的最后一根稻草。
+单份报表只有几十 KB，租户和账期组合持续增加仍会累积老年代存活对象。导出接口还未限制查询跨度，一次将十几万行 `ExportRow` 放入 `ArrayList`；这种集中分配耗尽新生代空间并直接晋升老年代，在缓存已占九成老年代时进一步压缩 CMS 完成并发回收的窗口。
 
 ### 读懂 Shallow Heap、Retained Heap 与安全采样
 
@@ -175,7 +173,7 @@ private static final LoadingCache<String, byte[]> EXPORT_CACHE = CacheBuilder.ne
 
 ## 先修代码，再调参数
 
-JVM 性能排障把顺序固定下来能省下大量试错时间：先读 GC 日志和 `jstat` 判断存活水位与触发原因，再借直方图与堆转储找准持有者并改代码，最后才结合压测微调收集器参数。顺序颠倒，只调堆大小和比例，往往只是把内存泄漏伪装成间隔更长、停顿更猛的 Full GC。
+JVM 排障先用 GC 日志和 `jstat` 确认存活水位与触发原因，再通过直方图和堆转储定位持有者。修复代码后用同样的压测流量对照收集器参数；只改变堆大小和比例，可能延长回收间隔，却不能解除导致泄漏的引用关系。
 
 GC 日志括号里的触发原因各有指向：`Allocation Failure` 表示分配空间不足；`Promotion Failed` 说明老年代放不下新生代晋升的对象，常见于空间见底或 CMS 碎片化；`Concurrent Mode Failure` 表示并发清理跑不过业务分配速度，被迫退化为单线程全量压缩。
 

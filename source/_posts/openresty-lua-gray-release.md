@@ -10,169 +10,209 @@ tags:
 cover: /img/covers/openresty-lua-gray-release.svg
 ---
 
-灰度发布最常见的翻车方式，是在入口按请求生成随机数分流：0 到 99 里小于 5 就走新版本。比例本身没错，问题在于同一个用户的连续请求会随机落到不同版本，登录态、购物车、缓存键在两个版本之间来回切换，客诉往往比新版本的 bug 还多。稳定的灰度要求同一用户始终命中同一版本，同时比例可以随时调整、随时回滚；把这层逻辑放在接入层，用稳定哈希加共享字典来做，比每次改业务网关配置再发版省事得多。
+按请求随机分流能得到平均比例，却会让同一用户在新旧版本之间来回切换。入口需要稳定分组，还要保证方法、路径、参数和请求体转发正确。用 OpenResty 的共享规则与 balancer 做一个独立容器实验，验证白名单、非法更新与回滚，灰度判断不参与业务编排。
 
 <!-- more -->
 
-## 为什么把分流放在接入层
+## 稳定分组与身份输入的边界
 
-灰度规则的维度通常是白名单用户、按比例放量、特定 Header 或设备号，要求是快速调整、随时回滚。如果在业务网关里用配置文件管理，每次改比例都要发版；如果靠改 Nginx upstream 再 reload，虽然也是秒级生效，但 reload 会重启 worker 和 Lua VM，长连接在切换窗口里会抖动，多台机器逐台 reload 期间配置也不一致。OpenResty 提供 Lua 脚本和 `lua_shared_dict` 共享字典，可以在请求处理阶段动态读取规则，不 reload 就能调整比例，同时保留 Nginx 的长连接和流式转发能力。
+### 哈希比例不保证小样本精度
 
-接入层的职责要限定得很窄：只判断“这个请求去 v1 还是 v2”，把结果写进请求头和日志，然后转发到对应上游。具体的业务逻辑、鉴权、参数校验仍然留在后端服务。接入层做流程编排越多，排查越困难，Lua 代码本身也难写单元测试。另外要知道一个容易误解的点：`lua_shared_dict` 的内容在 nginx 收到 HUP、执行 reload 之后是保留的，只有进程真正退出才会清空；如果新版本想靠 reload 清掉旧规则，反而要自己加版本校验或显式覆盖。
+同一标识经过固定哈希再取一百个桶，桶值小于比例时进入新版。提高比例会扩大已有区间，原灰度用户通常仍留在新版范围。少量用户的桶分布可能不均匀，不能把十个请求里只有一条新版当成必须满足的条件，更不能用每次请求随机数补齐比例。
 
-## 共享字典与规则热更新
+身份必须来自可信的认证上游。示例仅在宿主回环端口接受测试标识，不能把客户端自填的用户请求头当成权限凭据。生产入口应覆盖或清除外部标识，再生成稳定分组；地址兜底只能提供弱粘性，多个用户共享地址时会被分到同一桶。
 
-`lua_shared_dict` 在同一个 Nginx 实例的所有 worker 之间共享，适合存一份很小的灰度配置。配置源可以是一个内部配置服务或者 Redis，各实例的 0 号 worker 起一个定时器，每 10 秒拉一次，成功后整体覆盖共享字典里的 JSON；拉取失败就保留上一次成功的值，宁可短暂沿用旧规则，也不要因为配置中心抖动把所有流量打回默认分支。规则里带一个递增的版本号，日志里记下版本，回滚和核对都方便。nginx.conf 的关键配置：
+白名单优先于比例，回滚到零比例时还需同时清理测试白名单。只改比例却保留白名单，会让这些主体继续进入新版。缓存键、会话格式和后端数据都需要允许新旧版本同时存在，分流稳定并不会自动解决状态兼容问题。
+
+## 一份共享值承载完整规则
+
+### 更新失败不能破坏旧配置
+
+共享字典在同一实例的 worker 之间共享，不跨机器复制。单次读写具有原子性，多次操作没有事务保证。规则与版本保存在同一段 JSON 中，校验后一次替换，避免请求读到新版比例与旧版名单的组合；Lua table 不直接写进共享字典。
+
+使用 `safe_set` 并处理空间不足，避免普通写入在容量紧张时驱逐其他有效规则。示例限制请求体大小，并在独立管理端口更新配置，用短期共享锁避免两个 worker 同时越过版本检查。锁只覆盖本实例，跨机器发布仍需独立的版本与分发协议。
+
+优雅重载保留共享字典，完整进程退出则丢失。初始化只在规则不存在时写安全默认值，不用启动代码覆盖重载前的新版规则。实验默认全部进入旧版，白名单与比例由管理端发布；完整重启会恢复默认值，规则不具备持久化配置中心的恢复能力。
+
+## 用 balancer 保留正常代理语义
+
+### 方法与请求体不交给子请求重组
+
+实验要求 Linux、Docker 和可拉取的 OpenResty 1.17.8.2 Alpine 镜像，不安装额外 Lua 库。保存完整配置为 `nginx.conf`，同一容器中运行旧版、新版和入口。后端只回显方法、路径、参数与请求体，不处理真实业务数据，管理端口只映射到宿主回环。
 
 ```nginx
+worker_processes 2;
+error_log /dev/stderr notice;
+pid /tmp/nginx.pid;
+events { worker_connections 128; }
 http {
-    lua_package_path "/etc/nginx/lua/?.lua;;";
-    lua_shared_dict gray_rules 10m;
-    resolver 10.0.0.2 valid=30s ipv6=off;   # 解析配置中心域名
-    upstream order_v1 { server 10.0.0.11:8080; keepalive 64; }
-    upstream order_v2 { server 10.0.0.21:8080; keepalive 64; }
-
-    server {
-        listen 80;
-        server_name api.example.com;
-        location /api/order/ {
-            set $gray_version '';
-            content_by_lua_file /etc/nginx/lua/gray_route.lua;
-        }
-        location /__gray_v1/ {
-            internal;
-            rewrite ^/__gray_v1/(.*)$ /$1 break;
-            proxy_pass http://order_v1;
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
-            proxy_set_header Accept-Encoding "";   # 避免子请求拿到 gzip 压缩体
-        }
-        location /__gray_v2/ {
-            internal;
-            rewrite ^/__gray_v2/(.*)$ /$1 break;
-            proxy_pass http://order_v2;
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
-            proxy_set_header Accept-Encoding "";
-        }
+    client_max_body_size 8k;
+    access_log off;
+    lua_shared_dict gray_rules 1m;
+    init_by_lua_block {
+        local dict = ngx.shared.gray_rules
+        if not dict:get("order") then
+            assert(dict:safe_set("order", '{"version":1,"percent":0,"whitelist":{}}'))
+        end
     }
-}
-```
-
-定时刷新放在 `http` 块的 `init_worker_by_lua_block` 里，只在 0 号 worker 上启动定时器：
-
-```nginx
-init_worker_by_lua_block {
-    if ngx.worker.id() ~= 0 then return end   -- 只让 0 号 worker 拉配置
-
-    local cjson = require "cjson.safe"
-    local http = require "resty.http"          -- 需要另外安装 lua-resty-http
-    local dict = ngx.shared.gray_rules
-
-    local function refresh(premature)
-        if premature then return end
-        local httpc = http.new()
-        httpc:set_timeout(1000)
-        local res = httpc:request_uri("http://config.example.com/api/gray/order")
-        if res and res.status == 200 then
-            local cfg, err = cjson.decode(res.body)
-            if cfg then
-                dict:set("order", res.body)    -- 成功才覆盖；失败沿用旧值
+    upstream order_backend {
+        server 127.0.0.1:18081;
+        balancer_by_lua_block {
+            local port = ngx.ctx.gray_port
+            if not port then return ngx.exit(503) end
+            local ok, err = require("ngx.balancer").set_current_peer("127.0.0.1", port)
+            if not ok then
+                ngx.log(ngx.ERR, err)
+                return ngx.exit(502)
             end
-        end
-        ngx.timer.at(10, refresh)
-    end
-    ngx.timer.at(0, refresh)
-}
-```
-
-`ngx.location.capture` 发子请求转到两个内部 location。它的好处是内部 location 仍然是标准 Nginx 代理配置，超时、Header、连接池都能复用；规则脚本只负责选目标并回写响应。子请求默认会继承当前请求的全部请求头，所以前面 `ngx.req.set_header` 设置的 `X-Gray-Version` 会自动带给上游。需要注意 `ngx.location.capture` 默认方法就是 `GET`，而且子请求响应的整个响应体都会先读进内存，这两点在代码里都要处理：
-
-```lua
--- /etc/nginx/lua/gray_route.lua
-local cjson = require "cjson.safe"
-local dict = ngx.shared.gray_rules
-
-local raw = dict:get("order")
-local cfg = raw and cjson.decode(raw) or {}
-local percent = tonumber(cfg.percent) or 0
-if percent < 0 then percent = 0 elseif percent > 100 then percent = 100 end
-local whitelist = cfg.whitelist or {}
-
--- 优先用户标识，其次 cookie，最后才用 IP 兜底
-local uid = ngx.var.http_x_user_id or ngx.var.cookie_uid or ngx.var.remote_addr
-local use_v2 = whitelist[uid] == true or (ngx.crc32_short(uid) % 100) < percent
-local prefix = use_v2 and "/__gray_v2" or "/__gray_v1"
-
-ngx.var.gray_version = use_v2 and "v2" or "v1"
-ngx.req.set_header("X-Gray-Version", ngx.var.gray_version)
-
-ngx.req.read_body()                                  -- 子请求前先读取请求体
-local method = ngx.req.get_method()
-local opts = {
-    -- capture 默认 GET，且 method 选项要传 ngx.HTTP_* 常量
-    method = ngx["HTTP_" .. method] or ngx.HTTP_GET,
-    args = ngx.var.args,
-    ctx = ngx.ctx,
-}
-if method ~= "GET" and method ~= "HEAD" then
-    opts.always_forward_body = true                  -- 把父请求体一并转给子请求
-end
-
-local res = ngx.location.capture(prefix .. ngx.var.uri, opts)
-ngx.status = res.status
-for k, v in pairs(res.header) do
-    local lk = string.lower(k)
-    if lk ~= "transfer-encoding" and lk ~= "connection" and lk ~= "content-length" then
-        ngx.header[k] = v
-    end
-end
-if res.truncated then
-    ngx.log(ngx.ERR, "subrequest truncated: ", ngx.var.uri)
-end
-ngx.print(res.body)
-```
-
-`ngx.crc32_short` 对同一个用户标识计算出的结果固定，所有 Nginx 实例执行同样算法，因此同一用户无论被负载均衡到哪台机器都会进同一个版本。比例从 5% 调到 20% 时，之前在 5% 里的用户仍然留在 v2，不会来回跳变。白名单放在比例判断之前，内测账号可以直接指定。下游服务拿到 `X-Gray-Version` 后，会话、缓存键、日志最好都带上这个维度，避免两个版本共用同一份缓存数据出事。
-
-## 转发方式的选择与性能
-
-`ngx.location.capture` 实现简单，但边界也很明确：响应全部读进内存后再 `ngx.print` 出去，大文件下载或 SSE 这类流式响应会把 worker 内存撑高，还多一次内存拷贝；子请求还会继承原请求的请求头，比如 `Accept-Encoding: gzip` 会让代理返回压缩体，Lua 侧处理起来容易出问题。生产环境里，如果只是单纯把请求代理到不同上游，更推荐用内部重定向或 balancer 阶段选后端：
-
-```nginx
-upstream order_backend {
-    server 0.0.0.1:80;        # 占位，真实节点由 Lua 决定
-    balancer_by_lua_block {
-        local balancer = require "ngx.balancer"
-        local host = ngx.var.gray_version == "v2" and "10.0.0.21" or "10.0.0.11"
-        local ok, err = balancer.set_current_peer(host, 8080)
-        if not ok then
-            ngx.log(ngx.ERR, "set peer failed: ", err)
-        end
+        }
+        keepalive 16;
     }
-    keepalive 64;
-}
-
-location /api/order/ {
-    set $gray_version '';
-    access_by_lua_file /etc/nginx/lua/gray_pick.lua;   -- 只做规则判断，不转发
-    proxy_pass http://order_backend;
-    proxy_http_version 1.1;
-    proxy_set_header Connection "";
+    server {
+        listen 8080;
+        location /api/order/ {
+            access_by_lua_block {
+                local raw = ngx.shared.gray_rules:get("order")
+                local cfg = raw and require("cjson.safe").decode(raw)
+                if not cfg then return ngx.exit(503) end
+                local uid = ngx.var.http_x_user_id
+                if not uid or uid == "" then uid = ngx.var.remote_addr end
+                local v2 = cfg.whitelist[uid] == true or ngx.crc32_short(uid) % 100 < cfg.percent
+                ngx.ctx.gray_port = v2 and 18082 or 18081
+                ngx.ctx.gray_version = v2 and "v2" or "v1"
+                ngx.req.set_header("X-Gray-Version", ngx.ctx.gray_version)
+            }
+            header_filter_by_lua_block {
+                ngx.header["X-Gray-Version"] = ngx.ctx.gray_version
+            }
+            proxy_pass http://order_backend;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_next_upstream off;
+        }
+    }
+    server {
+        listen 9090;
+        location = /rules {
+            limit_except POST { deny all; }
+            content_by_lua_block {
+                ngx.req.read_body()
+                local raw = ngx.req.get_body_data()
+                local cjson = require("cjson.safe")
+                local cfg = raw and cjson.decode(raw)
+                if not cfg or type(cfg.version) ~= "number" or cfg.version % 1 ~= 0
+                    or cfg.version < 1 or cfg.version > 2147483647
+                    or type(cfg.percent) ~= "number" or cfg.percent % 1 ~= 0
+                    or cfg.percent < 0 or cfg.percent > 100 or type(cfg.whitelist) ~= "table" then
+                    return ngx.exit(400)
+                end
+                local dict = ngx.shared.gray_rules
+                if not dict:add("publish-lock", true, 1) then return ngx.exit(409) end
+                local old = cjson.decode(dict:get("order"))
+                if cfg.version <= old.version then
+                    dict:delete("publish-lock")
+                    return ngx.exit(409)
+                end
+                local ok, err = dict:safe_set("order", raw)
+                dict:delete("publish-lock")
+                if not ok then ngx.log(ngx.ERR, err); return ngx.exit(503) end
+                ngx.say("applied=", cfg.version)
+            }
+        }
+    }
+    server {
+        listen 18081;
+        location / {
+            content_by_lua_block {
+                ngx.req.read_body()
+                ngx.say("v1|", ngx.req.get_method(), "|", ngx.var.uri, "|", ngx.var.args or "", "|", ngx.req.get_body_data() or "")
+            }
+        }
+    }
+    server {
+        listen 18082;
+        location / {
+            content_by_lua_block {
+                ngx.req.read_body()
+                ngx.say("v2|", ngx.req.get_method(), "|", ngx.var.uri, "|", ngx.var.args or "", "|", ngx.req.get_body_data() or "")
+            }
+        }
+    }
 }
 ```
 
-配合 `access_by_lua_file` 只做规则判断并设置 `$gray_version`，`proxy_pass` 仍然保持流式转发和 keepalive。`ngx.exec("@named_location")` 也是一种选择，能保留原方法、请求体和流式响应，但不能在返回后改写响应。三种方式没有绝对优劣：需要在 Lua 里合并响应、加字段，用 capture；纯转发要求高性能和流式，用 exec 或 balancer。用 balancer 时记得 upstream 里至少要留一个占位 server，代理 location 也要显式配置 HTTP/1.1 和清空 `Connection`，否则 `keepalive` 不会生效。
+access 阶段选定端口与版本，balancer 阶段只消费结果，不做外部 I/O。上游地址由代码中的固定集合决定，客户端无法通过规则指定任意主机。缺少有效选择时显式返回错误，不让代理继续使用静态入口中的兜底地址，避免错误被掩盖成偶发连接失败。
 
-## 上线前要核对的几个实现细节
+请求仍由标准代理处理，原方法、路径、参数和请求体不会因 Lua 子请求默认值被改写。连接复用显式使用 HTTP 一点一并清空 Connection，示例关闭上游重试，避免非幂等请求被重复执行。生产启用重试时也应固定版本池，并核对应用的幂等能力。
 
-`lua_code_cache` 在生产环境必须保持开启。关掉之后每个请求都会重新加载脚本，性能差一个数量级，只在调试时临时关闭。
+| 转发方式 | 适合场景 | 主要限制 |
+| --- | --- | --- |
+| capture 子请求 | 合并小响应、修改返回体 | 默认 GET，完整缓冲响应体 |
+| exec 内部重定向 | 单纯转发、保留代理语义 | 转移执行后不能返回继续编排 |
+| balancer 选节点 | 代理、长响应、连接复用 | 不在该阶段执行 cosocket 请求 |
 
-接入阶段不要做阻塞操作。共享字典读取是内存操作，代价很低，但 `access_by_lua` 里不能同步连数据库，也不能无超时地调外部接口。用 cosocket 访问 Redis 时要设置连接、发送、读取超时，并加本地短缓存或降级规则。
+capture 需要读取原请求体并显式传递方法，不能依赖默认 GET 处理 POST。它会在内存中保存完整响应，大文件或持续推送不适合用这种方式转发。本文选择 balancer，回显后端的缓冲只是测试程序行为，不能用它推断真实流式业务的内存与延迟。
 
-共享字典不是跨机存储。每台 Nginx 各自维护一份，配置拉取有秒级延迟，发布切比例时接受短暂不一致。前面提到 HUP reload 不会清空共享字典，但 nginx 进程重启后是空的，所以读取规则时要有安全默认值，比如配置缺失时 `percent` 取 0、全部走 v1。入口还要覆盖或清除客户端自带的 `X-Gray-Version`，否则任何人加一个请求头就能进新版本；测试用的强制 Header 最好只对白名单来源开放。
+示例每次解析小规则，优先验证行为。规则增大时可封装模块缓存解析结果，原串变化才刷新 worker 本地 table。不要每请求加载脚本或关闭生产代码缓存，也不要在请求阶段做阻塞文件读写，配置分发应与高频请求路径分开。
 
-规则 JSON 解析失败、配置中心不可用、用户标识缺失都要有明确兜底，比例字段做范围校验，超过 100 按 100 处理。监控上分别统计 v1 和 v2 的请求量、错误率和耗时，灰度出问题时能立刻看到差异，然后把 `percent` 调到 0，不用改任何代码或重启。复杂条件表达式、A/B 实验分组、个性化规则不适合全塞进 Nginx，接入层只做稳定的、可枚举的分流维度，复杂策略交回业务网关或专门的实验平台。
+## 容器实验覆盖非法规则与回退
+
+### 验证必须包含写请求
+
+两个公开映射都绑定回环，管理端仍只适合本机实验，不具备生产认证与审计。先校验完整 Nginx 配置，再发布白名单规则，比较 GET 与 POST 回显。无效比例不能覆盖旧值，重复修订返回冲突，回滚采用更大的修订并清空白名单。
+
+```bash
+set -eu
+IMAGE=openresty/openresty:1.17.8.2-alpine
+docker run --rm -v "$PWD/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro" "$IMAGE" openresty -t
+docker run -d --name gray-lab -m 128m --cpus 1 \
+  -p 127.0.0.1:18088:8080 -p 127.0.0.1:19090:9090 \
+  -v "$PWD/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro" "$IMAGE"
+trap 'docker rm -f gray-lab >/dev/null' EXIT
+curl --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 --max-time 10 -fsS \
+  -H 'Content-Type: application/json' \
+  -d '{"version":2,"percent":10,"whitelist":{"tester":true}}' http://127.0.0.1:19090/rules
+curl --noproxy '*' --max-time 10 -fsS -H 'X-User-Id: tester' 'http://127.0.0.1:18088/api/order/7?a=1'
+curl --noproxy '*' --max-time 10 -fsS -H 'X-User-Id: tester' -d 'qty=2' 'http://127.0.0.1:18088/api/order/7?a=1'
+curl --noproxy '*' --max-time 10 -sS -o /dev/null -w 'invalid=%{http_code}\n' \
+  -H 'Content-Type: application/json' -d '{"version":3,"percent":101,"whitelist":{}}' http://127.0.0.1:19090/rules
+curl --noproxy '*' --max-time 10 -sS -o /dev/null -w 'stale=%{http_code}\n' \
+  -H 'Content-Type: application/json' -d '{"version":2,"percent":0,"whitelist":{}}' http://127.0.0.1:19090/rules
+curl --noproxy '*' --max-time 10 -fsS -H 'Content-Type: application/json' \
+  -d '{"version":3,"percent":0,"whitelist":{}}' http://127.0.0.1:19090/rules
+docker exec gray-lab openresty -s reload
+curl --noproxy '*' --max-time 10 -fsS -H 'X-User-Id: tester' 'http://127.0.0.1:18088/api/order/7?a=1'
+```
+
+本地测试环境预期输出，最终完整脚本未执行成功，宿主端口代理创建失败。完整配置已通过隔离容器语法检查；相同代理逻辑的早期实验已实测 GET、POST、非法比例拒绝与回退后热重载，重复修订检查仍未执行。结果不提供并发容量、跨机一致性、真实鉴权或长连接测量证据。
+
+```text
+applied=2
+v2|GET|/api/order/7|a=1|
+v2|POST|/api/order/7|a=1|qty=2
+invalid=400
+stale=409
+applied=3
+v1|GET|/api/order/7|a=1|
+```
+
+错误处理需要区分请求无规则、更新被拒绝与上游连接失败。失败更新沿用旧值，不能把错误 JSON 当成空规则后自动放行新版。管理端限长不等于业务接口只接受小请求，生产应给不同入口分别设置容量、权限与超时，避免测试约束意外影响正常业务。
+
+## 放量、重载与状态兼容分别验收
+
+### 配置回退不迁移已经建立的连接
+
+比例上调前按版本观察请求量、错误率与耗时，并核对实际规则修订。日志不保存完整用户标识，诊断使用有限的分组与版本信息。配置中心失败时，新发布停止推进，已有验证规则可按约定继续服务；首次启动没有可信规则则采用明确的旧版或失败关闭策略。
+
+长连接在建立时已选定后端，切换规则只影响后续路由选择，不自动迁移会话。优雅重载允许旧 worker 排空，也不能作为清除共享字典的方法。旧版下线要等待连接与业务请求排空，观察窗口受最长请求和客户端重连策略影响，不能只看规则更新成功。
+
+分组算法与标识来源变更会重新划分用户，应该当作独立发布。新旧版本的数据格式、缓存键和会话状态需要兼容，回退后还要检查旧版能否处理新版写入的数据。路由比例归零只能停止继续扩大影响，已经发生的业务写入仍需独立处理。
+
+入口只承担稳定而可枚举的路由选择，复杂表达式、实验编排和业务鉴权留给专门组件。共享字典热更新降低重载需求，不承担持久化与跨机事务。通过单实例功能验证后，再补分发失败、重启恢复和容量测试，避免把一个可用脚本直接当成完整发布平台。
+
+管理接口返回应用修订，只证明当前实例接受了规则，不能证明其他实例同步完成。发布流程应检查各实例水位，并限制管理写入频率。共享锁只覆盖短暂的无外部操作临界区，不能拿它承担跨机器事务；机器间的并发发布需要独立的唯一写入源或版本比较机制。
+
+请求已经固定目标后，即使规则中途更新，也应保持本次请求的选择，后续重试不能重新按新版比例分组。健康检查与后端摘除在后台更新，失败时返回清晰错误，不把不存在的目标退回到任意版本。这样可以区分规则错误、实例故障与业务失败，回退也只改变新请求的路由。
 
 ## 参考文档
 

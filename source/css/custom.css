@@ -90,6 +90,89 @@ html {
 
 .article .content img {
   border: 1px solid var(--ec-line);
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+
+/* Card entrance scaling must not shrink Mermaid's measured label boxes. */
+.column-main > .card.has-diagram {
+  transform: none !important;
+  transition: opacity 0.3s ease-out !important;
+}
+
+/* Diagrams retain their entire SVG and readable type, including on mobile. */
+.article .content .article-diagram {
+  margin: 1.5rem 0;
+  padding: 1rem;
+  border: 1px solid var(--ec-line);
+  border-radius: 6px;
+  background: rgba(13, 12, 29, 0.5);
+}
+
+.article-diagram figcaption {
+  margin-bottom: 0.75rem;
+  color: var(--ec-ink);
+  text-align: left;
+  font-size: 0.9rem;
+}
+
+.article-diagram .diagram-viewport {
+  overflow-x: auto;
+  overflow-y: visible;
+  padding-bottom: 0.5rem;
+}
+
+.article-diagram .mermaid {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  white-space: pre;
+}
+
+.article-diagram .mermaid svg {
+  display: block;
+  max-width: none !important;
+  height: auto;
+  margin: 0 auto;
+}
+
+/* Bulma's form .label and article paragraph styles must not change Mermaid metrics. */
+.article-diagram .mermaid .label {
+  display: initial;
+  font-weight: 400;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.article-diagram .mermaid .nodeLabel p,
+.article-diagram .mermaid .edgeLabel p {
+  margin: 0;
+  padding: 0;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.article-diagram .diagram-source {
+  margin-top: 0.75rem;
+  font-size: 0.85rem;
+  color: var(--ec-muted);
+}
+
+.diagram-source summary {
+  cursor: pointer;
+}
+
+.diagram-source pre {
+  overflow-x: auto;
+  max-height: none;
+}
+
+.article-diagram[data-render-state="error"]::after {
+  content: "图表未能加载，请展开源码阅读。";
+  display: block;
+  margin-top: 0.75rem;
+  color: var(--ec-pink);
 }
 
 .article .content blockquote {

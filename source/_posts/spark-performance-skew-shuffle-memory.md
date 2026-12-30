@@ -10,7 +10,7 @@ tags:
 cover: /img/covers/spark-performance-skew-shuffle-memory.svg
 ---
 
-一个平时很快就能跑完的 Spark SQL 作业，数据规模上来后某个 stage 拖了几十分钟。Spark UI 里大多数 task 很快就结束，个别 task 的 Shuffle Read 是别人的几十倍，或者 Spill 特别大。这种形态基本可以指向数据倾斜，先别急着加 Executor 内存或调大并行度，加资源往往只是让慢 task 继续慢下去，甚至把 spill 拖成 OOM。
+作业规模增长后，若大多数 task 很快结束，少数 task 的 Shuffle Read 达到其他任务的几十倍，或 Spill 明显增大，应先检查分区数据量与键分布。此时增加 Executor 内存或并行度，未必能改变热点 task 的工作量；应结合 Spark UI 的任务分布定位长尾来源，再评估资源调整。
 
 <!-- more -->
 
@@ -40,7 +40,9 @@ ORDER BY cnt DESC
 LIMIT 20;
 ```
 
-`ANALYZE TABLE ... COMPUTE STATISTICS` 收集表的行数和大小，`FOR COLUMNS` 额外收集列级统计。表级统计会影响广播 Join 的大小判断，Hive 表尤其需要先执行 `ANALYZE`；列统计则要在开启 CBO 后才会用于选择率估算，Spark 3.2 中 `spark.sql.cbo.enabled` 默认仍是 `false`，如果发现列统计似乎没起作用，先确认这个开关。文件源表的大小通常可以直接从文件元数据推算，但对分区表和高频更新表，统计信息的准确性仍值得检查。
+`ANALYZE TABLE ... COMPUTE STATISTICS` 收集表的行数和大小，`FOR COLUMNS` 额外收集列级统计。表级统计会影响广播 Join 的大小判断，Hive 表尤其需要先执行 `ANALYZE`；列统计则要在开启 CBO 后才会用于选择率估算，Spark 3.2 中 `spark.sql.cbo.enabled` 默认仍是 `false`，如果发现列统计似乎没起作用，先确认这个开关。
+
+文件源表的大小通常可以直接从文件元数据推算，但对分区表和高频更新表，统计信息的准确性仍值得检查。
 
 ## 处理数据倾斜的顺序
 
@@ -48,9 +50,15 @@ LIMIT 20;
 
 先过滤或隔离异常 key。很多倾斜其实是脏数据或不需要参与关联的 key：`NULL`、`unknown`、`-1`。关联前过滤掉或单独拆分处理；`NULL` 在 join 中虽然不会与其他行匹配，但在聚合时会全部落到同一个分区，同样会造成单 task 过大。聚合时可以把少数热点 key 抽出来单独计算，最后 `UNION ALL` 回去，往往比全局加盐简单。
 
-再考虑广播小表。大表关联小维表时，让 Spark 做 `BroadcastHashJoin`，把倾斜的大表数据按分区并行处理，完全避开按关联键重新 Shuffle。可以用 Hint `/*+ BROADCAST(dim) */` 或调 `spark.sql.autoBroadcastJoinThreshold`（默认 10MB）。Spark 3.2 的 AQE 也能在运行期根据实际数据大小把 `SortMergeJoin` 转成 `BroadcastHashJoin`，对应阈值 `spark.sql.adaptive.autoBroadcastJoinThreshold` 默认与静态阈值一致。但广播表会复制到每个 Executor，并先在 driver 端收集，超过几百 MB 就要谨慎；广播超时 `spark.sql.broadcastTimeout` 默认 300 秒，常见于 driver GC 或网络拥塞，不是把超时改大就能解决。
+再考虑广播小表。大表关联小维表时，让 Spark 做 `BroadcastHashJoin`，把倾斜的大表数据按分区并行处理，完全避开按关联键重新 Shuffle。可以用 Hint `/*+ BROADCAST(dim) */` 或调 `spark.sql.autoBroadcastJoinThreshold`（默认 10MB）。
 
-只有前两步都不够时才考虑加盐，并且要把两类场景分开处理。Join 倾斜加盐（扩维表）是给大表每条记录附带 `0..N-1` 的随机盐，把维表按盐值扩成 N 份，按 `(key, salt)` 关联后每条大表记录已唯一命中维表，不需要再做二次聚合；聚合倾斜则采用两阶段聚合，先按 `(key, salt)` 做局部聚合把热点打散，去掉盐后再按原 `key` 全局汇总。盐的个数要按热点大小估算，N 太小没用，太大则小表膨胀、Shuffle 放大，最好只对确认的热点 key 加盐，其他 key 走正常路径。
+Spark 3.2 的 AQE 也能在运行期根据实际数据大小把 `SortMergeJoin` 转成 `BroadcastHashJoin`，对应阈值 `spark.sql.adaptive.autoBroadcastJoinThreshold` 默认与静态阈值一致。
+
+但广播表会复制到每个 Executor，并先在 driver 端收集，超过几百 MB 就要谨慎；广播超时 `spark.sql.broadcastTimeout` 默认 300 秒，常见于 driver GC 或网络拥塞，不是把超时改大就能解决。
+
+只有前两步都不够时才考虑加盐，并且要把两类场景分开处理。Join 倾斜加盐（扩维表）是给大表每条记录附带 `0..N-1` 的随机盐，把维表按盐值扩成 N 份，按 `(key, salt)` 关联后每条大表记录已唯一命中维表，不需要再做二次聚合；聚合倾斜则采用两阶段聚合，先按 `(key, salt)` 做局部聚合把热点打散，去掉盐后再按原 `key` 全局汇总。
+
+盐的个数要按热点大小估算，N 太小没用，太大则小表膨胀、Shuffle 放大，最好只对确认的热点 key 加盐，其他 key 走正常路径。
 
 ```scala
 // 示例：大表 Join 倾斜加盐（扩维表，Scala，Spark 3.2）
@@ -69,11 +77,16 @@ val joined = big.join(small.drop("shop_id", "salt"), Seq("join_key"), "left")
   .drop("join_key", "salt")
 ```
 
-Spark 3.0 起，AQE 就能在运行期拆分 `SortMergeJoin` 的倾斜分区，对 `ShuffledHashJoin` 的倾斜拆分从 Spark 3.2 起支持；同时 Spark 3.2 起 AQE 本身默认开启，`spark.sql.adaptive.skewJoin.enabled` 也默认开启。但 AQE 的倾斜处理要求倾斜分区同时超过大小阈值和倍数阈值：`skewedPartitionThresholdInBytes` 默认 256MB，`skewedPartitionFactor` 默认 5（相对分区大小中位数）；两个条件不满足时不会触发，所以小规模偏移或未达到 256MB 的热点分区仍然要靠手写拆分。AQE 还负责合并过多的小分区（`coalescePartitions.enabled` 默认开启，`advisoryPartitionSizeInBytes` 默认继承 `spark.sql.adaptive.shuffle.targetPostShuffleInputSize`，为 64MB），但它主要覆盖 Shuffle 后的 Join 和分区合并，对 `groupBy` 单 key 倾斜、自定义 `partitionBy` 写出的倾斜、以及 map 端倾斜（上游文件本身不均匀）无能为力。
+Spark 3.0 起，AQE 就能在运行期拆分 `SortMergeJoin` 的倾斜分区，对 `ShuffledHashJoin` 的倾斜拆分从 Spark 3.2 起支持；同时 Spark 3.2 起 AQE 本身默认开启，`spark.sql.adaptive.skewJoin.enabled` 也默认开启。
+
+但 AQE 的倾斜处理要求倾斜分区同时超过大小阈值和倍数阈值：`skewedPartitionThresholdInBytes` 默认 256MB，`skewedPartitionFactor` 默认 5（相对分区大小中位数）；两个条件不满足时不会触发，所以小规模偏移或未达到 256MB 的热点分区仍然要靠手写拆分。
+
+AQE 还负责合并过多的小分区（`coalescePartitions.enabled` 默认开启，`advisoryPartitionSizeInBytes` 默认继承 `spark.sql.adaptive.shuffle.targetPostShuffleInputSize`，为 64MB），但它主要覆盖 Shuffle 后的 Join 和分区合并，
+对 `groupBy` 单 key 倾斜、自定义 `partitionBy` 写出的倾斜、以及 map 端倾斜（上游文件本身不均匀）无能为力。
 
 ## Shuffle 与内存
 
-Shuffle 是 Spark 最贵的操作，减少它的手段通常比调内存更有效：
+Shuffle 涉及网络、排序和磁盘读写。调整内存前，可先检查能够减少数据交换的处理方式：
 
 - 避免 `groupByKey`，优先用 `reduceByKey`、`aggregateByKey`，让 map 端先做局部聚合；SQL 聚合一般会自动生成部分聚合阶段，但 `groupByKey` 这类 RDD API 不会，需要自己选对算子。
 - 列裁剪和谓词下推：读 Parquet、ORC 只选需要的列，分区表带分区条件；避免 `SELECT *` 后再 `filter`，也减少中间结果序列化体积。
@@ -83,7 +96,11 @@ Shuffle 是 Spark 最贵的操作，减少它的手段通常比调内存更有�
 
 内存方面，Spark 统一内存模型中执行内存和存储内存共享 `spark.memory.fraction`（默认 0.6，按扣掉 300MB 保留内存后的堆计算）划出的区域，其中存储内存有 `spark.memory.storageFraction`（默认 0.5）作为不被驱逐的保留比例。执行内存不足时会驱逐可驱逐的缓存，不会直接 OOM，但严重的 spill 和 GC 仍会让作业变慢，缓存反复被挤掉也意味着 `persist` 没起到作用。
 
-常见误区是“OOM 就无限加 Executor 内存”。先分清是 `Java heap space`、`GC overhead limit exceeded`，还是 YARN 的 `Container killed for exceeding memory limits`。最后一种通常是堆外或 overhead 不够：`spark.executor.memoryOverhead` 默认取 384MB 与堆的 10% 的较大值，PySpark、堆外缓存和 JVM 元数据都会占用它；另外单 Executor 并发 task 太多（`spark.executor.cores` 过大）会导致每个 task 分到的执行内存和线程栈变小，并发 task 之间的内存争抢也会更严重。driver 端的 OOM 则要单独看 `spark.driver.memory`、`spark.driver.memoryOverhead`，尤其是用了 `collect()` 或大表广播的作业。
+常见误区是“OOM 就无限加 Executor 内存”。先分清是 `Java heap space`、`GC overhead limit exceeded`，还是 YARN 的 `Container killed for exceeding memory limits`。
+
+YARN 的容器超限通常来自堆外或 overhead 不够：`spark.executor.memoryOverhead` 默认取 384MB 与堆的 10% 的较大值，PySpark、堆外缓存和 JVM 元数据都会占用它；另外单 Executor 并发 task 太多（`spark.executor.cores` 过大）会导致每个 task 分到的执行内存和线程栈变小，并发 task 之间的内存争抢也会更严重。
+
+driver 端的 OOM 则要单独看 `spark.driver.memory`、`spark.driver.memoryOverhead`，尤其是用了 `collect()` 或大表广播的作业。
 
 ## 输入文件、推测执行与广播表
 
@@ -97,7 +114,7 @@ Shuffle 是 Spark 最贵的操作，减少它的手段通常比调内存更有�
 
 倾斜同样会导致 OOM。慢 task 的 Shuffle Read 过大时，除了耗时，还可能把 Executor 打成 OOM；这种情况下加内存只是推迟失败，根因还是热点 key，应该回到过滤、拆分或加盐。
 
-调优时更重要的是让每个 stage 的 task 耗时分布尽量平坦、Shuffle 量与数据量匹配、内存用在需要的地方，把参数表拉满并不能解决问题。每改一组配置，都用 Spark UI 里的任务分布、spill、GC 和执行计划验证效果，比背参数模板可靠得多。
+调优目标可落实到 stage 内 task 耗时分布、Shuffle 量与输入规模，以及 spill 和 GC 的变化。每次修改配置后，保留 Spark UI 指标与执行计划，对照热点处理和资源调整是否减少了实际工作量。
 
 ## 参考文档
 

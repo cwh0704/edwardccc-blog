@@ -10,95 +10,159 @@ tags:
 cover: /img/covers/stream-batch-unified-flink-paimon-starrocks.svg
 ---
 
-同一份交易指标，实时看板用 Flink 算一遍，离线报表用另一套任务再算一遍，两边口径总有细微差异，追下去往往是迟到数据、时间语义或去重逻辑不一致。流批一体的常见做法是让明细事实只存一份：Flink 流式写入 Paimon，批任务读 Paimon 回补，StarRocks 对外提供查询服务。
+实时指标与离线回补使用两份事实表，迟到、去重和业务日期就容易产生差异。让 Flink 写入 Paimon，批任务从同一快照重算，StarRocks 提供查询，可以减少重复存储与口径分叉。统一事实层仍需要定义版本、快照边界和服务新鲜度。
 
 <!-- more -->
 
-## Paimon 作为统一中间层
+## 主键存储统一的是事实版本
 
-Paimon 是基于 LSM 树的湖存储格式，主键表天然支持更新和删除，能从 MySQL binlog 这类 CDC 流持续合并；同一张表既能被 Flink 流读，也能被批作业全量读，还能生成 changelog 给下游。它正好替代“实时链路写 Kafka 和 ClickHouse、离线链路写 Hive”的双份存储，而且在有状态更新和回补上省事得多。代价是它并不是消息队列：大量下游任务高频流读同一张表会产生读放大，更新和去重也依赖 compaction 维护。
+Paimon 主键表在每个 bucket 内组织 LSM 数据，内存中的记录刷新为按键排序的文件，查询需要合并多个 sorted run。新记录进入存储后不必马上覆盖旧文件，读取与 compaction 按合并规则确定可见版本。更新频繁时，文件数量与合并工作都会增长。
 
-架构上可以分成三层：Paimon 存 ODS、DWD 明细并保留快照，Flink 同时承担流式和批量计算，StarRocks 做高并发查询与服务层。Lambda 架构的批层和流层代码分开，逻辑和资源都翻倍；Kappa 架构靠重放日志解决历史，但长周期重算成本高，日志保留也很贵。用湖存储做统一中间层的折中在于：流和批写同一套 SQL，需要重算时从快照批量读，平时增量流读。Kafka 仍然适合做低延迟事件总线和上游解耦，不需要为了流批一体把它删掉。
+去重合并以主键和版本顺序为基础。`sequence.field` 可以让旧版本晚到时不覆盖新值，但相同版本的冲突仍需要上游规则；业务更新时间受时钟回拨和精度影响，不应直接当成严格单调序列。多租户场景也要把租户放进主键，避免不同租户的订单相互覆盖。
 
-## 写入链路：Flink SQL 写 Paimon
+分区键需要包含在主键中。若业务日期改变，相同订单会变成另一个主键，旧分区中的行不会自动搬走；必须删除旧键并写入新键，或把日期设计成不可变字段。只补一条新日期的记录，查询按订单去重也无法替代正确的删除语义。
 
-CDC 数据进入 Paimon 主键表时，要关注三件事：bucket 数决定并行读写和文件数量，merge engine 决定更新方式，changelog producer 决定下游能否流式消费到变化。`changelog-producer` 有几种模式：`none` 默认不额外生成完整 changelog；`input` 要求上游本身提供完整 before/after 记录，成本最低；`lookup` 在写入或 compaction 时回查旧值生成 `-U/+U`，适合上游只有 upsert 的场景，但会增加查找开销；`full-compaction` 则在全量合并后输出差异，延迟更高。StarRocks 外部 Catalog 读取的是当前快照，并不消费 changelog，真正需要完整 changelog 的是下游 Flink 流任务。
+Lambda 分开维护批与流的计算路径，成本是逻辑与状态重复；Kappa 依赖日志重放，长期回补受日志保留和重算成本限制。湖存储让批任务读取持久快照，流任务继续读取变化，仍要保持同一业务时间与版本规则。Kafka 可以继续作为事件总线，不需要因为统一存储而取消。
 
-```sql
-CREATE CATALOG paimon_unified WITH (
-  'type' = 'paimon',
-  'metastore' = 'filesystem',
-  'warehouse' = 's3://lakehouse/unified-warehouse'
-);
-USE CATALOG paimon_unified;
-
-CREATE DATABASE IF NOT EXISTS dwd;
-USE dwd;
-
-CREATE TABLE dwd_orders (
-  order_id BIGINT,
-  tenant_id BIGINT,
-  amount DECIMAL(18, 2),
-  status STRING,
-  updated_at TIMESTAMP(3),
-  PRIMARY KEY (order_id) NOT ENFORCED
-) WITH (
-  'bucket' = '4',
-  'merge-engine' = 'deduplicate',
-  'changelog-producer' = 'input',      -- CDC 上游带完整变更时最省
-  'sequence.field' = 'updated_at',
-  'snapshot.time-retained' = '7 d'
-);
-
-INSERT INTO dwd_orders
-SELECT order_id, tenant_id, amount, status, updated_at
-FROM mysql_orders_cdc;
+```mermaid
+flowchart LR
+  A[可重放事件或 CDC] --> B[Flink 增量状态]
+  B --> C[Paimon 主键表与快照]
+  C --> D[Flink 有界回补]
+  C --> E[StarRocks 外部查询]
+  E --> F[异步物化视图]
+  D --> G[影子结果与切换校验]
 ```
 
-用 S3 作为 warehouse 时还要在 Flink 配置里补 `s3.endpoint`、访问密钥和 path-style 等文件系统参数，示例省略了这些连接配置。`sequence.field` 用于在乱序时决定哪条更新生效，业务时间 `updated_at` 可能受时钟回拨或同秒多更影响，能拿到 binlog 位点或单调序列号时优先用序列号。如果是多张业务表拼一张宽表，可以用 `partial-update` 合并引擎，让同主键记录只更新非空字段，但要注意它和 changelog producer、删除语义之间存在版本相关的兼容限制，上线前用目标版本验证。
+## Checkpoint 提交与 changelog 分开理解
 
-## 查询服务：StarRocks 怎么接
+Flink 的流写入先形成文件与待提交信息，checkpoint 成功后由提交阶段发布一致快照。读取者根据快照的元数据选择文件，不应直接枚举目录里的所有数据文件。作业失败后还需要恢复提交状态，已写文件和已发布快照不能混为一谈。
 
-StarRocks 从 3.1 起支持 Paimon 外部 Catalog，可以直接查询 Paimon 表而无需导入数据，也支持通过 Catalog 把结果 `INSERT INTO` 到 StarRocks 内表；通过 Catalog 不能反过来删除或修改 Paimon 数据。直查适合低频、探索式或对新鲜度要求高的查询，异步物化视图适合固定看板和高并发聚合，或者由 Flink 直接把热点结果写入 StarRocks 主键表。
+流写的精确一次依赖可重放输入、Flink 状态恢复与 Paimon 提交协议。批量写入的完成提交属于有界作业的结束过程，不能用一次成功的批插入证明流任务的 checkpoint 恢复。存储可见性和业务动作是否只执行一次也没有直接等价关系。
+
+### 下游是否需要旧值决定 changelog 模式
+
+| 模式 | 依赖的输入或处理 | 适合的消费 | 成本与限制 |
+| --- | --- | --- | --- |
+| `none` | 不额外构建完整变化 | 读取当前快照 | 下游不能假定得到完整撤回流 |
+| `input` | 输入已经有正确 before/after | CDC 变化传递 | 上游必须保证完整变更语义 |
+| `lookup` | 查找旧值形成变化 | 仅有 upsert 的增量聚合 | 增加查找与缓存开销 |
+| `full-compaction` | 全量合并后比较变化 | 可接受更长延迟的下游 | 新鲜度受压缩周期影响 |
+
+当前行可以正确更新，不代表下游聚合能正确撤回旧值。金额从一百改成一百五十，下游若只看到新值并继续累加，就会重复计入。StarRocks 外部 Catalog 读快照，不消费 changelog；需要完整变化的是继续进行有状态计算的流式读方。
+
+压缩不是额外业务更新，却会影响文件布局、读放大和变化产生的时机。多个消费任务高频扫描同一张表，还会增加元数据与对象存储请求。Paimon 可以作为可更新事实层，但不能直接按低延迟消息队列的方式估算消费成本。
+
+删除需要保留足以压制旧版本的记录，不能只物理删除一个文件。旧数据可能存在其他排序段中，合并时必须理解删除与版本的关系。清理快照和压缩文件属于不同操作，提前删除仍被旧快照引用的文件，会破坏回补与恢复。
+
+并发写入也不能绕过提交协调。多个写方使用不同的版本规则，即使每次文件提交都完整，最终业务值仍可能冲突。在线更新与回补应约定版本优先级，或先写影子表再切换；直接让两个任务竞争同一个主键范围，会把确定性问题藏在存储合并中。
+
+## 完整的本地主键乱序实验
+
+### 有界插入检查主键合并与版本顺序
+
+使用 Paimon 1.0.1、Flink 1.15.0、JDK 8，安装匹配的 `paimon-flink-1.15` jar 和所需 Hadoop 依赖。单机集群与 SQL Client 共享 `/lab`，warehouse 用独立本地目录，不需要 MySQL CDC、S3 或 StarRocks。按版本号故意先写新记录再写旧记录。
 
 ```sql
--- StarRocks：挂载 Paimon catalog（S3 使用实例 Profile 鉴权时的写法）
-CREATE EXTERNAL CATALOG paimon_catalog
+SET 'execution.runtime-mode' = 'batch';
+SET 'parallelism.default' = '1';
+SET 'table.dml-sync' = 'true';
+SET 'sql-client.execution.result-mode' = 'tableau';
+CREATE CATALOG local_lake WITH (
+  'type' = 'paimon', 'metastore' = 'filesystem',
+  'warehouse' = 'file:///lab/warehouse'
+);
+USE CATALOG local_lake;
+CREATE DATABASE dwd;
+USE dwd;
+CREATE TABLE orders (
+  dt DATE, tenant_id BIGINT, order_id BIGINT,
+  amount DECIMAL(18, 2), status STRING, version BIGINT,
+  PRIMARY KEY (dt, tenant_id, order_id) NOT ENFORCED
+) PARTITIONED BY (dt) WITH (
+  'bucket' = '1', 'merge-engine' = 'deduplicate',
+  'sequence.field' = 'version', 'changelog-producer' = 'lookup',
+  'snapshot.time-retained' = '7 d'
+);
+INSERT INTO orders VALUES
+  (DATE '2026-07-06', 10, 1, CAST(100 AS DECIMAL(18,2)), 'PAID', 1),
+  (DATE '2026-07-06', 10, 2, CAST(200 AS DECIMAL(18,2)), 'PAID', 1);
+INSERT INTO orders VALUES
+  (DATE '2026-07-06', 10, 1, CAST(150 AS DECIMAL(18,2)), 'PAID', 3),
+  (DATE '2026-07-06', 10, 1, CAST(120 AS DECIMAL(18,2)), 'PAID', 2);
+SELECT order_id, amount, version FROM orders ORDER BY order_id;
+SELECT tenant_id, COUNT(*) AS orders, SUM(amount) AS gmv
+FROM orders WHERE dt = DATE '2026-07-06' AND status = 'PAID'
+GROUP BY tenant_id;
+```
+
+将 SQL 保存为 `/lab/paimon.sql`，在完整的独立 Flink 发行目录中安装依赖。依赖文件版本与 Flink 保持一致，重复实验应更换 warehouse 或清理专用目录，不能覆盖共享湖目录。
+
+```bash
+mkdir -p /opt/flink/lib
+curl --fail --location \
+  https://repo.maven.apache.org/maven2/org/apache/paimon/paimon-flink-1.15/1.0.1/paimon-flink-1.15-1.0.1.jar \
+  --output /opt/flink/lib/paimon-flink-1.15-1.0.1.jar
+curl --fail --location \
+  https://repo.maven.apache.org/maven2/org/apache/flink/flink-shaded-hadoop-2-uber/2.8.3-10.0/flink-shaded-hadoop-2-uber-2.8.3-10.0.jar \
+  --output /opt/flink/lib/flink-shaded-hadoop-2-uber-2.8.3-10.0.jar
+/opt/flink/bin/start-cluster.sh
+/opt/flink/bin/sql-client.sh -f /lab/paimon.sql
+```
+
+本地测试环境预期输出仅列查询结果，实验尚未获得实测日志。按输入版本，新版的一百五十应保留，晚到的一百二十不能覆盖它。
+
+```text
+order_id  amount  version
+1         150.00  3
+2         200.00  1
+tenant_id orders  gmv
+10        2       350.00
+```
+
+预期结果用于检查主键合并与版本顺序，删除、schema 演进和流故障恢复需另设用例。关闭 `sequence.field` 后，晚到旧值可能改变结果；相同版本对应不同金额时，也需要业务裁决。验收应同时保留输入版本与查询结果，按业务版本判断顺序，不能以最后到达为准。
+
+## StarRocks 服务层需要独立新鲜度预算
+
+部署示例固定 StarRocks 3.3，外部 Catalog 访问共享 MinIO 仓库，支持的查询与加载范围按该版本理解。它与本地 file 实验是两套环境；需先把相同 `dwd.orders` schema 和数据写入 `s3://lake/warehouse`，不能让 FE、BE 去读另一个进程的临时目录。
+
+MinIO 的 `lake` bucket、网络名称 `minio` 和实验账号必须预先建立，所有 FE、BE 与 Flink 都能访问相同 endpoint。示例凭据只适合隔离测试，部署时使用受限身份。Flink 的 S3 文件系统插件也需要匹配运行版本，不能只配置 URI 就假定可用。
+
+```sql
+CREATE EXTERNAL CATALOG lake
 PROPERTIES (
   "type" = "paimon",
   "paimon.catalog.type" = "filesystem",
-  "paimon.catalog.warehouse" = "s3://lakehouse/unified-warehouse",
-  "aws.s3.use_instance_profile" = "true",
-  "aws.s3.endpoint" = "https://s3.us-west-2.amazonaws.com"
+  "paimon.catalog.warehouse" = "s3://lake/warehouse",
+  "aws.s3.endpoint" = "http://minio:9000",
+  "aws.s3.access_key" = "minioadmin",
+  "aws.s3.secret_key" = "minioadmin",
+  "aws.s3.enable_path_style_access" = "true",
+  "aws.s3.use_instance_profile" = "false"
 );
-
--- 外部表不支持数据变化自动触发刷新，只能按固定间隔或手动刷新
-CREATE MATERIALIZED VIEW mv_tenant_daily
+CREATE DATABASE serving;
+CREATE MATERIALIZED VIEW serving.mv_tenant_daily
+DISTRIBUTED BY HASH(tenant_id) BUCKETS 1
 REFRESH ASYNC EVERY (INTERVAL 5 MINUTE)
-AS
-SELECT tenant_id, date_trunc('day', updated_at) AS dt,
-       count(DISTINCT order_id) AS order_cnt,
-       sum(amount) AS gmv
-FROM paimon_catalog.dwd.dwd_orders
-WHERE status = 'PAID'
-GROUP BY tenant_id, date_trunc('day', updated_at);
+AS SELECT dt, tenant_id, COUNT(*) AS orders, SUM(amount) AS gmv
+FROM lake.dwd.orders WHERE status = 'PAID'
+GROUP BY dt, tenant_id;
+SELECT * FROM serving.mv_tenant_daily;
 ```
 
-使用 IAM 用户密钥时把 `use_instance_profile` 设为 `false` 并补上 access key 与 secret key；MinIO 这类 S3 兼容存储还要开启 path style 访问。外部表物化视图的查询改写需要显式开启，并且只支持定时或手动刷新；Paimon 表如果是分区表，StarRocks 可以按分区识别变更做增量刷新，前提是物化视图的分区键包含在基表分区里，否则每次都是全量刷新。示例里的 Paimon 表没有分区，生产上通常按天分区并在主键里带上分区键，再让物化视图按 `dt` 分区。还要明确新鲜度预期：Paimon 流写入的可见性受 Flink checkpoint 间隔影响，StarRocks 物化视图又是异步刷新，端到端延迟往往是分钟级；业务要求秒级且高并发时，热点聚合结果通常还是由 Flink 直接写 StarRocks 主键表更合适，Paimon 负责明细与回补。StarRocks 的 Flink 连接器可以基于 checkpoint 做事务性写入，具体语义取决于版本和配置，主键幂等可以兜底一部分重复。
+这个无分区的物化视图有意只演示定时刷新，不承诺外部表变化触发刷新或分区级增量。初次查询可能早于刷新完成，应检查刷新任务状态。固定查询可使用物化视图，低频探索可以直接读外部表，秒级高并发服务还需要评估内表写入路径。
 
-## 小文件、回补与一致性限制
+可见延迟包含 Paimon 提交等待、元数据刷新、物化视图排队和查询缓存。Paimon 与 StarRocks 没有共享一笔跨系统事务，某个湖快照已经发布时，服务结果仍可能是旧版本。结果应携带业务日期或数据版本，不能只用查询完成时间表示新鲜度。
 
-小文件与 compaction 是流写入最先遇到的问题。bucket 太少会成为写入瓶颈，太多又增加小文件。Paimon 靠异步 compaction 合并，必须监控 compaction 积压，必要时单独提交 compaction 作业，或者用 Flink 1.19 及以上版本的 ``CALL sys.compact(`table` => 'dwd.dwd_orders');`` 手动触发，否则查询会越来越慢。
+## 回补、故障与回退围绕快照切换
 
-回补和在线任务切换要衔接好。批读快照回补后切回流读取，最好让流任务从同一快照启动，例如设置 `scan.mode = 'from-snapshot'` 和 `scan.snapshot-id`，或使用 `from-snapshot-full` 先读全量快照再继续追增量；Flink 侧从 savepoint 恢复，避免重复或漏算。
+回补固定一个快照，在线增量从明确的衔接位置继续，不能在批读结束后直接从“最新”启动。批量快照与后续增量应覆盖连续区间，并按主键或批次标识处理可能重叠的边界。`from-snapshot-full` 可以表达先读该快照全量再追变化，但恢复位点仍需要持久化。
 
-Schema 演进方面，加列通常可行，改名、改类型和改分区键限制更多；下游消费方和 StarRocks 外部 Catalog 会缓存元数据，变更后要刷新元数据缓存并验证默认值、可空性。
+快照保留天数只是时间约束，还需结合保留数量、标签与清理策略检查实际可读版本。消费落后或回补时间超过保留范围，会失去恢复入口；上游 CDC 的日志保留也要覆盖最坏停机。复制快照目录而不复制其引用的数据文件，无法形成完整备份。
 
-Exactly-once 也有适用边界。Paimon 与 Flink checkpoint 绑定提供两阶段提交，写入 Paimon 本身可以做到精确一次；外部系统如 StarRocks 是否端到端一致取决于 sink 实现和主键幂等，不能默认成立；上游 MySQL CDC 还要留意 binlog 保留时间和位点恢复。
+压缩积压会提高读取成本，小文件又增加元数据与请求量。bucket 太多并不自动提高吞吐，单 bucket 数据过少时反而形成小文件；调整 bucket 属于存储布局变更，需要单独验证。schema 增列也要检查旧快照、空值与服务层缓存，不能只确认写方接受新字段。
 
-成本上，保留多天快照和 changelog 会显著增加存储，按需设置 `snapshot.time-retained` 和分区过期；把 Paimon 当消息队列让很多任务高频流读，也要评估读放大和对象存储请求费用。
-
-流批一体不是让一个组件包打天下：Kafka 继续做低延迟总线，Paimon 承担可更新的事实存储和快照回补，Flink 承担统一计算语义，StarRocks 承担服务化查询。按延迟和成本把数据分到合适的一层，比强行让所有链路走同一引擎更稳。
+回退保留旧计算程序、源位点、快照和影子结果，核对金额、行数及迟到更新后再切换服务。新程序若写入了错误高版本，旧程序不能靠写低版本覆盖，需要修正版本或补偿记录。统一存储减少两份事实的差异，仍须用提交与切换协议保证每一步可恢复。
 
 ## 参考文档
 

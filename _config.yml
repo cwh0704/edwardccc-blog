@@ -12,7 +12,7 @@ language: zh-CN
 timezone: Asia/Shanghai
 
 # URL
-## 生产域名；is-a.dev PR 合并后生效。pages.dev 作为备用地址始终可用。
+## 生产域名已可通过 HTTPS 访问，pages.dev 保留为备用地址。
 url: https://edwardccc.is-a.dev
 permalink: :year/:month/:day/:title/
 permalink_defaults:

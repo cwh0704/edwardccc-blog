@@ -31,8 +31,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check article rules and quality tools
+        run: npm run lint:quality && npm run test:quality-tools
+
       - name: Build site
         run: npx hexo clean && npx hexo generate
+
+      - name: Install diagram test browser
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: Verify complete diagrams and PJAX navigation
+        run: npm run test:diagrams
 
       - name: Check Cloudflare credentials
         id: cloudflare

@@ -1,0 +1,66 @@
+[
+  {
+    "slug": "ai-coding-assistant-workflow",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "context-engineering-memory-compression",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "data-lake-iceberg-hudi-delta",
+    "replaced_schematics": 2
+  },
+  {
+    "slug": "go-goroutine-from-java",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "kuberay-distributed-inference-autoscaling",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "kubernetes-inplace-pod-resize",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "kubernetes-probes-limits-hpa",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "rust-backend-axum-tokio",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "technology-selection-framework",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "spark-4-ansi-variant",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "clickhouse-cluster-shard-replica",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "graphrag-knowledge-graph",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "jvm-full-gc-troubleshooting",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "kubernetes-storage-pv-pvc-statefulset",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "spring-mybatis-first-crud",
+    "replaced_schematics": 1
+  },
+  {
+    "slug": "ebpf-observability-pixie",
+    "replaced_schematics": 1
+  }
+]

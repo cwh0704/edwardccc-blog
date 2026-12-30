@@ -10,91 +10,189 @@ tags:
 cover: /img/covers/rabbitmq-exchange-reliability.svg
 ---
 
-生产者端 `basicPublish` 发到默认交换机，消费者端监听一个队列，两边都启动成功、没有报错，消息却一条也没收到。查半天才发现：发到默认交换机（名字为空字符串）的消息只会路由到队列名与 routing key 完全相同的队列，双方声明的队列名不一样，消息就被直接丢弃了。RabbitMQ 里“发出去不等于送达”，是入门时最先要理解的一点。
+生产者调用发布接口没有报错，消费者却没有收到消息。默认交换机按队列名匹配 routing key，名称不一致时就可能无法路由。确认生产者发出了字节、确认 Broker 接管消息、确认消费者完成业务，是三种不同的结果，可靠性设计需要分别取得证据。
 
 <!-- more -->
 
-## 交换机、绑定与路由
+## 交换机只负责路由
 
-AMQP 里生产者不直接把消息写进队列，而是发给交换机（Exchange），交换机根据类型和绑定关系决定投递到哪些队列。常见四种类型：
+生产者把消息发到交换机，交换机按类型与绑定选择队列。direct 精确匹配绑定键；topic 的星号匹配一个点分单词，井号匹配零个或多个；fanout 忽略路由键；headers 根据消息头条件匹配。消息可以进入多个队列，也可能没有任何目标队列。
 
-- `direct`：routing key 与 binding key 完全匹配，适合按事件类型点对点分发。
-- `topic`：binding key 支持 `*`（匹配一个单词）和 `#`（匹配零个或多个单词），例如 `order.*.paid`、`order.#`。
-- `fanout`：忽略 routing key，广播到所有绑定的队列。
-- `headers`：按消息头匹配，性能和可读性都一般，用得少。
+多个消费者监听同一个队列是竞争消费，要广播给多个业务服务，就应为每个服务设置独立队列并绑定到同一个交换机。默认交换机名字为空，每个队列自动按自身名字绑定；不能把空交换机与一个自建 direct 交换机当成同一对象。
 
-有一个容易混的点：多个消费者监听同一个队列时是竞争消费，同一条消息只会被其中一个消费者处理；要做广播，每个服务各自声明队列并绑定到同一个 fanout 交换机。交换机收到消息但没有任何匹配的队列时，默认直接丢弃。想感知这种丢弃，可以发布时设置 `mandatory` 并注册 `ReturnListener`，或者给交换机配置备用交换机（`alternate-exchange`），把无法路由的消息转到兜底队列。
+交换机存在但没有匹配队列，默认会丢弃消息。发布时启用 mandatory，可以通过返回监听器收到无法路由结果。交换机根本不存在则通常关闭通道，不能靠返回监听器处理。备用交换机可以提供兜底路由，但也要监控其目标队列，不能让未匹配消息长期隐藏。
 
-```java
-ConnectionFactory factory = new ConnectionFactory();
-factory.setHost("127.0.0.1");
-factory.setPort(5672);
-Connection conn = factory.newConnection();
-Channel channel = conn.createChannel();
+队列和交换机声明必须与已有属性兼容。同名队列换了持久化标志或参数，会产生协议错误并关闭 Channel。调整死信路径更适合使用受控策略或新队列迁移；在运行消费者上反复重声明，不能修复不兼容拓扑。
 
-// durable=true，重启后交换机与队列仍然存在
-channel.exchangeDeclare("order.exchange", "topic", true);
-channel.queueDeclare("order.notify.queue", true, false, false, null);
-channel.queueBind("order.notify.queue", "order.exchange", "order.*.paid");
+## 三段确认分别保证什么
+
+| 环节 | 使用机制 | 成功结果不包含什么 |
+| --- | --- | --- |
+| 生产者到 Broker | publisher confirm | 消费者业务已成功 |
+| 交换机到队列 | mandatory 返回或兜底路由 | 消息已经被消费 |
+| 队列到消费者 | 手动 ACK | 数据库与 MQ 自动原子提交 |
+| 故障后的重复处理 | 业务幂等键 | 外部副作用天然不会重复 |
+
+交换机和队列 durable 保存拓扑，消息的持久化属性保存消息，两者缺一不可。持久消息进入持久队列后，发布确认需要满足相应的落盘条件；普通瞬时消息的确认不能被解释成耐久保证。确认也无法覆盖存储设备自身失效，仍需要备份和可重放来源。
+
+无法路由的消息也可能得到发布 ACK，因为 Broker 已经完成路由判定。启用 mandatory 后会先返回消息，再确认发布，因此“confirm 成功”与“return 发生”可以同时成立。只检查发布确认，不检查返回结果，仍会把路由失败当成成功。
+
+确认超时属于结果不确定：Broker 可能已经接管，响应只是没有到达生产者。异步确认表需要按通道发布序号记录消息，正确处理 multiple 标志并限制未确认量。重发使用同一个业务消息标识，消费者需要容忍重复。
+
+消费 ACK 的 delivery tag 也属于 Channel，但与发布序号是不同计数。恢复连接或更换 Channel 后，不能把旧 tag 发到新通道。业务完成后再 ACK 可以降低丢失概率，业务成功到 ACK 之间的断连又会导致重复，正确性应由业务存储约束保证。
+
+## 本地验证返回、重投与死信
+
+### 独立拓扑与完整客户端
+
+实验使用 RabbitMQ 3.7.8、Java 客户端 5.4.0、JDK 8 和 Maven。主队列与死信队列都只属于实验，先验证无法路由的返回，再验证重入队标记，最后拒绝消息使其进入死信队列。客户端关闭自动恢复，以便失败直接暴露。
+
+保存依赖为 `pom.xml`，程序为 `src/main/java/RabbitProbe.java`。
+
+```xml
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>demo</groupId><artifactId>rabbit-probe</artifactId><version>1.0</version>
+  <properties><maven.compiler.source>1.8</maven.compiler.source><maven.compiler.target>1.8</maven.compiler.target></properties>
+  <dependencies>
+    <dependency><groupId>com.rabbitmq</groupId><artifactId>amqp-client</artifactId><version>5.4.0</version></dependency>
+    <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-simple</artifactId><version>1.7.25</version></dependency>
+  </dependencies>
+  <build><plugins>
+    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-dependency-plugin</artifactId><version>2.10</version></plugin>
+  </plugins></build>
+</project>
 ```
 
-## 可靠性要分三段做
-
-“消息不丢”需要在生产端、Broker 和消费端各自做好，漏掉任何一段都会出现缺口。
-
-生产端：交换机和队列声明为 durable，消息设置 `deliveryMode=2`（`MessageProperties.PERSISTENT_TEXT_PLAIN`），否则重启后队列和消息都没了。但只靠持久化还不够，Broker 需要确认接管了消息，靠的是 publisher confirm。开启 confirm 后，Broker 对每条消息回 `basic.ack` 或 `basic.nack`；对发往 durable 队列的持久化消息，ack 要等消息批量写入磁盘之后才返回，持续写入时延迟可能到几百毫秒。需要留意的是 RabbitMQ 队列在发送 ack 前并不保证 `fsync`，因此主机掉电仍有丢失已确认消息的可能；对数据安全要求更高的场景要额外评估，不能把 confirm 当成绝对保险。
-
 ```java
-channel.confirmSelect();
-channel.addConfirmListener(
-    (seq, multiple) -> System.out.println("ack seq=" + seq),
-    (seq, multiple) -> System.out.println("nack seq=" + seq));
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import com.rabbitmq.client.Channel;
+import com.rabbitmq.client.Connection;
+import com.rabbitmq.client.ConnectionFactory;
+import com.rabbitmq.client.GetResponse;
+import com.rabbitmq.client.MessageProperties;
 
-// 路由键 order.domestic.paid 匹配上面 topic 绑定键 order.*.paid（* 匹配中间一个单词）
-channel.basicPublish("order.exchange", "order.domestic.paid",
-        MessageProperties.PERSISTENT_TEXT_PLAIN, payload);
-```
-
-异步 `ConfirmListener` 配合未确认消息的映射表，比 `waitForConfirms()` 逐条同步等待吞吐好很多；事务模式（`txSelect`、`txCommit`）同步阻塞，吞吐代价极大，一般只在特殊场景考虑。confirm 只表示 Broker 接管了消息，不代表消费者处理成功；发布失败重发，或者 confirm 超时但消息其实已经落库，都会带来重复消息。
-
-消费端：关闭自动 ACK，处理完再 `basicAck`。失败时用 `basicNack(tag, false, false)` 拒绝且不重新入队，交给死信交换机；如果选 `requeue=true` 重试，必须限制重试次数，否则一条坏消息会在队列里反复循环。`basicQos(prefetchCount)` 限制单个消费者的未确认消息数，既避免某个消费者被塞满内存，也能让慢消费者少拿消息。
-
-```java
-channel.basicQos(10); // 每个消费者最多 10 条未确认消息
-channel.basicConsume("order.notify.queue", false, (consumerTag, delivery) -> {
-    long tag = delivery.getEnvelope().getDeliveryTag();
-    try {
-        handle(delivery.getBody());
-        channel.basicAck(tag, false);
-    } catch (Exception e) {
-        // 不重回队列，由死信交换机接管
-        channel.basicNack(tag, false, false);
+public class RabbitProbe {
+    private static GetResponse take(Channel channel, String queue) throws Exception {
+        for (int i = 0; i < 100; i++) {
+            GetResponse response = channel.basicGet(queue, false);
+            if (response != null) return response;
+            Thread.sleep(20);
+        }
+        throw new AssertionError("empty queue " + queue);
     }
-}, consumerTag -> {});
+    public static void main(String[] args) throws Exception {
+        ConnectionFactory factory = new ConnectionFactory();
+        factory.setHost("127.0.0.1");
+        factory.setPort(5673);
+        factory.setUsername("lab");
+        factory.setPassword("local-test-only");
+        factory.setAutomaticRecoveryEnabled(false);
+        try (Connection connection = factory.newConnection(); Channel channel = connection.createChannel()) {
+            channel.exchangeDeclare("lab.events", "direct", true);
+            channel.exchangeDeclare("lab.dlx", "direct", true);
+            Map<String, Object> parameters = new HashMap<>();
+            parameters.put("x-dead-letter-exchange", "lab.dlx");
+            parameters.put("x-dead-letter-routing-key", "dead");
+            channel.queueDeclare("lab.main", true, false, false, parameters);
+            channel.queueDeclare("lab.dead", true, false, false, null);
+            channel.queueBind("lab.main", "lab.events", "hit");
+            channel.queueBind("lab.dead", "lab.dlx", "dead");
+            channel.queuePurge("lab.main");
+            channel.queuePurge("lab.dead");
+            CountDownLatch returned = new CountDownLatch(1);
+            AtomicInteger replyCode = new AtomicInteger();
+            channel.addReturnListener((code, text, exchange, key, props, body) -> {
+                replyCode.set(code);
+                returned.countDown();
+            });
+            channel.confirmSelect();
+            channel.basicPublish("lab.events", "missing", true,
+                    MessageProperties.PERSISTENT_TEXT_PLAIN, "drop-1".getBytes(StandardCharsets.UTF_8));
+            channel.waitForConfirmsOrDie(5000);
+            if (!returned.await(5, TimeUnit.SECONDS) || replyCode.get() != 312) throw new AssertionError("return");
+            System.out.println("returned=" + replyCode.get() + " confirmed=true");
+            channel.basicPublish("lab.events", "hit", true,
+                    MessageProperties.PERSISTENT_TEXT_PLAIN, "event-1".getBytes(StandardCharsets.UTF_8));
+            channel.waitForConfirmsOrDie(5000);
+            GetResponse first = take(channel, "lab.main");
+            channel.basicNack(first.getEnvelope().getDeliveryTag(), false, true);
+            GetResponse second = take(channel, "lab.main");
+            if (!second.getEnvelope().isRedeliver()) throw new AssertionError("redelivery");
+            System.out.println("redelivered=true");
+            channel.basicNack(second.getEnvelope().getDeliveryTag(), false, false);
+            GetResponse dead = take(channel, "lab.dead");
+            System.out.println("dead=" + new String(dead.getBody(), StandardCharsets.UTF_8));
+            channel.basicAck(dead.getEnvelope().getDeliveryTag(), false);
+            int readyMain = channel.queueDeclarePassive("lab.main").getMessageCount();
+            int readyDead = channel.queueDeclarePassive("lab.dead").getMessageCount();
+            if (readyMain != 0 || readyDead != 0) throw new AssertionError("remaining messages");
+            System.out.println("remaining=" + readyMain + "/" + readyDead);
+        }
+    }
+}
 ```
 
-## 死信队列、TTL 与重复投递
-
-声明队列时通过参数加上 `x-dead-letter-exchange`，必要时再配 `x-dead-letter-routing-key`，消息在三种情况下会被转到死信交换机：被消费者 `reject`/`nack` 且 `requeue=false`、消息 TTL 过期、队列达到长度限制被挤掉。
-
-```java
-Map<String, Object> args = new HashMap<>();
-args.put("x-dead-letter-exchange", "order.dlx");
-args.put("x-dead-letter-routing-key", "order.dead");
-channel.queueDeclare("order.notify.queue", true, false, false, args);
+```bash
+set -eu
+mvn -q package dependency:copy-dependencies
+docker run -d --name rabbit-lab --hostname rabbit-lab \
+  -p 127.0.0.1:5673:5672 \
+  -e RABBITMQ_DEFAULT_USER=lab -e RABBITMQ_DEFAULT_PASS=local-test-only \
+  -e 'RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=+S 2:2' rabbitmq:3.7.8 > /dev/null
+trap 'docker rm -fv rabbit-lab > /dev/null 2>&1' EXIT
+for i in $(seq 1 40); do
+  if docker exec rabbit-lab rabbitmqctl status > /dev/null 2>&1; then break; fi
+  test "$(docker inspect -f '{{.State.Running}}' rabbit-lab)" = true
+  sleep 0.5
+done
+docker exec rabbit-lab rabbitmqctl status > /dev/null
+java -cp 'target/classes:target/dependency/*' RabbitProbe
 ```
 
-用 TTL 加死信可以实现延迟消息，但按消息设置的 TTL（`expiration` 属性）在队列里只会在消息到达队头时检查是否过期：如果先入队一条长 TTL 消息，后面短 TTL 的消息只能排队等着，被堵到长消息过期为止，延迟并不准确。需要较精确的延迟投递时，可以按固定延迟拆成多个队列，或者使用 `rabbitmq_delayed_message_exchange` 插件，再或者退回到业务侧的定时表扫描。
+本地测试环境预期输出，服务实验尚未运行，不把这组结果作为实测值：
 
-消息重复是常态：生产者超时重发、消费者处理完还没来得及 ack 连接就断开、网络抖动都可能造成重投。RabbitMQ 提供的是 at-least-once 语义，业务侧必须自己保证幂等，常见做法是数据库唯一索引或去重表，记录业务唯一键和处理状态。不要在 MQ 层追求 exactly-once。
+```text
+returned=312 confirmed=true
+redelivered=true
+dead=event-1
+remaining=0/0
+```
 
-## 积压排查与几个运行时行为
+实验采用同步拉取，适合验证协议语义，不是高吞吐消费方式。发布确认不证明消息已从另一条连接可见，死信转发也可能异步进行，所以拉取等待设置明确次数与上限。出现空结果时程序抛断言，不用无限等待掩盖拓扑错误。
 
-队列堆积时先看 `rabbitmqctl list_queues name messages messages_ready messages_unacknowledged consumers`，区分是没人消费还是消费太慢。`unacknowledged` 持续上涨而 `consumers` 不为零，多半是消费者卡在某个远程调用上或者忘记 ack。也可以用 `rabbitmqctl list_consumers`、`list_channels` 查看消费者和通道状态。
+## 消费事务、死信与重试边界
 
-`Connection` 是线程安全的，推荐在进程内作为长连接复用；非线程安全的是 `Channel`，多个线程共用一个 Channel 并发发布会出现帧交错和各种 channel 协议错误，应该每个线程或每次操作单独获取 Channel。消息体也别太大，几十 KB 以上就要考虑改成传对象存储地址。
+手动 ACK 应放在业务事务成功之后。去重记录和业务更新最好位于同一个数据库事务，以唯一业务键阻止重复执行。只在内存里记消息标识，消费者重启后会失去历史；先写去重标记再单独做业务，也可能留下“标记完成但业务失败”的状态。
 
-还有两个容易忽略的系统级行为：磁盘或内存触发告警时，RabbitMQ 会阻塞所有发布连接，表现是生产者卡住而消费者正常；队列、交换机名打错或 binding key 不匹配时消息会被静默丢弃。每引入一个交换机和重试路径，都要把积压告警、死信告警和消息重放手段一起设计好，否则真出问题时只能手工从日志里捞消息。
+`basicNack` 或 `basicReject` 的 requeue 选项决定是否回到原队列。立即重入队会让永久失败消息反复占用消费者，必须限制次数并退避。redelivered 只是提示曾经投递，不能当成精确重试次数；业务侧应保留明确的尝试记录。
+
+死信常见于拒绝且不重入队、TTL 到期和队列长度淘汰。死信交换机也必须存在并能路由，经典队列的死信转发不能视为另一段无条件可靠交付。目标不可用或路由错误时仍需告警和补偿，死信队列不提供无条件的持久与投递保证。
+
+每条消息的 TTL 在队列头部处理过期时，长延迟消息可能挡住后面的短延迟消息。固定延迟可以拆成不同队列，精确调度则需要独立机制。死信重放应重新校验业务状态，保留原消息标识和失败原因，避免把已经成功的操作再执行一次。
+
+## 积压、资源告警与拓扑回滚
+
+观察 `messages_ready`、`messages_unacknowledged` 和消费者数量，可区分没有消费与已经投递但处理不完。未确认量高时先检查数据库、远程调用和 ACK 路径；预取数量限制消费者的未确认窗口，不能直接增加下游处理能力。
+
+Connection 可长连接复用，Channel 不适合多个线程并发发布。帧交错、确认序号与 ACK 归属会增加排查难度，线程应持有明确的通道。磁盘和内存告警可能阻塞发布连接，消费者仍能继续处理，客户端超时和未确认上限要避免无限积压。
+
+消息体过大同时占用生产者、Broker 和消费者内存。大文件更适合传受控位置与校验信息，但对象存储保留期要覆盖重放窗口。回滚队列或交换机配置前先停止新发布、排空或迁移积压，再切换绑定；直接删除队列会删除消息，恢复拓扑不能恢复已经丢失的内容。
+
+数据库业务提交与消息发布之间也有缺口。可靠发布可以把待发送记录与业务更新写入同一个本地事务，再由工作进程发布并等待确认。确认后更新发送状态仍有崩溃窗口，所以消费者幂等不能省掉，待发送表还需要失败重试和过期告警。
+
+消费 ACK 的 multiple 为真时，会确认该通道上不大于给定 tag 的多条投递。并行处理若按完成顺序直接批量确认，可能提前确认尚未完成的消息。安全做法是单条确认，或跟踪连续完成水位后再推进，不能只看最大完成编号。
+
+拉取示例没有验证消费者预取窗口。预取主要约束订阅消费者的未确认投递，不能拿同步拉取结果推导订阅下的吞吐和内存。调整预取前应检查单条业务时间、消息大小及下游并发上限，再逐步验证积压变化。
+
+自动 ACK 让 Broker 在投递时就不再等待业务结果，消费者收到后崩溃可能失去处理机会。手动 ACK 下的连接中断又会带来重投。本例只测试显式重入队，没有测试断网恢复，发布与消费的连接恢复策略需要另做故障验证。
 
 ## 参考文档
 

@@ -10,88 +10,119 @@ tags:
 cover: /img/covers/elasticsearch-inverted-index-dsl.svg
 ---
 
-商品搜索的需求很典型：标题模糊匹配、分类过滤、价格排序。在 MySQL 上写 `WHERE title LIKE '%手机%'`，前导通配符让 B+ 树索引用不上，数据到几十万时全表扫描已经明显变慢，分词和相关度排序更无从谈起。Elasticsearch 用倒排索引解决检索问题，但用顺手之前，动态 Mapping、`term` 查 `text` 字段、深分页和写入可见性这几处基本都会碰到。
+标题检索、分类过滤与价格排序需要不同的数据表达。把三者都当成字符串匹配，容易得到“字段存在却搜不到”的结果。倒排词项、精确值和搜索可见性应分别验证；一套不依赖中文插件的三文档实验，可以先排除分词与查询上下文的基本错误。
 
 <!-- more -->
 
-## 倒排索引与分词
+## 从文本到倒排词项
 
-MySQL 的 B+ 树索引按列值排序组织，适合等值、范围和前缀匹配；`LIKE '%关键词%'` 无法定位起始位置，只能逐行扫描。Elasticsearch 用的是倒排索引：文本经过分析器（Analyzer）切成词项（term），记录每个词项出现在哪些文档、出现次数和位置，查询时通过词典直接找到词项对应的文档列表（posting list），再按相关性评分排序。
+倒排索引把词项映射到文档集合，并记录词频和位置。分析器依次进行字符处理、分词和词项处理，查询能否匹配取决于索引与查询两端产生的词项。原文包含某个字符串，不代表倒排词典中存在这个完整字符串，大小写和词边界都会影响精确查找。
 
-分析器由三部分组成：字符过滤器（Char Filter）做字符级预处理，分词器（Tokenizer）把字符串切成词，词项过滤器（Token Filter）做小写化、去停用词、同义词等处理。英文默认的 standard 分析器能应付大部分场景；中文通常装 IK 插件，索引时用 `ik_max_word` 细粒度切分提高召回，搜索时用 `ik_smart` 粗粒度切分减少噪声。分词结果直接决定“搜不到”还是“搜出一堆不相关”，可以用 `_analyze` 接口先验证同一段文本在索引和搜索两个分析器下的输出。
+标准分析器适合验证英文词项，中文检索则需要先确认实际切分结果，再选择适合业务的分析器。索引时细分可能提高召回，也可能增加噪声；查询时粗分可能减少噪声，也可能漏掉可用词项。分词插件必须与服务版本匹配，不能让测试依赖未安装的插件。
 
-一个文档写入后，除了倒排索引，还会生成 `doc_values` 列式存储供排序和聚合使用，以及 `_source` 保存原始 JSON。`text` 字段只用于全文检索，默认关闭 fielddata，不能直接排序和聚合，需要精确值、排序或聚合的字段要用 `keyword`。这也是 7.x 动态映射把字符串同时建成 `text` 主字段和 `.keyword` 子字段的原因。另外 7.0 起一个索引只允许一个 mapping type（`_doc`），不要再按 6.x 的写法给 mapping 套一层类型名。
+### 原文、精确值与排序分开保存
 
-## 显式 Mapping 与 bool 查询
+原始文档保存在源字段中，全文字段用于倒排检索，精确字段适合过滤与聚合。列式值主要服务排序和聚合，全文字段默认不提供同样的排序路径。标题既要搜索又要完整值匹配，可以设置文本主字段和精确子字段，避免开启昂贵的全文字段内存加载。
 
-Mapping 相当于表结构。动态 Mapping 方便，但生产索引最好显式定义：字符串自动映射会生成 `text` 加 `.keyword` 子字段，索引了并不需要分词的字段，或者 JSON 里混进一个差异字段导致 mapping explosion。业务索引可以加上 `"dynamic": "strict"`，让新增字段直接报错，避免脏数据悄悄改变索引结构。
+映射应显式固定价格单位、日期类型和业务编号。严格动态模式可以拒绝未知字段，防止偶发脏数据扩展结构。它不能保证业务内容正确，价格负数和无效分类仍需上游校验。已有字段类型不能直接更换，结构变更需要新索引与重新导入。
 
-```json
-PUT /products
-{
-  "settings": {
-    "number_of_shards": 1,
-    "number_of_replicas": 0
-  },
-  "mappings": {
-    "dynamic": "strict",
-    "properties": {
-      "title": {
-        "type": "text",
-        "analyzer": "ik_max_word",
-        "search_analyzer": "ik_smart",
-        "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } }
-      },
-      "category": { "type": "keyword" },
-      "price": { "type": "integer" },
-      "created_at": { "type": "date" }
-    }
-  }
+## 布尔查询与评分边界
+
+全文匹配会分析查询文本，精确词项查询直接查找给定词项。对已经转成小写的文本字段查询大写完整词，可能没有结果；精确分类和业务编号应使用精确字段。需要保留词组顺序时，应验证位置相关的词组查询，不要用多个独立词项替代。
+
+布尔查询中的必须项和可选项参与评分，过滤项只判断是否匹配。分类与价格区间通常放在过滤上下文，标题保留相关度评分。过滤条件可能进入缓存，但缓存依赖复用频率和段状态，不能把“放入过滤”理解为每次命中缓存或零计算成本。
+
+| 条件 | 推荐表达 | 需要确认 |
+| --- | --- | --- |
+| 标题全文 | `match` | 分析后的词项 |
+| 分类精确值 | `term` 加 `keyword` | 大小写与枚举一致 |
+| 价格区间 | `range` | 单位为整数分 |
+| 完整标题 | 精确子字段 | 是否受长度限制 |
+| 多个可选条件必须命中 | 显式最小匹配数 | 有无其他必须项 |
+
+只有可选项的布尔查询，默认要求至少匹配一个；同时存在必须项或过滤项时，可选项默认可以只影响评分。业务要求命中某个可选条件，应显式写最小匹配数。默认评分使用词频饱和、文档长度和词项稀有度，分数不能直接当成业务置信度。
+
+## 三文档复现分词与过滤
+
+实验针对本地七点四单节点服务，不依赖插件，创建专用测试索引。执行前确认实例可删除测试数据；如果索引已存在，创建会失败，应停止并更换独立环境，不删除同名已有索引。所有文档为合成商品，最后只清理本次索引。
+
+```bash
+set -eu
+ES=http://127.0.0.1:9200
+created=0
+cleanup() {
+  if [ "$created" = 1 ]; then
+    curl --fail --silent --show-error -X DELETE "$ES/lab_search_2019" || true
+  fi
 }
+trap cleanup EXIT
+curl --fail --silent --show-error -X PUT "$ES/lab_search_2019" \
+  -H 'Content-Type: application/json' -d '{
+    "settings":{"number_of_shards":1,"number_of_replicas":0},
+    "mappings":{"dynamic":"strict","properties":{
+      "title":{"type":"text","analyzer":"standard",
+        "fields":{"keyword":{"type":"keyword"}}},
+      "category":{"type":"keyword"},"price":{"type":"integer"},
+      "created_at":{"type":"date"},"sort_id":{"type":"keyword"}
+    }}
+  }'
+created=1
+curl --fail --silent --show-error -X POST "$ES/lab_search_2019/_bulk?refresh=wait_for" \
+  -H 'Content-Type: application/x-ndjson' --data-binary @- <<'NDJSON'
+{"index":{"_id":"1"}}
+{"title":"Wireless Keyboard","category":"keyboard","price":12000,"created_at":"2019-10-01","sort_id":"001"}
+{"index":{"_id":"2"}}
+{"title":"Mechanical Keyboard","category":"keyboard","price":30000,"created_at":"2019-10-02","sort_id":"002"}
+{"index":{"_id":"3"}}
+{"title":"Keyboard case","category":"accessory","price":1000,"created_at":"2019-10-03","sort_id":"003"}
+NDJSON
+curl --fail --silent --show-error -X POST "$ES/lab_search_2019/_analyze" \
+  -H 'Content-Type: application/json' -d '{"analyzer":"standard","text":"Wireless Keyboard"}'
+curl --fail --silent --show-error -X POST "$ES/lab_search_2019/_search" \
+  -H 'Content-Type: application/json' -d '{"track_total_hits":true,"query":{"term":{"title":"Keyboard"}}}'
+curl --fail --silent --show-error -X POST "$ES/lab_search_2019/_search" \
+  -H 'Content-Type: application/json' -d '{
+    "track_total_hits":true,
+    "query":{"bool":{"must":[{"match":{"title":"keyboard"}}],
+      "filter":[{"term":{"category":"keyboard"}},{"range":{"price":{"gte":10000,"lte":20000}}}]}},
+    "sort":[{"created_at":"desc"},{"sort_id":"asc"}]
+  }'
 ```
 
-这套配置只适合本地单节点开发，生产分片数和副本数要按数据量和节点数设置；价格用整数“分”存储，避免浮点误差影响范围查询和排序。
+本地测试环境预期输出，按响应中的指定字段摘录，不包含未测量的耗时和评分：
 
-查询 DSL 里最要紧的区分是 query context 和 filter context。`must`、`should` 里的查询参与相关性打分；`filter` 和 `must_not` 只判断是否匹配，不计算分数，还能利用查询缓存。分类过滤、价格区间、上架状态这类条件都应该放进 `filter`，把评分留给标题等文本字段：
-
-```json
-GET /products/_search
-{
-  "query": {
-    "bool": {
-      "must": [
-        { "match": { "title": { "query": "机械键盘", "operator": "and", "boost": 2 } } }
-      ],
-      "filter": [
-        { "term": { "category": "keyboard" } },
-        { "range": { "price": { "gte": 10000, "lte": 50000 } } }
-      ]
-    }
-  },
-  "sort": [
-    { "_score": { "order": "desc" } },
-    { "created_at": { "order": "desc" } }
-  ],
-  "size": 20,
-  "from": 0
-}
+```text
+_analyze tokens: wireless, keyboard
+term(title=Keyboard): hits.total.value=0, relation=eq
+match + category + price: hits.total.value=1, relation=eq
+hit: _id=1, title=Wireless Keyboard, price=12000
 ```
 
-几个容易踩的点：`term` 是精确匹配，对 `text` 字段传“机械键盘”会去词典里找整个词，通常查不到，做精确过滤请用 `keyword` 字段或用 `match`；需要保证词组顺序时用 `match_phrase`；`should` 的默认语义要分清，bool 里只有 `should` 而没有 `must`/`filter` 时，至少匹配一个（默认 `minimum_should_match` 为 1），一旦有 `must` 或 `filter`，`should` 默认只影响得分、不强制匹配，需要“至少满足一个”时必须显式设置 `minimum_should_match`。Mapping 建成后已有字段类型不能直接修改，只能新建索引再 reindex。7.x 还引入了 `track_total_hits`，默认最多精确统计到 10000 条，超出时 `hits.total.relation` 是 `gte`，需要准确总数时要显式设为 `true` 并评估代价。
+价格条件排除机械键盘，分类条件排除配件，结果只剩编号一。批量接口返回成功状态码也可能包含单项失败，复现时必须检查响应中的错误标志与每个条目。实验未连接真实搜索服务，输出为预期值，不声称已验证分片恢复或相关性质量。
 
-## 相关度评分与分页
+## 刷新、写入确认与分页
 
-Elasticsearch 5.x 之后默认用 BM25 替换 TF-IDF。可以把它记成三件事：词在文档里出现越多越相关但收益递减（词频饱和），文档越短该词权重越高（长度归一化），越稀有的词权重越高（逆文档频率）。调相关度优先用字段权重、`boost` 和布尔组合，不要一上来就写复杂的 `function_score`；效果不对时加 `"explain": true` 看每个文档的分数怎么算出来，但这个参数开销大，别在线上大量请求里开。
+搜索是近实时读取，写入确认不等于新文档已经进入可搜索的段。默认刷新周期约一秒，按编号读取默认可实时获得尚未搜索可见的文档。测试使用等待刷新，避免把短暂不可见误判为分词错误；该参数只等待可见性，不代表副本或磁盘耐久性得到额外保证。
 
-分页方面，`from` + `size` 在浅分页没问题，深分页代价很大：每个分片都要取出 `from + size` 条文档，协调节点再归并排序截断，翻到很深时内存和延迟都不可控。索引默认的 `index.max_result_window` 是 10000，超过直接报错。导出全量或大量数据用 `scroll`，它依赖搜索上下文，会占用资源，用完记得清理；用户翻页用 `search_after` 配合排序游标，排序里要加一个唯一的 tie-breaker（例如 `created_at` 加业务 ID 或 `_id`），下一页把上一页最后一条的排序值放进 `search_after`，只能向后翻，不能跳页。
+大量写入时逐批强制刷新会增加小段与合并成本。临时调整刷新配置，需要记录旧值并保证导入结束或失败后恢复，不能把测试中的无副本配置复制到正式索引。刷新、日志持久化和段合并属于不同过程，排查时应分别确认状态。
 
-## refresh 与写入可见性
+### 游标需要可排序的唯一列
 
-索引是近实时的：文档写入后默认要等 1 秒的 refresh 周期才能被搜索到，所以写完立刻 `_search` 未必查得到。需要马上搜到时，测试和验收可以带 `refresh=wait_for` 甚至 `refresh=true`，生产批量导入则相反，先调大 `refresh_interval` 或关闭刷新，导完再恢复并手动 `_refresh`。按 ID 的 `GET` 默认是实时（realtime）读取，能读到尚未对搜索可见的文档，不要拿 `get` 有没有结果来判断 refresh 是否发生。
+浅分页可以使用偏移加大小，深分页要求各分片保留更多候选并在协调节点归并。默认结果窗口为一万，调大限制会放大内存需求。连续向后翻页可使用排序游标，排序中增加专用的唯一精确字段；不要默认内部编号可以直接承担低成本排序。
 
-批量写入用 `_bulk`，请求体是 NDJSON，最后一行也要换行；每批大小按文档大小控制在几 MB 到十几 MB，别一条条单发。文档 ID 的选择也影响写入分布：自定义 ID 能覆盖写入天然去重，但默认路由按 `_id` 哈希，顺序递增的 ID 容易集中到少数分片；日志类只追加的数据用自动生成的 ID 分布更均匀。需要乐观并发控制时，7.x 可以用 `if_seq_no` 和 `if_primary_term` 做条件更新，比带版本字段更省事。
+游标依赖上一页最后一条的全部排序值，不支持随意跳页。翻页期间数据发生变化，可能造成重复或遗漏；连续浏览不提供固定快照，批量导出与交互翻页应分别设计。批量导出可使用滚动搜索，并及时清理上下文，避免长期占用段与文件资源。
 
-回到商品搜索的场景，MySQL 负责交易和库存的一致性，Elasticsearch 只做检索，通过 binlog 订阅或业务消息异步同步，消费端按业务 ID 做幂等 upsert。涉及修改 Mapping 或分词器时，用别名指向线上索引，建新索引、reindex、校验后再切别名，别在原索引上直接改。搜索结果允许秒级延迟，交易数据不能，这条边界划清楚了，两个系统各自都稳。
+## 映射迁移与数据回退
+
+搜索索引适合检索投影，交易状态和库存仍应由事务数据库决定。异步同步需要稳定业务编号、幂等写入和版本顺序，旧事件覆盖新状态会留下错误搜索结果。编号递增不等于必然集中到少数分片，默认路由经过哈希，热点应根据实际路由与流量判断。
+
+批量重试应区分可重试的临时错误与映射校验错误。后者重复发送不会自行修复，整批重发还可能覆盖已经成功的新状态。保留失败编号、错误原因和事件版本，只重试明确失败的条目；消费者检查点不能在部分失败尚未记录时推进，否则会永久跳过缺失文档。
+
+精确子字段与原始文本也可能不完全对应。超过配置长度限制的值可以留在源文档中，却没有进入精确子字段的索引；展示内容存在不能证明可以排序或精确过滤。迁移校验应增加长标题和空值样本，分别验证全文命中、精确匹配与排序缺失行为。
+
+新映射应建立新索引，校验字段类型、文档数量、抽样内容和查询结果后再切换别名。全量重新导入期间还会有增量事件，必须定义截止位置与追平流程，仅比较总数不足以发现漏更新和重复覆盖。别名切换能撤销流量路由，不能自动撤销错误数据。
+
+保留旧索引、同步检查点与旧查询版本，出现相关性或字段回归时可以恢复读取路径。新旧分析器产生的词项不同，回滚后仍需确认新增文档已进入旧索引。失败预算应覆盖同步延迟、批量单项错误与刷新等待，不能只把服务可连通作为验收条件。
 
 ## 参考文档
 

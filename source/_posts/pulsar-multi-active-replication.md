@@ -10,15 +10,19 @@ tags:
 cover: /img/covers/pulsar-multi-active-replication.svg
 ---
 
-两个机房的 Pulsar 集群加入同一个命名空间的集群列表后，本地写入的消息很快会出现在对端，看起来多活已经“通了”。但到了故障切换时才会发现，问题远不止复制通不通：订阅位点是否同步、复制延迟窗口内会丢多少消息、两边同时写入同一订单事件如何合并、切换后消费者从哪里续读。Pulsar 的跨机房复制是内建的，但默认是**异步复制**，这决定了多活方案必须围绕 RPO、幂等和顺序边界来设计。
+两个机房的 Pulsar 集群加入同一命名空间后，消息复制与故障切换仍需分别验收。切换需检查订阅位点、复制延迟窗口内的消息缺口、同一订单事件的版本合并，以及消费者续读位置。跨机房复制由 Pulsar 内建，默认采用**异步复制**，方案需围绕 RPO、幂等和顺序边界设计。
 
 <!-- more -->
 
 ## 跨集群复制的工作方式
 
-Pulsar 的副本机制分两层。单集群内部，topic 分区的消息写入 BookKeeper 的 ledger，按 write quorum 和 ack quorum 保证持久性；broker 默认的 ensemble、write quorum、ack quorum 都是 2（即 2/2/2），三可用区生产环境通常按 3/3/2 规划，避免任意一个 Bookie 故障影响写入。跨集群时，topic 所在的 namespace 可以配置多个集群，broker 会为每个远端集群维护一个复制游标，把本地写入的 entry 通过 broker 间的持久化复制 producer 异步推送到对端，写入对端的同名 topic。复制只发生在 namespace 的集群列表内，且消息带有复制来源标记，对端不会再把消息回传形成环路。
+Pulsar 的副本机制分两层。单集群内部，topic 分区的消息写入 BookKeeper 的 ledger，按 write quorum 和 ack quorum 保证持久性；broker 默认的 ensemble、write quorum、ack quorum 都是 2（即 2/2/2），三可用区生产环境通常按 3/3/2 规划，避免任意一个 Bookie 故障影响写入。
 
-这条链路有几个直接推论。写入成功只代表本集群完成了持久化，不等待远端确认，故障时最后一个复制窗口内的消息会丢，窗口大小取决于跨机房 RTT、复制吞吐和 backlog。单集群内分区有序，但两个集群之间是异步并行流，跨集群没有全局顺序；两边同时写同一个 key 时，合并后的顺序不确定。跨机房的保留策略还要覆盖最长故障时长，否则复制落后超过 retention 后，源端已删除的 segment 无法补发；backlog quota 触发时还会拒绝新写入，复制延迟会传导到生产端。
+跨集群时，topic 所在的 namespace 可以配置多个集群，broker 会为每个远端集群维护一个复制游标，把本地写入的 entry 通过 broker 间的持久化复制 producer 异步推送到对端，写入对端的同名 topic。复制只发生在 namespace 的集群列表内，且消息带有复制来源标记，对端不会再把消息回传形成环路。
+
+这条链路有几个直接推论。写入成功只代表本集群完成了持久化，不等待远端确认，故障时最后一个复制窗口内的消息会丢，窗口大小取决于跨机房 RTT、复制吞吐和 backlog。单集群内分区有序，但两个集群之间是异步并行流，跨集群没有全局顺序；两边同时写同一个 key 时，合并后的顺序不确定。
+
+跨机房的保留策略还要覆盖最长故障时长，否则复制落后超过 retention 后，源端已删除的 segment 无法补发；backlog quota 触发时还会拒绝新写入，复制延迟会传导到生产端。
 
 另一条是订阅状态。默认复制的只有 topic 数据，订阅、游标和 ack 都是各集群本地独立的，同名订阅在两个集群里是两套游标，消费者切换时最容易在这里出问题。
 
@@ -98,7 +102,9 @@ consumer.seek(System.currentTimeMillis() - 60_000L);
 
 确实需要双写时，事件必须带版本：同一订单事件带 `version` 或 `updated_at` 与业务唯一键，消费端按版本覆盖、忽略旧版本，不依赖到达顺序。
 
-去重范围要看清：broker 去重按 `producerName + sequenceId` 生效，依赖显式且稳定的 `producerName`，producer 重试时要复用同一 `sequenceId`；broker 默认关闭去重，需要在 broker 或 namespace 级别开启，Java 客户端还应把 `sendTimeout` 设为 0，避免超时后放弃重试导致序号断档。它只在单个 topic、单个集群内有效，双活两边各起一个 producer 时，跨集群并不会互相去重；换 `producerName` 等于换了一套去重标识，生产端要固定命名，消费端仍要做业务幂等。
+去重范围要看清：broker 去重按 `producerName + sequenceId` 生效，依赖显式且稳定的 `producerName`，producer 重试时要复用同一 `sequenceId`；broker 默认关闭去重，需要在 broker 或 namespace 级别开启，Java 客户端还应把 `sendTimeout` 设为 0，避免超时后放弃重试导致序号断档。
+
+它只在单个 topic、单个集群内有效，双活两边各起一个 producer 时，跨集群并不会互相去重；换 `producerName` 等于换了一套去重标识，生产端要固定命名，消费端仍要做业务幂等。
 
 故障恢复不要立刻切回：先确认两个集群复制追平，核对缺口，再恢复原集群写入。否则故障期间在新集群写入的新事件可能与原集群尚未复制过来的旧事件交错，导致版本回退或重复。
 

@@ -16,11 +16,17 @@ cover: /img/covers/pulsar-compute-storage-separation.svg
 
 ## 计算与存储各自负责什么
 
-在 Pulsar 中，一个 topic 的消息并不落在处理它的 Broker 本地磁盘上，而是写入 Apache BookKeeper 的 Bookie 节点。Broker 负责连接管理、协议解析、分发、游标（cursor）和元数据协调，本身接近无状态；topic 在存储上由多个 Managed Ledger 组成，每个 Ledger 是一段只追加、单写者的复制日志，会按大小或时间滚动关闭并创建新的 Ledger。Ledger 的副本按 Ensemble 分布到多个 Bookie 上，写入时每条消息写入 WriteQuorum 个 Bookie，收到 AckQuorum 个确认就向生产者返回。
+在 Pulsar 中，一个 topic 的消息并不落在处理它的 Broker 本地磁盘上，而是写入 Apache BookKeeper 的 Bookie 节点。Broker 负责连接管理、协议解析、分发、游标（cursor）和元数据协调，本身接近无状态；topic 在存储上由多个 Managed Ledger 组成，每个 Ledger 是一段只追加、单写者的复制日志，会按大小或时间滚动关闭并创建新的 Ledger。
 
-Bookie 的存储由三部分组成：journal 是顺序追加的预写日志，负责崩溃恢复，通常要求单独的高性能磁盘；entry log 保存实际的 Ledger 条目；index 记录每个 Ledger 在 entry log 中的位置索引。读取旧消息时 Broker 从 Bookie 取；如果消息还在 Broker 的 Managed Ledger 读缓存里，就直接从内存分发，backlog 很大时才回落到 Bookie 读盘。持久化消息和订阅游标都存在 BookKeeper 里，ZooKeeper 负责保存集群配置、Ledger 元数据、topic 归属等协调信息。
+Ledger 的副本按 Ensemble 分布到多个 Bookie 上，写入时每条消息写入 WriteQuorum 个 Bookie，收到 AckQuorum 个确认就向生产者返回。
 
-这样带来两个直接结果。扩存储只加 Bookie，扩连接和吞吐只加 Broker，两者不用一起搬数据；Broker 宕掉后，它持有的分区由其他 Broker 接管，新 Broker 直接从 BookKeeper 读取 Ledger，不依赖本地磁盘上的副本。另一层变化在分区本身：Ledger 滚转后天然打散到不同 Bookie，单个大分区也不会把某块盘写满；把 WriteQuorum 设得小于 Ensemble 时，条目还会按 entry id 对 Ensemble 取模做条带化写入，进一步均衡各 Bookie 的 I/O。
+Bookie 的存储由三部分组成：journal 是顺序追加的预写日志，负责崩溃恢复，通常要求单独的高性能磁盘；entry log 保存实际的 Ledger 条目；index 记录每个 Ledger 在 entry log 中的位置索引。读取旧消息时 Broker 从 Bookie 取；如果消息还在 Broker 的 Managed Ledger 读缓存里，就直接从内存分发，backlog 很大时才回落到 Bookie 读盘。
+
+持久化消息和订阅游标都存在 BookKeeper 里，ZooKeeper 负责保存集群配置、Ledger 元数据、topic 归属等协调信息。
+
+这样带来两个直接结果。扩存储只加 Bookie，扩连接和吞吐只加 Broker，两者不用一起搬数据；Broker 宕掉后，它持有的分区由其他 Broker 接管，新 Broker 直接从 BookKeeper 读取 Ledger，不依赖本地磁盘上的副本。
+
+另一层变化在分区本身：Ledger 滚转后天然打散到不同 Bookie，单个大分区也不会把某块盘写满；把 WriteQuorum 设得小于 Ensemble 时，条目还会按 entry id 对 Ensemble 取模做条带化写入，进一步均衡各 Bookie 的 I/O。
 
 Bookie 副本参数要满足 `Ensemble >= WriteQuorum >= AckQuorum`，否则 Ledger 创建失败。broker.conf 里默认三个值都是 2，生产上一般把副本调到 3：
 
@@ -35,7 +41,7 @@ managedLedgerOffloadDriver=aws-s3
 # 超过阈值的旧 Ledger 段会被卸载到对象存储或 HDFS（不同小版本属性名略有差异）
 ```
 
-Broker 上还可以配置分层存储（tiered storage）：旧的 Ledger 段卸载到对象存储或 HDFS，Bookie 只保留最近的热数据，历史消息仍可按游标读取。对需要长期保留消息、又不想一直堆 SSD 的场景，这个特性比单纯扩大磁盘更有吸引力。
+Broker 上还可以配置分层存储（tiered storage）：旧的 Ledger 段卸载到对象存储或 HDFS，Bookie 只保留最近的热数据，历史消息仍可按游标读取。长期保留消息时，分层存储可将历史 Ledger 移出 Bookie 热存储，同时保留按游标读取的路径。
 
 ```bash
 bin/pulsar-admin topics create-partitioned-topic \
@@ -44,7 +50,7 @@ bin/pulsar-admin topics subscriptions persistent://example/ns/order-events
 bin/pulsar-admin topics stats persistent://example/ns/order-events
 ```
 
-`stats` 的输出要经常看：它能看出每个订阅的 backlog、未确认消息数和消费速率。消息堆积到底是在 Broker 写不动、Bookie 响应慢，还是消费者处理不过来，这张输出比只看监控图更直接。
+`stats` 展示各订阅的 backlog、未确认消息数和消费速率。将这些计数与 Broker 写入、Bookie 响应和消费者处理速度对照，可区分存储链路与消费链路的积压。
 
 ## 四种订阅模式怎么选
 
@@ -55,7 +61,7 @@ bin/pulsar-admin topics stats persistent://example/ns/order-events
 - `Shared`：消息轮询分发给订阅内的多个消费者，吞吐能横向扩展，但消息之间没有顺序保证。某条消息处理失败不确认，会在超时后重新投递给其他消费者，因此业务需要能接受乱序和重复。
 - `Key_Shared`：介于两者之间。带有相同 key 或 orderingKey 的消息始终交给同一个消费者，从而做到按 key 有序、消费者之间并行。它要求生产者为消息设置 key，且消费组 rebalance 时 key 的归属会变化，正在处理的消息需要靠超时重投兜底；Key_Shared 目前不支持累计确认，生产者需要关闭批量发送或使用按 key 分批的 batch builder，否则不同 key 混在一批里会让顺序语义变得难以验证。
 
-对比下来，Failover 保证的是“这份订阅一直有人干活”，Shared 追求的是“大家一起把量吃完”，Key_Shared 想在并行和局部有序之间折中。很多团队从 Kafka 迁过来，最不习惯的就是 Kafka 用分区天然保证同 key 有序，而 Pulsar 的 Shared 订阅默认不保证顺序；如果业务依赖订单号有序，就必须显式选 Key_Shared 或自己按 key 做分发。
+Failover 提供主备消费者接管，Shared 分散消息处理但不保证顺序，Key_Shared 按 key 保留局部顺序并支持并行。Kafka 的分区内有序不能直接对应 Pulsar 的 Shared 语义；业务依赖订单号顺序时，应显式选择 Key_Shared 或自行按 key 分发。
 
 ```java
 PulsarClient client = PulsarClient.builder()
@@ -86,13 +92,19 @@ while (running) {
 
 ## 容量、重启与保留策略
 
-Bookie 的容量规划不能只看“三副本”。AckQuorum=2 意味着写入收到两个副本确认就算成功，可以容忍一个 Bookie 丢失而不丢数据；但如果集群里只剩一个健康 Bookie，或者凑不齐 WriteQuorum 个可用 Bookie，写入就会失败或被阻塞。Bookie 故障时 Broker 会触发 ensemble 变更，把坏掉的 Bookie 从 Ensemble 里替换掉，前提是集群里还有多余的健康 Bookie 可以顶上；只有三个 Bookie 的集群坏掉两个时，副本数再高也写不进去。Bookie 的 journal 最好和 ledger 存储分开磁盘，否则高吞吐写入时 fsync 互相拖慢，写延迟抖动会非常明显。
+Bookie 的容量规划不能只看“三副本”。AckQuorum=2 意味着写入收到两个副本确认就算成功，可以容忍一个 Bookie 丢失而不丢数据；但如果集群里只剩一个健康 Bookie，或者凑不齐 WriteQuorum 个可用 Bookie，写入就会失败或被阻塞。
 
-“Broker 无状态”也不等于可以随便杀。Broker 不存消息，但缓存了 Ledger 元数据、分发状态、Managed Ledger 读缓存和游标；重启后需要从 BookKeeper 和元数据存储重建，短时间内分区会经历所有权切换和客户端重连。如果还开启了去重（deduplication），或者启用了事务协调器（2.6 里 `transactionCoordinatorEnabled` 默认还是关闭的），状态恢复的代价会更高，做滚动重启时要留出足够时间。
+Bookie 故障时 Broker 会触发 ensemble 变更，把坏掉的 Bookie 从 Ensemble 里替换掉，前提是集群里还有多余的健康 Bookie 可以顶上；只有三个 Bookie 的集群坏掉两个时，副本数再高也写不进去。Bookie 的 journal 最好和 ledger 存储分开磁盘，否则高吞吐写入时 fsync 互相拖慢，写延迟抖动会非常明显。
 
-订阅与保留策略是另一个容易混淆的点。Pulsar 默认只保留订阅 backlog 里未确认的消息，已经被所有订阅确认的消息会被删除；retention 策略是让已确认的消息再额外保留一段时间或容量，默认是关闭的；消息过期 TTL 控制未确认消息最多存活多久，默认同样关闭。只要订阅游标还在，未确认消息就会一直占着 Bookie 空间；不用的订阅要及时清理，否则 backlog 会无限增长。如果要给长期离线的消费者兜底，应该根据场景配置 backlog quota 和 TTL，并明确选择生产端阻塞、抛异常还是丢弃最旧的积压消息，不要把 retention 当成过期清理来用。
+Broker 的无状态设计不消除重启期间的状态重建。Broker 不存消息，但缓存了 Ledger 元数据、分发状态、Managed Ledger 读缓存和游标；重启后需要从 BookKeeper 和元数据存储重建，短时间内分区会经历所有权切换和客户端重连。
 
-至于要不要引入 Pulsar，我的判断是：如果现有 Kafka 集群用得顺、只需要“分区内有序 + 消费组”，迁移收益很小；如果确实需要存储与计算独立扩容、多租户隔离、分层存储或灵活的订阅语义，并且愿意承担 BookKeeper、ZooKeeper 这套组件的运维成本，Pulsar 值得认真评估。为了“存算分离”四个字就新上一套消息队列，往往低估了长期维护的账单。
+如果还开启了去重（deduplication），或者启用了事务协调器（2.6 里 `transactionCoordinatorEnabled` 默认还是关闭的），状态恢复的代价会更高，做滚动重启时要留出足够时间。
+
+订阅与保留策略是另一个容易混淆的点。Pulsar 默认只保留订阅 backlog 里未确认的消息，已经被所有订阅确认的消息会被删除；retention 策略是让已确认的消息再额外保留一段时间或容量，默认是关闭的；消息过期 TTL 控制未确认消息最多存活多久，默认同样关闭。只要订阅游标还在，未确认消息就会一直占着 Bookie 空间；不用的订阅要及时清理，否则 backlog 会无限增长。
+
+如果要给长期离线的消费者兜底，应该根据场景配置 backlog quota 和 TTL，并明确选择生产端阻塞、抛异常还是丢弃最旧的积压消息，不要把 retention 当成过期清理来用。
+
+现有 Kafka 集群已满足分区内有序和消费组需求时，需要评估迁移是否带来额外能力。需要存储与计算独立扩容、多租户隔离、分层存储或灵活订阅语义时，可评估 Pulsar，同时承担 BookKeeper 和 ZooKeeper 的维护成本。选型应把独立扩容与订阅能力对应到实际需求，并记录组件增加后的长期维护范围。
 
 ## 参考文档
 

@@ -10,117 +10,120 @@ tags:
 cover: /img/covers/jvm-g1-tuning-gc-logs.svg
 ---
 
-线上常见到一种情况：服务每隔几分钟出现一次几百毫秒的响应尖刺，业务代码没改、数据库也正常，最后在 GC 日志里发现尖刺对应 `To-space exhausted` 之后的 `Pause Full (G1 Compaction Pause)`。堆使用率看起来还不到八成，但 G1 在回收时找不到足够的空闲 Region 疏散存活对象，只能退化成整堆整理的 Full GC。这类问题只看监控曲线猜不出来，需要把日志里的停顿类型、停顿时间和回收前后的堆占用拆开看。
+响应尖刺与 GC 同时出现时，先确认是哪一种停顿。`To-space exhausted` 表示疏散时缺少目标空间，随后可能发生整堆整理；堆使用率没有到百分之百也不能排除它。G1 需要空闲 Region 承接存活对象，单看占用曲线，无法判断并发标记是否赶得上分配。
 
 <!-- more -->
 
-## 先统一 GC 日志格式
+## 先把日志和时间口径统一
 
-JDK 9 起 HotSpot 改用统一日志框架，旧的 `-XX:+PrintGCDetails` 等参数被废弃并在后续版本移除，JDK 11/17 上排查统一写 `-Xlog`。日志信息要够，但别把每次分配的明细都打进生产日志：
+JDK 9 引入统一日志，JDK 11 和 17 可以用 `-Xlog` 记录 GC。时间戳用于关联请求和系统监控，运行时长用于计算同一进程内的间隔。日志轮转只限制日志文件，不限制堆转储文件，两个目录都要准备容量与保留策略。
 
-```bash
-java -Xms1g -Xmx1g \
-  -Xlog:gc*,gc+heap=debug,gc+age=trace:file=logs/gc.log:time,uptime,level,tags:filecount=10,filesize=50m \
-  -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=logs/heap.hprof \
-  -jar order-service.jar
-```
+排查需要停顿汇总、堆分区变化和并发标记信息。对象年龄明细适合短时间采样，长期打开会增加日志量。启动参数必须属于所用 JDK，不能把 Java 8 的日志参数和统一日志拼在一起；错误参数可能直接让应用无法启动。
 
-几个 tag 各有用途：`gc` 记录停顿类型和耗时；`gc+heap` 给出回收前后的堆占用，能看到 Humongous Region 数量；`gc+age=trace` 看对象年龄分布，用于判断晋升速率；`time,uptime` 方便和监控对齐。想看 IHOP 决策可以再加 `gc+ihop=debug`。日志按 50MB 滚动 10 个文件，保留足够现场又不会撑爆磁盘。
+汇总行末尾的耗时代表一次事件，不要把同一个 GC 编号的开始行再次计数。Young、Remark、Cleanup 和 Full 都可能有停顿，标记线程的并发运行时间不等于业务暂停时间。计算暂停占比时，应先区分并发事件与停止应用线程的事件。
 
-统一格式后的日志大致是这样：
+同一个 GC 编号可以包含多个阶段日志。`Concurrent Start` 表示本次年轻代回收顺带启动并发标记；`Mixed` 表示回收集合中包含部分老年代 Region。看到 `Pause Full` 应结合原因判断，显式调用 `System.gc()` 和疏散失败不是同一种故障。
 
-```text
-[2023-02-15T10:12:03.412+0800][12345.678s][info][gc] GC(128) Pause Young (Normal) (G1 Evacuation Pause) 512M->186M(1024M) 18.442ms
-[2023-02-15T10:12:41.007+0800][12383.273s][info][gc] GC(129) Pause Young (Concurrent Start) (G1 Humongous Allocation) 520M->210M(1024M) 42.117ms
-[2023-02-15T10:13:08.900+0800][12410.166s][info][gc] GC(130) Pause Remark 640M->640M(1024M) 6.021ms
-[2023-02-15T10:13:08.955+0800][12410.221s][info][gc] GC(130) Pause Cleanup 640M->640M(1024M) 0.412ms
-[2023-02-15T10:13:09.115+0800][12410.381s][info][gc] GC(131) To-space exhausted
-[2023-02-15T10:13:09.120+0800][12410.386s][info][gc] GC(131) Pause Young (Mixed) (G1 Evacuation Pause) 1008M->1004M(1024M) 95.310ms
-[2023-02-15T10:13:09.300+0800][12410.566s][info][gc] GC(132) Pause Full (G1 Compaction Pause) 1004M->680M(1024M) 812.334ms
-```
+## Region、回收集合与停顿目标
 
-`GC(129)` 括号里的 `Concurrent Start` 说明这次 Young GC 顺带触发了并发标记周期，`G1 Humongous Allocation` 直接指出诱因是大对象分配；后面 `GC(131)` 的 `To-space exhausted` 和紧接着的 `Pause Full (G1 Compaction Pause)` 说明疏散失败后退化成了整堆压缩。JDK 17 上疏散失败通常是先打 `To-space exhausted`，再打 Full GC 停顿；不同版本文案略有差异，判断时看停顿类型和前后堆占用，不要只搜 `Full GC`。
+### 空间为什么不能只看百分比
 
-## MaxGCPauseMillis、RegionSize 与 IHOP
+G1 把堆划成等大的 Region，年轻代回收要疏散选中区域内的存活对象。老年代需要并发标记估算存活量，再通过混合回收逐批处理候选区域。标记结束不等于老年代已经腾出空间，分配继续增长时，后续混合回收仍可能来不及。
 
-G1 把堆切成大小相等的 Region，每轮优先回收垃圾最多的 Region，并用停顿时间目标来倒推这次能回收多少个 Region。理解这一点之后，参数就好解释了。
+`MaxGCPauseMillis` 默认二百毫秒，是规划回收集合的软目标。更紧的预算可能缩小年轻代并增加回收频率，也可能因固定开销和存活量无法满足。只降低单次停顿，却让回收更频繁，整体吞吐和尾延迟未必改善。
 
-- `-XX:MaxGCPauseMillis`：软目标，默认 200ms。它表示 G1 规划回收集合时的预算，并不保证一定小于这个值。设得太激进，比如 30ms，G1 只能缩小 Young 区、减少每次回收的 Region，Young GC 频率大幅上升，存活对象来不及晋升就被反复拷贝，反而更容易触发并发周期。
-- `-XX:G1HeapRegionSize`：单个 Region 大小，JDK 17 下是 1MB 到 32MB 的 2 的幂，默认按最大堆除以 2048 估算，上限 32MB；比如 4GB 堆默认 2MB、8GB 堆默认 4MB。大小达到 Region 一半及以上的对象会进入 Humongous Region，按连续 Region 分配且占用老年代，既浪费尾部空间，又可能在分配时提前触发并发标记。
-- `-XX:InitiatingHeapOccupancyPercent`：IHOP，默认 45，老年代占用达到该比例时触发并发标记。自适应 IHOP 在 JDK 9 起就默认开启（`G1UseAdaptiveIHOP`）；开启时 45 只是初始值，G1 会根据历史并发标记耗时和分配速率动态调整。硬设过高会让并发标记赶不上，Mixed GC 还没收起老年代就撞上疏散失败；设得过低则并发标记线程和业务线程抢 CPU。关闭自适应（`-XX:-G1UseAdaptiveIHOP`）后，这个参数才是固定阈值。
+JDK 17 的 Region 大小通常按堆规模选择二的幂，可配置范围为一到三十二兆字节。对象含头部后的大小超过 Region 的一半，会走 Humongous 分配路径。大对象使用连续 Region，末尾空间可能浪费，并直接进入老年代相关的管理路径。
 
-另外几个老年代参数常被忽略：`G1HeapWastePercent`（默认 5，允许回收候选集中未被回收的空间比例）和 `G1MixedGCLiveThresholdPercent`（默认 85，存活率超过它的 Region 不参与 Mixed GC）。`G1ReservePercent` 默认 10，是疏散预留的空闲堆比例，调大能降低疏散失败概率，代价是可用堆变小。
+提高 Region 大小能改变大对象分类，但会降低回收粒度。把三兆字节数组从大对象改成普通对象，并没有消除三兆字节分配，也没有证明暂停更短。流式序列化、限制查询批量和减少无界缓存，可以直接减少分配或存活量，应先于参数试验。
 
-## 用日志判断问题出在停顿、吞吐还是晋升
+### 并发标记与疏散预留
 
-分析 G1 日志时，先把停顿分成几类，而不是只看“GC 次数”：
+IHOP 默认初始值为百分之四十五，触发依据涉及老年代占用相对堆容量的阈值。自适应 IHOP 默认开启，学习分配速率和标记耗时后会调整阈值；不能把初始值当成长期固定的老年代百分比。关闭自适应后才适合按固定阈值解释。
 
-| 日志类型 | 含义 | 关注点 |
+`G1ReservePercent` 默认百分之十，为疏散保留空间；提高预留会减少可供应用使用的空间。`G1HeapWastePercent` 默认百分之五，剩余候选区域可回收空间相对堆容量过小时可以停止混合回收。老年代区域存活率太高，也可能不被选入混合回收集合。
+
+## 用日志区分三类压力
+
+| 观察到的现象 | 优先检查 | 不足以证明的结论 |
 | --- | --- | --- |
-| Pause Young (Normal) | 常规 Young GC | 间隔、单次耗时、回收前后堆差 |
-| Pause Young (Concurrent Start) + Pause Remark/Cleanup、Pause Young (Mixed) | 启动并发标记、完成标记并清理老年代 | 并发周期是否完成、Mixed GC 次数与耗时 |
-| To-space exhausted + Pause Full (G1 Compaction Pause) | 疏散失败后的整堆回收 | 出现频率、前后存活量、Humongous 数量 |
+| 年轻代回收频繁，回收后明显下降 | 分配速率、年轻代大小、CPU | 频繁就一定是泄漏 |
+| 老年代基线持续上升 | 存活对象、缓存上限、标记进度 | 年龄表能直接给出全部晋升量 |
+| 疏散失败或整堆回收 | 空闲 Region、大对象、回收原因 | 只提高堆上限就能解决 |
 
-如果 Young GC 每 10 秒一次、每次 20ms，还可以接受；如果变成每 1 秒一次，单次再短，CPU 也被复制和扫描吃掉了。这时要看两件事：对象分配速率（两次 Young GC 之间的堆增长量除以间隔）和晋升速率（`gc+age=trace` 里每次年龄晋升的字节数）。晋升速率明显偏高，说明对象生命周期被拉长了，比如本地缓存没有上限，或者批量任务构造了大量中间对象。
+对象年龄表展示幸存者的年龄分布，不能直接当成晋升字节计数。老年代 Region 数量也受大对象与混合回收影响。估算分配和晋升时，需要限定事件类型，并结合回收前后的分区变化；堆占用差值只是近似值，不能替代分配分析工具。
 
-告警和复盘不需要人工翻大日志，用几行 awk 就能把关键指标拉出来：
+可以用一个统计脚本检查带耗时的 Full 汇总行。这个规则避免计入 `gc,start`，也不会把并发标记时间误算为暂停。它只覆盖当前文件，轮转日志需要按时间顺序合并，并检查是否发生截断。
 
 ```bash
-# 统计 Full GC 次数与耗时（过滤 gc,start 行，只统计带 ms 耗时的汇总行）
 awk '/Pause Full/ && !/gc,start/ && $NF ~ /ms$/ {
   n++; v = $NF; sub(/ms$/, "", v); v += 0;
   total += v; if (v > max) max = v;
 } END {
   if (n > 0) printf "full_gc=%d avg=%.1fms max=%.1fms\n", n, total/n, max;
-  else print "full_gc=0"
-}' logs/gc.log
-
-# 找出所有超过 200ms 的停顿
-grep -E "Pause (Young|Full)" logs/gc.log | awk '{
-  for (i = 1; i <= NF; i++)
-    if ($i ~ /ms$/) { v = $i; sub(/ms$/, "", v); if (v + 0 > 200) print; }
-}'
+  else print "full_gc=0";
+}' logs/gc-large.log
 ```
 
-看到 `To-space exhausted`，优先怀疑三件事：Humongous 对象过多、老年代存活率高且碎片化、并发标记赶不上分配速度。`Pause Remark`、`Pause Cleanup` 和 `Concurrent Start` 的时间点能帮助判断并发周期是否正常走完；同时用 `jstat -gcutil <pid> 1000` 和 `jcmd <pid> GC.heap_info` 快速核对各区占比。
+## 用完整程序验证大对象分类
 
-## 参数调整与对象分配优化
-
-调 G1 之前，先确认目标是低延迟还是高吞吐。追求吞吐时，G1 本身就不是最优选择，Parallel GC 在 Java 17 里依然存在，批处理场景没必要硬上 G1。G1 从 JDK 9 起就是默认收集器，不需要再写 `-XX:+UseG1GC`。
-
-参数层面一般只动这几项：
-
-```bash
--Xms4g -Xmx4g                     # 固定堆，避免动态扩缩带来的停顿
--XX:MaxGCPauseMillis=150          # 按 SLA 设软目标，不要低于 50ms
--XX:G1HeapRegionSize=8m           # 大量 2~4MB 大对象时，减少 Humongous
--XX:G1ReservePercent=15           # 疏散失败频繁时提高预留，代价是可用堆变小
--XX:+UseStringDeduplication       # 字符串重复度高时可开，开启后先对比 CPU 与内存
--XX:NativeMemoryTracking=summary
-```
-
-容器环境下还要给堆外留余量：线程栈、Metaspace、直接内存、CodeCache 都不在 `-Xmx` 里，堆直接顶到容器 Limit 容易触发 OOMKilled。JDK 10 起 JVM 默认支持容器感知，但 `MaxRAMPercentage` 默认只有 25%，不能指望不配参数就自动用满容器内存；可以显式设置 `-Xmx`，或用 `-XX:MaxRAMPercentage=70`，再用 `jcmd <pid> VM.native_memory summary.diff` 核对实际占用。经验上给堆留出容器内存的 65% 到 75%。
-
-对象分配上的收益往往比调参数更大。用 4MB Region 跑一段简单示例就能复现 Humongous 分配：
+保存为 `PayloadProbe.java`，在 JDK 17 下运行。静态字段使数组在显式回收时仍然存活，避免编译器和生命周期影响观察。两个进程使用相同的六十四兆字节堆和四兆字节 Region，只改变数组大小。
 
 ```java
-// 4MB 的 Region 下，达到 2MB（Region 的一半）及以上的数组会进入 Humongous Region
-public void buildPayload() {
-    byte[] buffer = new byte[3 * 1024 * 1024]; // 3MB
-    for (int i = 0; i < buffer.length; i += 4096) {
-        buffer[i] = 1;
+public class PayloadProbe {
+    private static volatile byte[] retained;
+
+    public static void main(String[] args) {
+        int kib = Integer.parseInt(args[0]);
+        if (kib <= 0 || kib > 8192) throw new IllegalArgumentException("size");
+        retained = new byte[kib * 1024];
+        for (int i = 0; i < retained.length; i += 4096) retained[i] = 1;
+        System.gc();
+        System.out.println("payloadKiB=" + kib + " retained=" + retained.length);
     }
-    // 用完即弃，但大数组会独占连续 Region；能流式处理或复用缓冲区就别反复分配
 }
 ```
 
-线上很多大对象来自序列化：一次性把列表序列化成大 JSON、一次性查出全量结果、日志里拼接超长报文。改成流式写出、分页查询或截断日志后，Humongous Allocation 基本就消失了。把 Region 调大也能让原有的 3MB 数组不再算 Humongous，但 Region 变大后回收粒度变粗，停顿目标更难控制，要一起权衡。另外是检查无界缓存，任何以业务主键做 key 的 Map 都应该设置容量上限和过期时间，否则它迟早变成老年代里回收不掉的那批对象。
+```bash
+mkdir -p logs
+javac PayloadProbe.java
+java -Xms64m -Xmx64m -XX:+UseG1GC -XX:G1HeapRegionSize=4m \
+  -Xlog:gc*,gc+heap=debug:file=logs/gc-large.log:uptime,level,tags \
+  PayloadProbe 3072
+java -Xms64m -Xmx64m -XX:+UseG1GC -XX:G1HeapRegionSize=4m \
+  -Xlog:gc*,gc+heap=debug:file=logs/gc-small.log:uptime,level,tags \
+  PayloadProbe 1536
+for name in large small; do
+  printf '%s: ' "$name"
+  grep 'Humongous regions:' "logs/gc-$name.log" | cut -d']' -f4-
+done
+```
 
-## 改完参数后怎么对比验证
+本地 JDK 17 容器实际输出的业务行与 Region 字段为：
 
-调参必须有对照。改完参数后用相同的压测流量或灰度实例对比一周日志：Young GC 间隔、最大停顿、Full GC 次数、回收后堆占用、分配速率和 CPU 一起看，单看某一项变好没有意义。常见误区是只把 `MaxGCPauseMillis` 从 200 调到 50，单次停顿确实短了，但 Young GC 次数翻了几倍，吞吐掉了两成，最后还得调回去。每次只改一两个参数，先改分配再改 Region，停顿目标放到最后调。
+```text
+payloadKiB=3072 retained=3145728
+payloadKiB=1536 retained=1572864
+large:  GC(0) Humongous regions: 1->1
+small:  GC(0) Humongous regions: 0->0
+```
 
-先用日志判断是停顿、吞吐还是疏散失败，再看分配速率和存活对象；能通过减少大对象、修掉无界缓存解决就不要急着改参数。参数只是给 G1 一个目标，存活对象和分配速率才决定实际的上限。
+这是对象分类实验，不是性能基准。日志中的 Full 由程序主动调用回收产生，不能拿来证明疏散失败。不同补丁版本或运行参数可能出现更多事件，应检查保留数组对应的 Region 变化，不依赖固定的 GC 编号；实际暂停耗时不作为文章的比较结论。
+
+## 调整顺序与回滚标准
+
+参数变更先保留基线，固定请求组成、并发和机器资源，每轮只改一个主要因素。比较暂停分布、暂停总占比、吞吐、CPU、回收后存活量与失败次数。长尾由外部调用造成时，即使 GC 指标改善，请求延迟也可能不变。
+
+大对象明显时先缩小单批与缓冲区，再试 Region；老年代存活量高时先找引用持有者；并发标记赶不上时再检查 IHOP 与 CPU 余量。更早标记会消耗更多并发资源，增加预留会压缩应用空间，两者都需要验证相反方向的副作用。
+
+容器上限还包括线程栈、直接内存、元空间和代码缓存。堆不能顶满容器限额，堆转储与日志也不能无限增长。灰度实例出现更高 CPU、吞吐下降或新的 Full 时，恢复旧参数并保留两组日志；恢复后仍有高存活量，应继续修复对象持有关系，不能把参数回滚当成内存问题已经解决。
+
+空闲 Region 总量足够也不保证大对象能分配。多个连续 Region 的需求与普通疏散的空间需求不同，碎片会影响前者。日志里 Humongous 数量高时，应同时检查单个对象大小、保留时间和连续分配需求，不能只把所有大对象字节数除以堆容量。
+
+停顿还包含根扫描、记忆集处理和存活对象复制。老年代容器反复指向新的年轻代对象，会增加跨 Region 引用相关的记录与扫描工作；即使分配字节数接近，引用结构不同也可能改变停顿组成。阶段日志适合找出哪个环节变长，再决定是否缩减批量或调整数据结构。
+
+标记期间死亡的部分对象可能留到后续周期回收，看到老年代短期抬升不等于永久泄漏。应跨越完整标记和混合回收周期比较基线，同时检查缓存与队列是否仍在增长。只截取一个年轻代停顿前后的堆值，很容易把延迟回收当成存活量上升。
+
+实验重跑时应确认显式回收未被启动参数忽略，否则日志可能不再出现相同事件，需恢复原有实验参数。生产诊断不应添加主动回收代码来复现这组输出，应使用真实流量自然产生的回收事件进行对照，区分主动触发与疏散失败的原因。
 
 ## 参考文档
 
