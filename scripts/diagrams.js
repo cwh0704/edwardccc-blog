@@ -11,9 +11,18 @@ hexo.extend.filter.register('before_post_render', function (data) {
 }, 5);
 
 hexo.extend.filter.register('after_render:html', function (html) {
-  if (!html || !html.includes('</body>') || html.includes('/js/diagrams.js')) return html;
+  if (!html || !html.includes('</body>')) return html;
   const root = (this.config.root || '/').replace(/\/?$/, '/');
-  return html.replace('</body>', `<script defer src="${root}js/diagrams.js"></script>\n</body>`);
+  const viewer = `<script defer src="${root}js/diagram-viewer.js"></script>`;
+  // Also handle HTML which already contains the bootstrap: the viewer must load first.
+  if (!html.includes('/js/diagram-viewer.js') && html.includes('/js/diagrams.js')) {
+    html = html.replace(/<script\b[^>]*src=["'][^"']*\/js\/diagrams\.js["'][^>]*>\s*<\/script>/i,
+      viewer + '\n$&');
+  }
+  const scripts = [];
+  if (!html.includes('/js/diagram-viewer.js')) scripts.push(viewer);
+  if (!html.includes('/js/diagrams.js')) scripts.push(`<script defer src="${root}js/diagrams.js"></script>`);
+  return html.replace('</body>', scripts.join('\n') + '\n</body>');
 });
 
 hexo.extend.filter.register('after_generate', function () {

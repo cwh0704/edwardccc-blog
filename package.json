@@ -8,8 +8,9 @@
     "deploy": "hexo deploy",
     "lint:posts": "python3 tools/lint-posts.py",
     "lint:quality": "python3 tools/lint-posts.py --strict-quality",
-    "test:quality-tools": "node --test tools/test-diagram-fences.cjs && python3 tools/test-reflow-posts.py && python3 tools/test-lint-posts.py && python3 tools/test-style-proposals.py && python3 tools/test-online-content.py && python3 tools/check-post-examples.py",
+    "test:quality-tools": "node --test tools/test-diagram-fences.cjs tools/test-diagram-viewer.cjs tools/test-diagram-page-layout.cjs && python3 tools/test-reflow-posts.py && python3 tools/test-lint-posts.py && python3 tools/test-style-proposals.py && python3 tools/test-online-content.py && python3 tools/check-post-examples.py",
     "test:diagrams": "node tools/check-diagrams.cjs",
+    "test:diagram-viewer": "node tools/check-diagram-viewer.cjs",
     "test:layout": "node tools/check-site-layout.cjs",
     "server": "hexo server"
   },

@@ -1,25 +1,17 @@
-/* Post-processing for generated HTML.
- *
- * Article pages and the About page share the left sidebar with the profile
- * widget and TOC; the categories widget is only shown on the home page and
- * other listing pages, so remove it from these two layouts.
- *
- * Runs after Hexo builds routes and before files are written. Idempotent.
+/* Generated article/About layouts retain the profile and TOC, without categories.
+ * Only diagram articles receive a wider reading container. Idempotent.
  */
 'use strict';
 
 const parse5 = require('parse5');
 
 function hasClass(node, cls) {
-  if (!node || !Array.isArray(node.attrs)) return false;
-  const c = (node.attrs.find(a => a.name === 'class') || {}).value || '';
-  return c.split(/\s+/).includes(cls);
+  const value = getAttr(node, 'class') || '';
+  return value.split(/\s+/).includes(cls);
 }
 
 function getAttr(node, name) {
-  if (!node || !Array.isArray(node.attrs)) return undefined;
-  const found = node.attrs.find(a => a.name === name);
-  return found ? found.value : undefined;
+  return node?.attrs?.find(attr => attr.name === name)?.value;
 }
 
 function findFirst(root, pred) {
@@ -41,18 +33,36 @@ function buildParents(root, map) {
   }
 }
 
-function removeCategories(html) {
+function adjustLayout(html, allowWide) {
   const doc = parse5.parse(html);
-  const left = findFirst(doc, n => n.tagName === 'div' && hasClass(n, 'column-left'));
-  if (!left) return null;
   const parents = new Map();
   buildParents(doc, parents);
-  const categories = findFirst(left, n => hasClass(n, 'widget') && getAttr(n, 'data-type') === 'categories');
-  if (!categories) return null;
-  const parent = parents.get(categories);
-  if (!parent || !Array.isArray(parent.childNodes)) return null;
-  parent.childNodes = parent.childNodes.filter(c => c !== categories);
-  return parse5.serialize(doc);
+  let changed = false, categoriesHidden = false, diagramWide = false;
+  const left = findFirst(doc, node => hasClass(node, 'column-left'));
+  const categories = left && findFirst(left, node => hasClass(node, 'widget') && getAttr(node, 'data-type') === 'categories');
+  if (categories) {
+    const parent = parents.get(categories);
+    if (parent?.childNodes) {
+      parent.childNodes = parent.childNodes.filter(child => child !== categories);
+      changed = categoriesHidden = true;
+    }
+  }
+  const article = allowWide && findFirst(doc, node => hasClass(node, 'article'));
+  const content = article && findFirst(article, node => hasClass(node, 'content'));
+  const diagram = content && findFirst(content, node => hasClass(node, 'article-diagram') ||
+    node.tagName === 'img' && getAttr(node, 'data-diagram') !== undefined);
+  if (diagram) {
+    let container = parents.get(article);
+    while (container && !(hasClass(container, 'container') && hasClass(parents.get(container), 'section'))) {
+      container = parents.get(container);
+    }
+    if (container && !hasClass(container, 'article-diagram-layout')) {
+      const classes = container.attrs.find(attr => attr.name === 'class');
+      classes.value += ' article-diagram-layout';
+      changed = diagramWide = true;
+    }
+  }
+  return { html: changed ? parse5.serialize(doc) : null, categoriesHidden, diagramWide };
 }
 
 function readRoute(route, routePath) {
@@ -72,21 +82,15 @@ hexo.extend.filter.register('after_generate', function () {
   const paths = route.list().filter(p =>
     /^\d{4}\/\d{2}\/\d{2}\/[^/]+\/index\.html$/.test(p) || p === 'about/index.html'
   );
-
-  let changed = 0;
+  let hidden = 0, wide = 0;
   return Promise.all(paths.map(async p => {
     let html;
-    try {
-      html = await readRoute(route, p);
-    } catch (err) {
-      return;
-    }
-    const out = removeCategories(html);
-    if (out) {
-      route.set(p, out);
-      changed++;
-    }
+    try { html = await readRoute(route, p); } catch (_) { return; }
+    const out = adjustLayout(html, p !== 'about/index.html');
+    if (out.html) route.set(p, out.html);
+    if (out.categoriesHidden) hidden++;
+    if (out.diagramWide) wide++;
   })).then(() => {
-    hexo.log.info('article-layout: hid categories widget on %d pages', changed);
+    hexo.log.info('article-layout: hid categories on %d pages; widened %d diagram articles', hidden, wide);
   });
 });

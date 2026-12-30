@@ -18,7 +18,8 @@ async function getMermaid() {
         securityLevel: 'strict',
         theme: 'dark',
         fontFamily: 'system-ui, "Microsoft YaHei", sans-serif',
-        flowchart: { htmlLabels: true, useMaxWidth: false },
+        htmlLabels: true,
+        flowchart: { useMaxWidth: false },
         sequence: { useMaxWidth: false, wrap: true },
         suppressErrorRendering: true
       });
@@ -59,7 +60,9 @@ async function renderDiagrams() {
         const figure = node.closest('figure');
         try {
           await mermaid.run({ nodes: [node] });
+          if (!node.isConnected) continue;
           const svg = node.querySelector('svg');
+          if (!svg) throw new Error('The renderer did not produce an SVG');
           if (svg) {
             const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
             const id = svg.id.replace(/[^A-Za-z0-9_-]/g, '');
@@ -68,6 +71,7 @@ async function renderDiagrams() {
             svg.appendChild(style);
           }
           figure.dataset.renderState = 'ok';
+          window.BlogDiagramViewer?.mount(figure);
         } catch (error) {
           figure.dataset.renderState = 'error';
           console.error('Unable to render diagram', error);

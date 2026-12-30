@@ -5,13 +5,14 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { camera, paint, verifyExports } = require('./diagram-viewer-checks.cjs');
 
 const root = path.resolve(__dirname, '..');
 const publicDir = path.join(root, 'public');
 const configuredBase = process.env.BLOG_VERIFY_BASE_URL || '';
 const evidenceDir = process.env.BLOG_VERIFY_EVIDENCE_DIR
   ? path.resolve(root, process.env.BLOG_VERIFY_EVIDENCE_DIR)
-  : path.join(root, 'tools', 'quality-evidence');
+  : path.join(root, 'tools', 'online-verification', 'diagram-viewer', 'all-diagrams');
 assert.ok(evidenceDir.startsWith(root + path.sep), 'Evidence must stay inside this checkout');
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
@@ -69,7 +70,8 @@ async function inspect(page, post, base, viewport) {
   try {
     await page.waitForFunction(() => {
       const figures = Array.from(document.querySelectorAll('.article-diagram'));
-      return figures.length > 0 && figures.every(figure => ['ok', 'error'].includes(figure.dataset.renderState));
+      return figures.length > 0 && figures.every(figure => figure.dataset.renderState === 'error' ||
+        figure.dataset.renderState === 'ok' && ['1', 'error'].includes(figure.dataset.viewerReady));
     }, null, { timeout: 120000 });
   } catch (error) {
     console.error('Diagram startup state:', await page.evaluate(() => ({
@@ -86,7 +88,9 @@ async function inspect(page, post, base, viewport) {
     const box = svg && svg.getBoundingClientRect();
     return { title: figure.querySelector('figcaption').textContent, state: figure.dataset.renderState,
       width: box && box.width, height: box && box.height, viewBox: svg && svg.getAttribute('viewBox'),
-      overflowX: getComputedStyle(viewport).overflowX,
+      intrinsic: svg && { width: svg.viewBox.baseVal.width, height: svg.viewBox.baseVal.height },
+      viewerReady: figure.dataset.viewerReady, toolbars: figure.querySelectorAll('.diagram-toolbar').length,
+      scale: Number(viewport.dataset.scale), overflowX: getComputedStyle(viewport).overflowX,
       sourceAvailable: Boolean(figure.querySelector('.diagram-source pre code')),
       clippedLabels: svg ? Array.from(svg.querySelectorAll('foreignObject')).filter(object => {
         if (!object.textContent.trim() || !object.firstElementChild) return false;
@@ -100,9 +104,27 @@ async function inspect(page, post, base, viewport) {
   for (const figure of figures) {
     assert.equal(figure.state, 'ok', post.slug + ': ' + figure.error);
     assert.ok(figure.width > 0 && figure.height > 0 && figure.viewBox, post.slug + ': empty SVG');
-    assert.equal(figure.overflowX, 'auto', post.slug + ': diagram cannot scroll');
+    assert.equal(figure.viewerReady, '1', post.slug + ': viewer not initialized');
+    assert.equal(figure.toolbars, 1, post.slug + ': duplicate or missing controls');
+    assert.equal(figure.overflowX, 'hidden', post.slug + ': interactive canvas not active');
+    assert.ok(figure.scale >= (viewport.width < 600 ? 1 : 0.875) && figure.scale <= 1, post.slug + ': unreadable default scale');
     assert.ok(figure.sourceAvailable, post.slug + ': no source fallback');
     assert.deepEqual(figure.clippedLabels, [], post.slug + ': clipped diagram labels');
+  }
+  for (let index = 0; index < figures.length; index++) {
+    const host = page.locator('.article-diagram').nth(index), surface = host.locator('.diagram-viewport');
+    const initial = await camera(surface);
+    await host.locator('[data-action="zoom-in"]').click(); await paint(page);
+    assert.ok((await camera(surface)).scale > initial.scale, post.slug + ': zoom button failed');
+    await host.locator('[data-action="fit"]').click(); await paint(page);
+    const fit = await camera(surface), size = figures[index].intrinsic;
+    assert.ok(size.width * fit.scale <= fit.width + 1 && size.height * fit.scale <= fit.height + 1,
+      post.slug + ': fit cropped part of the diagram');
+    await host.locator('[data-action="actual"]').click(); await paint(page);
+    assert.equal((await camera(surface)).scale, 1, post.slug + ': original size failed');
+    await host.locator('[data-action="reset"]').click(); await paint(page);
+    if (viewport.width >= 600) figures[index].exports = await verifyExports(page, host,
+      path.join(evidenceDir, 'exports'), post.slug + '-' + (index + 1));
   }
   return { ...post, viewport: viewport.width, figures };
 }
@@ -199,7 +221,7 @@ async function main() {
       desktopAndMobile: true, pjax: true, errors, resourceFailures,
       blockedExternalDomains: Array.from(blocked), results: rows
     }, null, 2) + '\n');
-    console.log('All diagrams passed desktop, mobile and PJAX checks; no remote diagram rendering');
+    console.log('All diagrams passed desktop/mobile controls, complete SVG/PNG exports and PJAX; no remote diagram rendering');
   } finally {
     if (browser) await browser.close();
     if (server) await new Promise(resolve => server.close(resolve));
