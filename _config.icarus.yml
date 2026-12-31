@@ -111,6 +111,8 @@ plugins:
     tracking_id: null
   hotjar:
     site_id: null
+  # Formulas render at build time in scripts/markdown-extensions.js, with local CSS/fonts.
+  # Keep the theme's separate CDN/browser auto-render plugins disabled.
   katex: false
   mathjax: false
   matomo:

@@ -31,6 +31,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install offline PlantUML renderer and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openjdk-21-jre-headless graphviz fonts-noto-cjk
+          npm run setup:plantuml
+
       - name: Check article rules and quality tools
         run: npm run lint:quality && npm run test:quality-tools
 
@@ -40,8 +46,8 @@ jobs:
       - name: Install diagram test browser
         run: npx playwright install --with-deps --only-shell chromium
 
-      - name: Verify navbar keyboard behavior, layout, complete diagrams and PJAX
-        run: npm run test:navbar && npm run test:layout && npm run test:diagrams && npm run test:diagram-viewer
+      - name: Verify navbar, layout, complete diagrams, math, footnotes and PJAX
+        run: npm run test:navbar && npm run test:layout && npm run test:diagrams && npm run test:diagram-viewer && npm run test:markdown-extensions
 
       - name: Check Cloudflare credentials
         id: cloudflare

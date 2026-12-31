@@ -224,6 +224,42 @@ html {
   color: var(--ec-pink);
 }
 
+.article-diagram .plantuml {
+  display: block;
+  margin: 0 auto;
+  border: 0;
+  max-width: 100%;
+  height: auto;
+}
+
+/* Build-time KaTeX: only long display formulas scroll, never the article layout. */
+.article .content .katex { font-size: 1.05em; }
+.article .content .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  margin: 1.2rem 0;
+  padding: 0.3rem 0;
+}
+
+.article .content .footnotes {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--ec-line);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.article .content .footnotes > h2 { margin: 0 0 0.75rem; font-size: 1rem; }
+.article .content .footnotes ol { margin-top: 0; }
+.article .content [data-footnote-ref],
+.article .content .footnotes li { scroll-margin-top: calc(var(--navbar-height) + 1rem); }
+.article .content [data-footnote-ref]:focus-visible,
+.article .content [data-footnote-backref]:focus-visible {
+  outline: 2px solid var(--ec-cyan);
+  outline-offset: 3px;
+}
+.article .content .footnotes [data-footnote-backref] { margin-left: 0.35rem; }
+
 /* The complete inline diagram opens the theme's lightGallery, with its native UI. */
 .article-diagram .diagram-gallery-link {
   display: block;

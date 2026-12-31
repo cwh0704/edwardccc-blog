@@ -90,6 +90,16 @@ ignore:
 ## Themes: https://hexo.io/themes/
 theme: icarus
 
+# Offline PlantUML runtime (pinned and SHA-256 verified by npm run setup:plantuml).
+# PLANTUML_JAR can point to the same verified release outside this directory.
+plantuml:
+  jar: .cache/plantuml/runtime-1.2026.10/plantuml-1.2026.10.jar
+
+# Treat math braces as Markdown/TeX, not Nunjucks template variables.
+# This changes article preprocessing only; Icarus theme templates are unaffected.
+marked:
+  disableNunjucks: true
+
 # Deployment
 ## 本站由 GitHub Actions 构建并部署到 Cloudflare Pages；
 ## 日常提交推送到 main 即可，不需要本地执行 hexo deploy。

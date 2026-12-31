@@ -10,6 +10,7 @@ _multiconfig.yml
 .env.*
 !.env.example
 .wrangler/
+.cache/
 __pycache__/
 tools/style-audit/packet-*.md
 tools/style-audit/originals/

@@ -18,14 +18,14 @@ const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
   '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.xml': 'application/xml' };
 
-function createServer() {
+function createServer(directory = publicDir) {
   return http.createServer((request, response) => {
     let file;
     try {
       const url = new URL(request.url, 'http://localhost');
       const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '');
-      file = path.resolve(publicDir, relative);
-      if (file !== publicDir && !file.startsWith(publicDir + path.sep)) throw new Error('Outside public directory');
+      file = path.resolve(directory, relative);
+      if (file !== directory && !file.startsWith(directory + path.sep)) throw new Error('Outside public directory');
       if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
       if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
         response.writeHead(404); response.end('Not found'); return;

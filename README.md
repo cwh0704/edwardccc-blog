@@ -27,7 +27,19 @@ npm run server      # http://localhost:4000
 npm run build       # 生成 public/
 ```
 
-要求 Node.js 22+。
+要求 Node.js 22+。正文包含 PlantUML 围栏或执行完整渲染回归时，还需要 Java 21、Graphviz 和 Noto Sans CJK 字体；Mermaid、公式和脚注本身不需要 Java。
+
+Ubuntu/Debian 可先安装本地渲染依赖，再下载固定版本的官方 PlantUML（校验 SHA-256，不使用在线渲染服务）：
+
+```bash
+sudo apt-get update && sudo apt-get install -y --no-install-recommends openjdk-21-jre-headless graphviz fonts-noto-cjk
+```
+
+```bash
+npm run setup:plantuml
+```
+
+运行时与 SVG 缓存保存在已忽略的 `.cache/plantuml/`，不提交大型 JAR。已有同版本 JAR 时可用 `npm run setup:plantuml -- --from /path/to/plantuml.jar` 安装；`PLANTUML_JAR` 可指向同一校验通过的版本。GitHub Actions 自动完成这些准备。
 
 ## 目录
 
@@ -75,7 +87,7 @@ git add . && git commit -m "post: ..." && git push
 - 文章宽度、左右栏比例与封面比例保持主题的正常布局，不因正文含图表而改变。
 - 正文显示完整图表，点击图表或聚焦后按 Enter，即打开主题已有的 **lightGallery**。不自制按钮、工具栏或拖动画布。
 - 大图使用 lightGallery 自带的缩放、原始大小、拖动、全屏、下载与关闭控件；触屏缩放和平移由其缩放插件处理。
-- 插件下载完整原图，而不是当前可见区域：Mermaid 下载 SVG；本地 PlantUML 图片保持原 SVG/PNG 格式，不把位图伪装成矢量图，也不额外做格式转换。
+- 插件下载完整原图，而不是当前可见区域：Mermaid 和 PlantUML 围栏下载完整 SVG；手动添加的本地图表图片保持原 SVG/PNG 格式，不把位图伪装成矢量图，也不额外做格式转换。
 - Esc 关闭大图并恢复焦点，不同时关闭后台导航菜单。PJAX 离开时销毁查看器并释放临时 SVG URL。
 - 复用已有的 lightGallery 3.0.0、zoom/fullscreen 插件及本地资源，不新增查看库、不修改上游插件界面或许可文件。
 - 图表源码仍可展开，禁用 JavaScript 或渲染失败时保留源码回退；查看器加载失败时可右键打开或保存完整原图。
@@ -90,7 +102,30 @@ accTitle: 请求经过缓存与数据库
 ```
 ````
 
-PlantUML 暂不直接渲染围栏代码；先在本地导出完整 SVG 或 PNG，再添加 `data-diagram="plantuml"` 接入同一查看器（优先 SVG）。不会把 PlantUML 源码上传给公共渲染服务。普通图片不会自动变成图表。
+也可以直接使用 `plantuml` 或 `puml` 围栏。固定版本 PlantUML **在构建期离线生成完整 SVG**，浏览器通过 `<img>` 显示，并复用同一套 figure、源码折叠区和 lightGallery 原生控件。现有 29 张 Mermaid 图表继续保留，不自动迁移。
+
+````markdown
+```plantuml
+@startuml
+title 请求经过缓存与数据库
+participant "客户端" as Client
+participant "缓存" as Cache
+database "数据库" as DB
+Client -> Cache: 查询缓存
+Cache -> DB: 回源查询
+DB --> Cache: 完整结果
+Cache --> Client: 返回响应
+@enduml
+```
+````
+
+- 每个围栏放一个匹配的 `@start…` / `@end…` 图表；支持 PlantUML 引擎的不同图表语法，`title` 用作图注，没有标题时自动编号。
+- SVG 按源码、固定引擎和渲染配置的内容哈希缓存，增量构建仍会注册实际被页面引用的资产；不把无关的旧缓存批量发布。
+- Java 使用 `SANDBOX`，禁止文件/网络/环境读取及外部 include/theme，限制源码、输出、内存与执行时间。运行进程不继承构建凭据或 JVM 注入变量；SVG 拒绝脚本、事件处理器、外部资源和活动 HTML。
+- 源码错误不会输出伪装成成功结果的错误 SVG。无 JavaScript 时，PlantUML SVG 本身仍可显示；Mermaid 继续提供原有源码回退。
+- 不上传源码、不依赖公共 PlantUML 渲染接口、不内联 SVG、不新增查看器按钮。
+
+已经手动导出的完整 SVG/PNG 仍可添加 `data-diagram="plantuml"` 接入同一查看器。普通图片不会自动变成图表。
 
 ```html
 <img src="/img/diagrams/request-flow.svg" data-diagram="plantuml" alt="请求经过缓存和数据库的完整流程图">
@@ -100,7 +135,41 @@ PlantUML 暂不直接渲染围栏代码；先在本地导出完整 SVG 或 PNG�
 
 也允许使用官方、开源项目或工程博客的完整原图：核对许可与年代，保留全部画布、图例及署名，添加描述性 alt，在 `source/img/article-sources.json` 记录来源页面、许可和 `complete: true`，来源页面列入文末参考文档。不使用 ASCII 架构图；真实终端表格、目录树和诊断输出保留。
 
-质量工具：`npm run lint:quality` 检查全站红线及厚度；`npm run test:quality-tools` 测试图表围栏、查看器元数据转义、正常文章布局和脚本顺序，以及段落工具、线上正文提取和代码示例语法。
+### 数学公式（KaTeX）
+
+公式由现有 Marked 渲染链路在构建期生成 KaTeX HTML + MathML，样式、字体与许可文件从本站加载，不需要额外的浏览器数学渲染脚本。直接进入、PJAX 切换与禁用 JavaScript 都能显示公式。
+
+````markdown
+内联：社区数 $C$，报告长度 $T_r$，以及 \(\frac{1}{2}\)。
+
+$$
+T_{map} = C \cdot T_r + N \cdot T_p
+$$
+
+\[
+\sum_{i=1}^{n} i = \frac{n(n+1)}{2}
+\]
+````
+
+- 支持 `$…$`、`$$…$$`、`\(…\)`、`\[…\]`。块级公式推荐把起止分隔符各放一行；长块公式在自身区域内横向滚动，不改变文章栏宽或封面比例。
+- 单美元分隔符内侧不能紧邻空白，结束符后不能紧跟 ASCII 标识符或数字，避免把价格、SQL 参数或 Shell 变量误判为公式。中文可以紧邻公式；有歧义时用 `\(…\)`，普通美元可写 `\$`。
+- 行内代码、围栏代码、缩进代码和原始 HTML 代码区不处理数学语法。既有 GraphRAG 的 11 个内联公式会直接渲染，`text` 围栏中的 Map/Reduce 计算仍是代码。
+- KaTeX 使用 `trust: false`，不允许公式生成外部链接、图片或任意 HTML；限制宏展开和尺寸。无效 TeX 报渲染错误，支持范围是 KaTeX 的 TeX 数学子集，不是完整 LaTeX 文档排版。
+- `_config.yml` 的 `marked.disableNunjucks: true` 防止公式中的双花括号被当成正文模板变量；不影响 Icarus 主题模板。主题的 `plugins.katex` / `plugins.mathjax` 保持关闭，避免另加 CDN 自动渲染器。
+
+### Markdown 脚注
+
+````markdown
+这是正文里的补充说明[^boundary]，再次引用同一说明[^boundary]。
+
+[^boundary]: 第一段说明，可以使用 **强调**、`代码` 和 $T_r$。
+
+    第二段说明，缩进四个空格。
+````
+
+脚注按引用顺序编号，每次重复引用都有对应的返回链接。编号与 ID 按文章隔离，在首页多篇摘要、同页多篇片段或 PJAX 反复访问时不会串到其他文章。摘要没有包含脚注正文时，脚注引用跳到对应完整文章；未定义的引用和代码中的 `[^…]` 保持字面文本。脚注不改变正文零外链与文末参考文档的写作规则。
+
+质量工具：`npm run lint:quality` 检查全站红线及厚度；`npm run test:quality-tools` 测试 Mermaid/PlantUML 围栏、SVG 安全校验、KaTeX 语法与代码排除、脚注与摘要链接、正常文章布局和脚本顺序，以及段落工具、线上正文提取和代码示例语法。
 
 先执行 `npm run build` 并安装测试浏览器 `npx playwright install --only-shell chromium`，再运行：
 
@@ -114,7 +183,13 @@ npm run test:diagrams
 npm run test:diagram-viewer
 ```
 
-在实际页面上操作 lightGallery 自带的缩放、拖动、全屏、关闭和下载控件，验证焦点恢复、键盘打开与 PJAX 清理；用本地 SVG/PNG 格式夹具验证插件触屏缩放/拖动、完整原图下载及不内联外部 SVG。格式夹具不是 PlantUML 渲染测试。禁用 JavaScript 或渲染库加载失败时保留源码。
+在实际页面上操作 lightGallery 自带的缩放、拖动、全屏、关闭和下载控件，验证焦点恢复、键盘打开与 PJAX 清理；用本地 SVG/PNG 格式夹具验证插件触屏缩放/拖动、完整原图下载及不内联外部 SVG。禁用 JavaScript 或渲染库加载失败时保留源码。
+
+```bash
+npm run test:markdown-extensions
+```
+
+实际调用 Hexo 和本地 Java/PlantUML，生成隔离的测试站点，不修改 204 篇文章或可部署的 `public/`。验证 PlantUML SVG 的完整标签、原生查看与原始下载，公式四种分隔符、MathML、代码/价格/参数排除，重复脚注/摘要/同页隔离，1366/390/320 宽度、三轮 PJAX 与无 JavaScript；并核对全站仍有 29 张 Mermaid、GraphRAG 的 11 个公式。夹具在 `tools/fixtures/markdown-extensions/`，结果与截图在已忽略的 `tools/online-verification/markdown-extensions/`。
 
 ```bash
 npm run test:layout

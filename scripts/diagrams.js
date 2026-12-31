@@ -1,13 +1,21 @@
-/* Self-host Mermaid. No diagram text, cookies or article content leaves the site. */
+/* Self-host Mermaid and render PlantUML offline. Diagram source never leaves the site. */
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { renderDiagramFences } = require('../tools/diagram-fences.cjs');
+const { createRenderer, registerAssets } = require('../tools/plantuml-renderer.cjs');
+let renderPlantUML;
 
 hexo.extend.filter.register('before_post_render', function (data) {
-  data.content = renderDiagramFences(data.content);
+  if (!renderPlantUML) renderPlantUML = createRenderer(this.base_dir, { ...this.config.plantuml, root: this.config.root });
+  try { data.content = renderDiagramFences(data.content, { renderPlantUML }); }
+  catch (error) { throw new Error((data.source || data.full_source || 'article') + ': ' + error.message, { cause: error }); }
   return data;
+}, 5);
+
+hexo.extend.filter.register('after_generate', function () {
+  return registerAssets(this);
 }, 5);
 
 hexo.extend.filter.register('after_render:html', function (html) {
