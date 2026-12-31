@@ -237,30 +237,29 @@ async function main() {
     });
 
     if (process.argv.includes('--diagram-viewer')) {
-      await check('native diagram dialog: Escape closes only the dialog', async () => {
+      await check('lightGallery: Escape closes only the diagram viewer', async () => {
         await load(page, base, mobile, '/2026/12/15/kubernetes-inplace-pod-resize/');
-        const fullscreen = page.locator('.article-diagram [data-action="fullscreen"]').first();
-        await fullscreen.click();
-        await page.locator('.diagram-dialog').waitFor({ state: 'visible' });
+        const trigger = page.locator('.article-diagram .diagram-gallery-link').first();
+        await trigger.click();
+        await page.locator('.lg-container.lg-show .lg-outer').waitFor({ state: 'visible' });
         await page.evaluate(() => {
-          window.__navbarDialogCancel = 0;
+          window.__navbarGalleryClose = 0;
           window.__navbarDocumentEscape = 0;
-          document.querySelector('.diagram-dialog').addEventListener('cancel', () => window.__navbarDialogCancel++);
+          document.querySelector('.article-diagram').addEventListener('lgBeforeClose', () => window.__navbarGalleryClose++);
           document.addEventListener('keydown', event => { if (event.key === 'Escape') window.__navbarDocumentEscape++; });
-          // Seed an open background menu while the native dialog makes it inert.
           document.querySelector('.navbar-toggle').click();
         });
         assert.equal(await page.locator('.navbar-toggle').getAttribute('aria-expanded'), 'true');
         await escape(page);
-        await page.waitForFunction(() => !document.querySelector('.diagram-dialog'));
-        assert.equal(await page.evaluate(() => window.__navbarDialogCancel), 1, 'Native Escape cancel was prevented');
-        assert.equal(await page.evaluate(() => window.__navbarDocumentEscape), 0, 'Dialog Escape leaked to the navbar');
-        assert.equal(await page.locator('.navbar-toggle').getAttribute('aria-expanded'), 'true', 'Dialog Escape closed the background menu');
+        await page.waitForFunction(() => !document.querySelector('.lg-container.lg-show'));
+        assert.equal(await page.evaluate(() => window.__navbarGalleryClose), 1, 'Viewer did not close through its native API');
+        assert.equal(await page.evaluate(() => window.__navbarDocumentEscape), 0, 'Viewer Escape leaked to the navbar');
+        assert.equal(await page.locator('.navbar-toggle').getAttribute('aria-expanded'), 'true', 'Viewer Escape closed the background menu');
         assert.equal(await page.locator('.navbar-main').evaluate(node => node.classList.contains('is-open')), true);
-        assert.equal(await fullscreen.evaluate(node => node === document.activeElement), true);
+        assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
         await escape(page);
         assert.equal(await page.locator('.navbar-toggle').getAttribute('aria-expanded'), 'false');
-        assert.equal(await fullscreen.evaluate(node => node === document.activeElement), true);
+        assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
       });
     }
 

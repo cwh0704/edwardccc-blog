@@ -1,5 +1,5 @@
 /* Generated article/About layouts retain the profile and TOC, without categories.
- * Only diagram articles receive a wider reading container. Idempotent.
+ * Article width and cover sizing remain the theme's normal layout. Idempotent.
  */
 'use strict';
 
@@ -33,11 +33,11 @@ function buildParents(root, map) {
   }
 }
 
-function adjustLayout(html, allowWide) {
+function adjustLayout(html) {
   const doc = parse5.parse(html);
   const parents = new Map();
   buildParents(doc, parents);
-  let changed = false, categoriesHidden = false, diagramWide = false;
+  let changed = false, categoriesHidden = false;
   const left = findFirst(doc, node => hasClass(node, 'column-left'));
   const categories = left && findFirst(left, node => hasClass(node, 'widget') && getAttr(node, 'data-type') === 'categories');
   if (categories) {
@@ -47,22 +47,7 @@ function adjustLayout(html, allowWide) {
       changed = categoriesHidden = true;
     }
   }
-  const article = allowWide && findFirst(doc, node => hasClass(node, 'article'));
-  const content = article && findFirst(article, node => hasClass(node, 'content'));
-  const diagram = content && findFirst(content, node => hasClass(node, 'article-diagram') ||
-    node.tagName === 'img' && getAttr(node, 'data-diagram') !== undefined);
-  if (diagram) {
-    let container = parents.get(article);
-    while (container && !(hasClass(container, 'container') && hasClass(parents.get(container), 'section'))) {
-      container = parents.get(container);
-    }
-    if (container && !hasClass(container, 'article-diagram-layout')) {
-      const classes = container.attrs.find(attr => attr.name === 'class');
-      classes.value += ' article-diagram-layout';
-      changed = diagramWide = true;
-    }
-  }
-  return { html: changed ? parse5.serialize(doc) : null, categoriesHidden, diagramWide };
+  return { html: changed ? parse5.serialize(doc) : null, categoriesHidden };
 }
 
 function readRoute(route, routePath) {
@@ -82,15 +67,14 @@ hexo.extend.filter.register('after_generate', function () {
   const paths = route.list().filter(p =>
     /^\d{4}\/\d{2}\/\d{2}\/[^/]+\/index\.html$/.test(p) || p === 'about/index.html'
   );
-  let hidden = 0, wide = 0;
+  let hidden = 0;
   return Promise.all(paths.map(async p => {
     let html;
     try { html = await readRoute(route, p); } catch (_) { return; }
-    const out = adjustLayout(html, p !== 'about/index.html');
+    const out = adjustLayout(html);
     if (out.html) route.set(p, out.html);
     if (out.categoriesHidden) hidden++;
-    if (out.diagramWide) wide++;
   })).then(() => {
-    hexo.log.info('article-layout: hid categories on %d pages; widened %d diagram articles', hidden, wide);
+    hexo.log.info('article-layout: hid categories on %d pages; preserved normal article widths', hidden);
   });
 });

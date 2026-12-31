@@ -24,32 +24,31 @@ function nodes(root, tag) {
   visit(root); return result;
 }
 
-test('widening does not depend on a categories widget and is idempotent', () => {
-  const result = adjust(html('<figure class="article-diagram"></figure>', false), true);
-  assert.equal(result.diagramWide, true); assert.equal(result.categoriesHidden, false);
-  assert.ok(result.html.includes('container article-diagram-layout'));
-  assert.equal(adjust(result.html, true).html, null);
+test('diagram articles without categories remain byte-for-byte unchanged', () => {
+  const result = adjust(html('<figure class="article-diagram"></figure>', false));
+  assert.equal(result.categoriesHidden, false); assert.equal(result.html, null);
 });
 
-test('only the article container is widened, leaving header/footer/profile/TOC intact', () => {
-  const result = adjust(html('<figure class="article-diagram"></figure>'), true);
+test('removing categories preserves article/header/footer widths and profile/TOC', () => {
+  const result = adjust(html('<figure class="article-diagram"></figure>'));
   assert.equal(result.categoriesHidden, true); assert.ok(!result.html.includes('data-type="categories"'));
   assert.ok(result.html.includes('data-type="profile"') && result.html.includes('data-type="toc"'));
   const doc = parse5.parse(result.html);
   assert.equal(nodes(doc, 'nav')[0].childNodes[0].attrs[0].value, 'container');
   assert.equal(nodes(doc, 'footer')[0].childNodes[0].attrs[0].value, 'container');
+  assert.ok(!result.html.includes('article-diagram-layout'));
+  assert.equal(adjust(result.html).html, null);
 });
 
-test('diagram-free articles and About never receive the wide class', () => {
-  const ordinary = adjust(html('<p>Ordinary article</p>'), true);
-  const about = adjust(html('<figure class="article-diagram"></figure>'), false);
-  assert.equal(ordinary.diagramWide, false); assert.equal(about.diagramWide, false);
+test('diagram-free articles and About never receive a different width', () => {
+  const ordinary = adjust(html('<p>Ordinary article</p>'));
+  const about = adjust(html('<figure class="article-diagram"></figure>'));
   assert.ok(!ordinary.html.includes('article-diagram-layout') && !about.html.includes('article-diagram-layout'));
 });
 
-test('explicit local image diagrams also receive the wide class', () => {
-  assert.equal(adjust(html('<img data-diagram="plantuml" src="/img/complete.svg" alt="Complete diagram">'), true).diagramWide, true);
-  assert.equal(adjust(html('<img src="/img/photo.png" alt="Ordinary photo">'), true).diagramWide, false);
+test('explicit local image diagrams and ordinary images preserve the same layout', () => {
+  assert.ok(!adjust(html('<img data-diagram="plantuml" src="/img/complete.svg" alt="Complete diagram">')).html.includes('article-diagram-layout'));
+  assert.ok(!adjust(html('<img src="/img/photo.png" alt="Ordinary photo">')).html.includes('article-diagram-layout'));
 });
 
 const filters = {};

@@ -11,7 +11,7 @@
     "test:quality-tools": "node --test tools/test-diagram-fences.cjs tools/test-diagram-viewer.cjs tools/test-diagram-page-layout.cjs tools/test-navbar.cjs && python3 tools/test-reflow-posts.py && python3 tools/test-lint-posts.py && python3 tools/test-style-proposals.py && python3 tools/test-online-content.py && python3 tools/check-post-examples.py",
     "test:diagrams": "node tools/check-diagrams.cjs",
     "test:diagram-viewer": "node tools/check-diagram-viewer.cjs",
-    "test:layout": "node tools/check-site-layout.cjs",
+    "test:layout": "node tools/check-site-layout.cjs && node tools/check-article-diagram-ui.cjs",
     "test:navbar": "node --test tools/test-navbar.cjs && node tools/check-navbar.cjs --diagram-viewer",
     "server": "hexo server"
   },

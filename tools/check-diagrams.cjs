@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { chromium } = require('playwright');
-const { camera, paint, verifyExports } = require('./diagram-viewer-checks.cjs');
+const { verifyExports } = require('./diagram-viewer-checks.cjs');
 
 const root = path.resolve(__dirname, '..');
 const publicDir = path.join(root, 'public');
@@ -16,7 +16,7 @@ const evidenceDir = process.env.BLOG_VERIFY_EVIDENCE_DIR
 assert.ok(evidenceDir.startsWith(root + path.sep), 'Evidence must stay inside this checkout');
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.xml': 'application/xml' };
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.xml': 'application/xml' };
 
 function createServer() {
   return http.createServer((request, response) => {
@@ -90,7 +90,7 @@ async function inspect(page, post, base, viewport) {
       width: box && box.width, height: box && box.height, viewBox: svg && svg.getAttribute('viewBox'),
       intrinsic: svg && { width: svg.viewBox.baseVal.width, height: svg.viewBox.baseVal.height },
       viewerReady: figure.dataset.viewerReady, toolbars: figure.querySelectorAll('.diagram-toolbar').length,
-      scale: Number(viewport.dataset.scale), overflowX: getComputedStyle(viewport).overflowX,
+      galleryLink: Boolean(figure.querySelector('.diagram-gallery-link')), overflowX: getComputedStyle(viewport).overflowX,
       sourceAvailable: Boolean(figure.querySelector('.diagram-source pre code')),
       clippedLabels: svg ? Array.from(svg.querySelectorAll('foreignObject')).filter(object => {
         if (!object.textContent.trim() || !object.firstElementChild) return false;
@@ -105,24 +105,14 @@ async function inspect(page, post, base, viewport) {
     assert.equal(figure.state, 'ok', post.slug + ': ' + figure.error);
     assert.ok(figure.width > 0 && figure.height > 0 && figure.viewBox, post.slug + ': empty SVG');
     assert.equal(figure.viewerReady, '1', post.slug + ': viewer not initialized');
-    assert.equal(figure.toolbars, 1, post.slug + ': duplicate or missing controls');
-    assert.equal(figure.overflowX, 'hidden', post.slug + ': interactive canvas not active');
-    assert.ok(figure.scale >= (viewport.width < 600 ? 1 : 0.875) && figure.scale <= 1, post.slug + ': unreadable default scale');
+    assert.equal(figure.toolbars, 0, post.slug + ': custom toolbar must not return');
+    assert.equal(figure.overflowX, 'auto', post.slug + ': source/no-viewer fallback cannot scroll');
+    assert.ok(figure.galleryLink, post.slug + ': diagram cannot open the native gallery');
     assert.ok(figure.sourceAvailable, post.slug + ': no source fallback');
     assert.deepEqual(figure.clippedLabels, [], post.slug + ': clipped diagram labels');
   }
   for (let index = 0; index < figures.length; index++) {
-    const host = page.locator('.article-diagram').nth(index), surface = host.locator('.diagram-viewport');
-    const initial = await camera(surface);
-    await host.locator('[data-action="zoom-in"]').click(); await paint(page);
-    assert.ok((await camera(surface)).scale > initial.scale, post.slug + ': zoom button failed');
-    await host.locator('[data-action="fit"]').click(); await paint(page);
-    const fit = await camera(surface), size = figures[index].intrinsic;
-    assert.ok(size.width * fit.scale <= fit.width + 1 && size.height * fit.scale <= fit.height + 1,
-      post.slug + ': fit cropped part of the diagram');
-    await host.locator('[data-action="actual"]').click(); await paint(page);
-    assert.equal((await camera(surface)).scale, 1, post.slug + ': original size failed');
-    await host.locator('[data-action="reset"]').click(); await paint(page);
+    const host = page.locator('.article-diagram').nth(index);
     if (viewport.width >= 600) figures[index].exports = await verifyExports(page, host,
       path.join(evidenceDir, 'exports'), post.slug + '-' + (index + 1));
   }
@@ -221,7 +211,7 @@ async function main() {
       desktopAndMobile: true, pjax: true, errors, resourceFailures,
       blockedExternalDomains: Array.from(blocked), results: rows
     }, null, 2) + '\n');
-    console.log('All diagrams passed desktop/mobile controls, complete SVG/PNG exports and PJAX; no remote diagram rendering');
+    console.log('All diagrams passed complete inline SVGs, native-gallery original downloads and PJAX; no remote diagram rendering');
   } finally {
     if (browser) await browser.close();
     if (server) await new Promise(resolve => server.close(resolve));

@@ -224,204 +224,40 @@ html {
   color: var(--ec-pink);
 }
 
-/* Enhanced canvases are opt-in; the no-JS/source fallback remains scrollable. */
-.article-diagram .diagram-viewport.is-interactive,
-.diagram-dialog .diagram-viewport {
-  position: relative;
-  overflow: hidden;
-  height: clamp(18rem, 56vh, 38rem);
-  min-width: 0;
-  padding: 0;
-  border: 1px solid var(--ec-line);
-  border-radius: 4px;
-  background-color: #07060f;
-  background-image: radial-gradient(rgba(195, 200, 230, 0.12) 0.7px, transparent 0.7px);
-  background-size: 18px 18px;
-  cursor: grab;
-  touch-action: none;
+/* The complete inline diagram opens the theme's lightGallery, with its native UI. */
+.article-diagram .diagram-gallery-link {
+  display: block;
+  cursor: zoom-in;
 }
 
-.diagram-viewport.is-dragging { cursor: grabbing; }
-.diagram-viewport:focus-visible,
-.diagram-button:focus-visible,
-.diagram-export-menu > summary:focus-visible {
+.article-diagram .diagram-gallery-link:focus-visible {
   outline: 2px solid var(--ec-cyan);
   outline-offset: 3px;
 }
 
-.diagram-layer {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
-  user-select: none;
-  -webkit-user-select: none;
-  will-change: transform;
+.article-diagram[data-viewer-ready="1"] .mermaid svg {
+  max-width: 100% !important;
+  height: auto;
 }
 
-.diagram-layer .mermaid {
-  margin: 0;
-  padding: 0;
-  overflow: visible;
-  max-height: none;
-  background: transparent;
-  line-height: normal;
-}
-
-.diagram-layer svg,
-.diagram-layer img {
-  display: block;
-  max-width: none !important;
-  margin: 0;
-  border: 0;
-}
-
-.diagram-toolbar,
-.diagram-tool-group {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.diagram-toolbar {
-  position: relative;
-  z-index: 2;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  margin-bottom: 0.65rem;
-}
-
-.diagram-button {
-  display: inline-flex;
-  justify-content: center;
-  align-items: center;
-  min-width: 2.5rem;
-  min-height: 2.6rem;
-  padding: 0.35rem 0.65rem;
-  border: 1px solid rgba(2, 215, 242, 0.28);
-  border-radius: 4px;
-  background: #151328;
-  color: #dde2ff;
-  font: inherit;
-  font-size: 0.85rem;
-  line-height: 1.35;
+.article-diagram .diagram-view-hint {
+  display: inline-block;
   white-space: nowrap;
-  cursor: pointer;
+  margin-left: 0.75rem;
+  color: var(--ec-muted);
+  font-size: 0.8rem;
+  font-style: normal;
 }
 
-.diagram-button:hover:not(:disabled) {
-  border-color: var(--ec-cyan);
-  background: #21213a;
-  color: #ffffff;
-}
-
-.diagram-button:disabled { opacity: 0.45; cursor: not-allowed; }
-.diagram-button[hidden] { display: none; }
-.diagram-button[data-action="actual"] { min-width: 4rem; font-variant-numeric: tabular-nums; }
-
-.diagram-export-menu { position: relative; }
-.diagram-export-menu > summary { list-style: none; }
-.diagram-export-menu > summary::-webkit-details-marker { display: none; }
-.diagram-export-menu > summary::after { content: " ▾"; padding-left: 0.2rem; }
-.diagram-export-options {
-  position: absolute;
-  top: calc(100% + 0.35rem);
-  right: 0;
-  z-index: 3;
-  display: grid;
-  gap: 0.4rem;
-  min-width: 11rem;
-  padding: 0.6rem;
-  border: 1px solid var(--ec-line);
-  border-radius: 4px;
-  background: #0d0c1d;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-}
-
-.diagram-help,
-.diagram-status {
-  margin: 0.6rem 0 0 !important;
-  color: #a2a8cb;
-  font-size: 0.82rem;
-  line-height: 1.55;
-}
-
-.diagram-status { color: #dde2ff; overflow-wrap: anywhere; }
-.diagram-status:empty { display: none; }
-.diagram-modal-placeholder { padding: 2rem; color: var(--ec-ink); }
-
-body.diagram-modal-open { overflow: hidden; }
-.diagram-dialog {
-  width: calc(100vw - 2rem);
-  height: calc(100vh - 2rem);
-  height: calc(100dvh - 2rem);
-  max-width: 1560px;
-  max-height: calc(100vh - 2rem);
-  max-height: calc(100dvh - 2rem);
-  margin: auto;
-  padding: 1rem;
-  border: 1px solid rgba(2, 215, 242, 0.4);
-  border-radius: 8px;
-  background: #0d0c1d;
-  color: #dde2ff;
-  box-shadow: 0 16px 80px rgba(0, 0, 0, 0.6);
-}
-
-.diagram-dialog[open] { display: flex; flex-direction: column; }
-.diagram-dialog::backdrop { background: rgba(0, 0, 0, 0.8); }
-.diagram-dialog-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex: 0 0 auto;
-  gap: 1rem;
-  margin-bottom: 0.75rem;
-}
-
-.diagram-dialog-heading h2 {
-  min-width: 0;
-  margin: 0;
-  font-size: 1rem;
-  line-height: 1.5;
-  color: #dde2ff;
-}
-
-.diagram-dialog-heading .diagram-button { flex: 0 0 auto; }
-.diagram-dialog .diagram-viewport { flex: 1 1 0; height: auto; min-height: 80px; overscroll-behavior: contain; }
-.diagram-dialog .diagram-help,
-.diagram-dialog .diagram-status { flex: 0 0 auto; }
-
-/* Only diagram articles use extra space; prose stays a reasonable line length. */
-@media screen and (min-width: 1024px) {
-  body.is-2-column > .section > .container.article-diagram-layout {
-    width: 100%;
-    max-width: 1400px;
-  }
-
-  .article-diagram-layout > .columns > .column-left {
-    flex: 0 0 20rem;
-    width: 20rem;
-  }
-
-  .article-diagram-layout > .columns > .column-main {
-    flex: 1 1 0%;
-    width: auto;
-    min-width: 0;
-  }
-
-  .article-diagram-layout .article > .content >
-  :is(p, ul, ol, blockquote, h2, h3, h4, h5, h6) {
-    max-width: 70ch;
-    margin-inline: auto;
-  }
+.article-diagram .diagram-status {
+  margin: 0.6rem 0 0;
+  color: var(--ec-muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
 }
 
 @media screen and (max-width: 600px) {
   .article .content .article-diagram { padding: 0.75rem; }
-  .diagram-button { min-height: 44px; padding-inline: 0.7rem; }
-  .diagram-viewport.is-interactive { height: clamp(20rem, 58vh, 36rem); }
-  .diagram-dialog { width: calc(100vw - 1rem); padding: 0.65rem; }
-  .diagram-dialog .diagram-viewport { height: auto; }
 }
 
 .article .content blockquote {
